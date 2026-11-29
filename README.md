@@ -1,86 +1,259 @@
-# Lumen OS
+<div align="center">
+  <img src="assets/lumen-prism.svg" alt="Lumen OS prism logo" width="360">
+  <h1>LUMEN OS</h1>
+  <p><strong>LUMEN NT · prism 0.3 · x86-64</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/architecture-x86__64-68cfff?style=flat-square" alt="Architecture x86-64">
+    <img src="https://img.shields.io/badge/boot-UEFI-9b8cff?style=flat-square" alt="UEFI">
+    <img src="https://img.shields.io/badge/kernel-NT--style-75d7c5?style=flat-square" alt="NT-style kernel">
+    <img src="https://img.shields.io/badge/status-experimental-f0b86e?style=flat-square" alt="Experimental">
+  </p>
+  <p><em>A from-scratch x86-64 operating-system project with a UEFI boot path, a custom NT-style kernel, and a small user-mode environment.</em></p>
+</div>
 
-**Lumen** is an experimental x86-64 operating system built around a custom NT-style kernel and a UEFI boot flow.
+---
 
-The repository contains the boot manager, kernel, hardware-abstraction layer, boot video support, a small driver set, and initial user-mode programs. The project is under active development; it is not a production-ready operating system.
+## Overview
 
-## Project structure
+**Lumen OS** is an experimental operating system built from the ground up for the x86-64 architecture. Its design takes inspiration from the structure of NT-family systems: a PE-based boot and kernel image layout, a kernel executive, a hardware abstraction layer (HAL), boot-start drivers, system processes, and user-mode programs.
+
+The project is named **Lumen**, with the kernel identity **LUMEN NT · prism 0.3**.
+
+Lumen is an independent hobby/research operating-system project. It is not Windows, is not affiliated with Microsoft, and does not claim Windows compatibility. Its NT-style naming and architecture describe the project's design direction, not compatibility with Windows internals or applications.
+
+## System identity
+
+The `systeminfo` utility displays live information reported by the running system, including the OS identity, kernel string, uptime, CPU brand string, memory totals, framebuffer dimensions, and RTC time.
+
+Example layout (values are illustrative and depend on the machine or emulator):
+
+```text
+C:\> systeminfo
+
+        /\\          lumen@prism
+       /  \\         -----------
+      / /\\ \\       OS       LUMEN OS x86_64
+     / /  \\ \\      Kernel   LUMEN NT prism 0.3
+    / /    \\ \\     Uptime   0m 6s
+   / /______\\ \\    CPU      QEMU Virtual CPU version 2.5+
+  /_/________\\_\\   Memory   0 / 2034 MiB
+                    Display  1920x1080
+                    Time     2026-11-29 12:31:24
+
+C:\> explorer
+```
+
+The system-information program uses ANSI true-colour escape sequences to render the prism mark and labels in a cyan-to-violet palette. The README logo uses the same visual direction.
+
+## Design goals
+
+- **Own the whole stack:** boot manager, kernel, HAL, drivers, and initial user-mode programs live in this repository.
+- **UEFI-first boot:** load the operating-system images through an x86-64 UEFI application.
+- **NT-style component boundaries:** keep kernel executive, HAL, boot video, drivers, and user programs as distinct components.
+- **PE image format:** build the boot manager, kernel components, drivers, and user applications as PE images for the x86-64 Windows ABI where applicable.
+- **User/kernel separation:** execute user processes at ring 3 and keep privileged kernel execution at ring 0.
+- **Iterative engineering:** prioritize a bootable, testable foundation before expanding compatibility or adding nonessential features.
+
+## Repository layout
 
 | Path | Purpose |
 | --- | --- |
-| `boot/` | UEFI boot manager source |
-| `kernel/` | Kernel entry, architecture support, memory management, process management, syscalls, and RAM filesystem |
-| `hal/` | Hardware abstraction layer |
-| `bootvid/` | Boot/kernel video output |
-| `drivers/` | Kernel-mode drivers |
-| `include/` | Shared headers |
-| `user/` | User-mode programs and user library |
-| `tools/` | Image-building tools |
-| `build.sh` | Main build script |
-| `build_kernel.sh` | Kernel-mode image build script |
+| `boot/loader.c` | UEFI boot manager; loads kernel components and boot-start drivers, prepares boot information, and transfers control to the kernel. |
+| `boot/efi.h` | UEFI definitions used by the boot manager. |
+| `kernel/` | Kernel entry, architecture setup, memory management, process scheduling, syscalls, and RAM filesystem. |
+| `kernel/entry.S` | Low-level kernel entry and assembly support. |
+| `kernel/arch.c` | x86-64 architecture and interrupt/context-switch support. |
+| `kernel/mem.c` | Physical page allocation and virtual-memory management. |
+| `kernel/proc.c` | Process creation, scheduling, blocking, waiting, and cleanup paths. |
+| `kernel/syscall.c` | User-to-kernel system-call dispatch. |
+| `kernel/ramfs.c` | Writable RAM-backed filesystem implementation. |
+| `kernel/kmain.c` | Kernel system initialization and initial system-process startup. |
+| `hal/` | Hardware abstraction layer implementation and exports. |
+| `bootvid/` | Boot/kernel video output and font data. |
+| `drivers/` | Kernel-mode device drivers; currently includes the i8042 PS/2 driver. |
+| `include/` | Shared boot, ABI, and PE format definitions. |
+| `user/` | User-mode runtime/library, shell, desktop, system utilities, and sample programs. |
+| `tools/` | Font/initrd helpers and ISO construction script. |
+| `build.sh` | Main build entry point. |
+| `build_kernel.sh` | Kernel-mode image build script. |
+| `assets/lumen-prism.svg` | Lumen prism logo used by this README. |
+
+Generated files currently present in the repository include `build/`, `lumen.iso`, and `OVMF.fd`. The `build/` directory contains compiled PE images and intermediate object/library files.
 
 ## Current implementation
 
-The current source includes:
+The following points are based on the source currently present in this repository. They describe implemented code paths, not a claim that every subsystem is production-ready.
 
-- An x86-64 UEFI boot manager that builds as `BOOTX64.EFI`.
-- NT-style PE images, including `ntoskrnl.exe`, `hal.dll`, and `bootvid.dll`.
-- GDT, TSS, IDT, syscall entry, and ring 0/ring 3 execution support.
-- Physical-memory allocation and four-level x86-64 paging.
-- Higher-half kernel mappings and per-process address spaces.
-- A preemptive process scheduler and user-mode process startup.
-- A boot-time RAM filesystem mounted as `C:\\`.
-- An initial i8042 keyboard driver.
-- Initial user-mode programs, including the system session manager, command shell, desktop, and system information utility.
+### UEFI boot manager
 
-This list describes code present in the repository; it does not imply full Windows compatibility or that every subsystem is feature-complete.
+The boot manager is built as `BOOTX64.EFI`. Its source describes and implements a flow that:
 
-## Build requirements
+1. Opens the boot volume and reads the configured kernel, HAL, boot-video, and boot-start driver images.
+2. Loads PE images and applies base relocations.
+3. Resolves imports between the loaded boot components.
+4. Preloads the files listed in the boot-files configuration.
+5. Obtains a UEFI Graphics Output Protocol framebuffer.
+6. Exits UEFI boot services and enters the kernel with a `BootInfo` structure.
 
-The build scripts expect these tools to be available in your environment:
+The boot image is assembled as an El Torito UEFI image, with an appended EFI partition image in the ISO build script.
 
-- Clang
-- LLVM LLD, including `lld-link`
-- Python 3
-- `xorriso`
-- `mtools`
+### Kernel and architecture
 
-The scripts use the x86-64 Windows target to produce PE-format boot, kernel, driver, and user-mode images.
+The kernel is built as `ntoskrnl.exe`. The current initialization path includes:
 
-## Build
+- GDT, TSS, and IDT setup.
+- x86-64 `SYSCALL/SYSRET` entry support.
+- NX enablement and ring 0/ring 3 execution separation.
+- Four-level paging and higher-half kernel mappings.
+- Physical page allocation using a memory bitmap.
+- Per-process page-table/address-space setup.
+- A preemptive process scheduler.
+- A system-call dispatcher for the user-mode ABI.
+- Kernel initialization of the RAM-backed filesystem, input, and process subsystem.
 
-From the repository root, run:
+### HAL, boot video, and drivers
+
+The repository builds separate `hal.dll` and `bootvid.dll` images, plus the `i8042prt.sys` boot-start driver.
+
+The HAL source currently exposes hardware-facing routines for the platform services used by the kernel. The boot-video component provides framebuffer/console output. The i8042 driver is the current PS/2 input driver; the boot configuration lists it as a boot-start driver.
+
+### Memory and processes
+
+The memory manager includes physical-page allocation and virtual address-space operations. The process subsystem includes process records, kernel stacks, context switching, scheduling, blocking/waiting, process startup, and address-space cleanup.
+
+The kernel starts `smss.exe` as its initial user-mode system process. The source also contains syscall paths for operations such as writing to the console, reading/polling keyboard input, sleeping, yielding, spawning, waiting, retrieving a process ID, mapping the framebuffer, and retrieving system information.
+
+### Filesystem and boot files
+
+The current filesystem is a **writable RAM filesystem**, populated during boot with files preloaded by the UEFI boot manager. It presents a Windows-style directory layout, including paths under `C:\Windows\System32`.
+
+Because this filesystem is RAM-backed, changes are not persistent across a reboot. A persistent disk filesystem is not yet documented as implemented.
+
+### User-mode environment
+
+The current build creates these user-mode programs:
+
+| Program | Output image | Purpose |
+| --- | --- | --- |
+| Session manager | `smss.exe` | Initial user-mode system process. |
+| Command shell | `cmd.exe` | Interactive shell. |
+| Desktop / Explorer | `explorer.exe` | Framebuffer-based user-mode desktop. |
+| System information | `systeminfo.exe` | Displays kernel, CPU, uptime, memory, display, and time information. |
+| Hello | `hello.exe` | Small user-mode test program. |
+| Plasma | `plasma.exe` | Graphics/demo program. |
+| Stars | `stars.exe` | Graphics/demo program. |
+
+The desktop is implemented as a ring 3 program and draws through the framebuffer mapping provided by the kernel.
+
+## Building from source
+
+### Toolchain
+
+The build scripts expect these tools to be available:
+
+- Clang with the x86-64 Windows target support.
+- LLVM `lld-link`.
+- Python 3.
+- `xorriso`.
+- `mtools` (including `mformat`, `mmd`, and `mcopy`).
+
+The exact package names and installation commands depend on the Linux distribution.
+
+### Build command
+
+From the repository root:
 
 ```sh
 sh build.sh
 ```
 
-The build script compiles the boot manager, kernel-mode images, and user-mode programs, then invokes the ISO-building script.
+The main script:
 
-On a successful build, the bootable ISO is written to:
+1. Compiles the UEFI boot manager for `x86_64-unknown-windows`.
+2. Runs `build_kernel.sh` to build kernel-mode images and the driver.
+3. Compiles the user-mode programs using the x86-64 Windows target and links them as PE executables.
+4. Generates boot configuration files under `build/config/`.
+5. Calls `tools/mkiso.sh` to construct the bootable ISO.
+
+A successful build produces:
 
 ```text
 lumen.iso
 ```
 
-The repository currently also contains a checked-in `lumen.iso` and an `OVMF.fd` firmware image. Rebuild the ISO from source when you need an image corresponding to your latest source changes.
+The build uses `set -e`, so a failed compile or image-building command stops the script.
 
-## Running
+## Running in a virtual machine
 
-Lumen is designed for x86-64 UEFI systems. For virtual-machine testing, use a UEFI firmware configuration (such as OVMF) and attach the generated `lumen.iso` as boot media.
+Lumen targets x86-64 UEFI environments. The repository includes an `OVMF.fd` firmware image, and the ISO build script creates UEFI boot media.
 
-No universal QEMU command is specified here because the correct invocation depends on the host platform and installed firmware paths.
+For virtual-machine testing:
 
-## Development status and limitations
+1. Use an x86-64 virtual machine.
+2. Configure UEFI firmware (OVMF).
+3. Attach the generated `lumen.iso` as boot media.
+4. Provide a framebuffer/GOP-compatible display device.
+5. Capture serial or emulator output when debugging boot failures.
 
-Lumen is an early-stage operating-system project. Important functionality remains incomplete. For example, the current user PE loader rejects executables that require DLL imports, and the filesystem initialized during boot is RAM-backed rather than persistent storage.
+QEMU command-line options and OVMF firmware paths vary between host distributions and installations, so use the paths provided by your local QEMU/OVMF packages.
 
-Do not assume that hardware support, executable compatibility, isolation, or security is complete. Test changes in an emulator before attempting to boot on physical hardware.
+**Always test new kernel, memory-management, driver, and loader changes in a virtual machine before trying physical hardware.**
 
-## Contributions
+## Shell commands and included programs
 
-Changes should preserve the existing x86-64 target, UEFI boot flow, PE image format, and project architecture. Include build and test results with substantial changes. Avoid describing unfinished or untested functionality as complete.
+The in-tree user readme suggests trying:
 
-## License
+```text
+dir
+cd Windows\System32
+systeminfo
+explorer
+hello crash
+plasma
+help
+```
 
-No explicit open-source license is currently included in this repository. Public availability on GitHub does not by itself grant permission to reuse, modify, or redistribute the project. Contact the repository owner for permission.
+Command availability can change as the shell evolves. The examples above are taken from the repository's current user-facing readme.
+
+## Development status
+
+Lumen is an early-stage operating system. The repository provides a bootable-system foundation and several distinct kernel/user components, but it should not be treated as a general-purpose or secure daily-use OS.
+
+Known scope limitations visible in the current source include:
+
+- The filesystem is RAM-backed, not persistent disk storage.
+- The user-mode PE loader currently rejects executables that require DLL imports.
+- The driver set is small; the repository currently contains the i8042 PS/2 driver.
+- Hardware support is limited to the devices and platform services implemented in the source.
+- The process model is present, but a full multi-threading and mature synchronization subsystem is not established by the current source.
+- The project does not claim Windows application compatibility.
+
+These are development areas, not promises that a particular future release will include them.
+
+## Roadmap direction
+
+The most valuable next engineering milestones are foundational:
+
+1. Strengthen virtual-memory permission enforcement and process isolation.
+2. Add a persistent storage path and a clearly defined filesystem/VFS layer.
+3. Extend PE32+ loading with safe import resolution and DLL dependency handling.
+4. Expand PCI/ACPI hardware discovery and the driver framework.
+5. Mature process/thread management, synchronization, and lifecycle handling.
+
+A milestone should only be called complete after it builds, has relevant tests, and has been exercised in an emulator. A feature that is only stubbed or partially implemented should be documented as such.
+
+## Contributing and project principles
+
+When changing Lumen:
+
+- Preserve the x86-64 target, UEFI boot flow, PE image format, and existing project architecture unless a change is technically necessary.
+- Inspect existing interfaces before adding new ones.
+- Keep kernel, HAL, driver, and user-mode responsibilities separated.
+- Validate firmware-provided data, executable headers, addresses, and lengths before using them.
+- Handle allocation and initialization failures without leaving partially initialized global state.
+- Include build instructions and actual test results with substantial changes.
+- Do not claim successful boot, hardware support, or compatibility unless it has been tested.
+
+## License and reuse
+
+No explicit license file is currently present in this repository. The repository being publicly viewable on GitHub does **not** automatically grant permission to copy, modify, redistribute, or use its code. Unless the owner adds a license, all rights remain with the copyright holder. Contact the repository owner for permission before reusing the source.
