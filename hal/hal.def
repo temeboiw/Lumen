@@ -1,0 +1,12 @@
+LIBRARY hal.dll
+EXPORTS
+    HalInitializeSystem
+    HalEnableIrq
+    HalEndOfInterrupt
+    HalSerialWrite
+    HalReadRtc
+    HalReboot
+    HalPowerOff
+    READ_PORT_UCHAR
+    WRITE_PORT_UCHAR
+    WRITE_PORT_USHORT

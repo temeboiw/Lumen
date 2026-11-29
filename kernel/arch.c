@@ -1,0 +1,91 @@
+#include "kernel.h"
+
+typedef struct __attribute__((packed)) { uint16_t limit; uint64_t base; } dtr_t;
+typedef struct __attribute__((packed)) {
+    uint32_t r0; uint64_t rsp0, rsp1, rsp2, r1, ist[7], r2; uint16_t r3, iomap;
+} tss_t;
+typedef struct __attribute__((packed)) {
+    uint16_t off0, sel; uint8_t ist, type; uint16_t off1; uint32_t off2, zero;
+} idt_gate_t;
+
+static uint64_t gdt[7];
+static tss_t tss;
+static idt_gate_t idt[256];
+static uint8_t df_stack[8192] __attribute__((aligned(16)));
+extern uint64_t isr_table[];
+
+static const char *exc_names[] = {
+    "divide error", "debug", "NMI", "breakpoint", "overflow", "bound range", "invalid opcode",
+    "device not available", "double fault", "coprocessor", "invalid TSS", "segment not present",
+    "stack fault", "general protection", "page fault", "reserved", "x87 FP", "alignment check",
+    "machine check", "SIMD FP" };
+
+static inline uint64_t rdmsr(uint32_t m) { uint32_t a, d; __asm__ volatile("rdmsr" : "=a"(a), "=d"(d) : "c"(m)); return ((uint64_t)d << 32) | a; }
+static inline void wrmsr(uint32_t m, uint64_t v) { __asm__ volatile("wrmsr" :: "c"(m), "a"((uint32_t)v), "d"((uint32_t)(v >> 32))); }
+
+void tss_set_rsp0(uint64_t rsp0) { tss.rsp0 = rsp0; kernel_rsp0 = rsp0; }
+
+void arch_init(void) {
+    gdt[0] = 0;
+    gdt[1] = 0x00AF9A000000FFFFULL;  /* 0x08 kernel code */
+    gdt[2] = 0x00CF92000000FFFFULL;  /* 0x10 kernel data */
+    gdt[3] = 0x00CFF2000000FFFFULL;  /* 0x18 user data   */
+    gdt[4] = 0x00AFFA000000FFFFULL;  /* 0x20 user code   */
+    uint64_t tb = (uint64_t)&tss, tl = sizeof(tss) - 1;
+    gdt[5] = (tl & 0xFFFF) | ((tb & 0xFFFFFF) << 16) | (0x89ULL << 40) | (((tl >> 16) & 0xF) << 48) | (((tb >> 24) & 0xFF) << 56);
+    gdt[6] = tb >> 32;
+    tss.iomap = sizeof(tss);
+    tss.ist[0] = (uint64_t)df_stack + sizeof df_stack;
+    dtr_t g = { sizeof gdt - 1, (uint64_t)gdt };
+    __asm__ volatile("lgdt %0" :: "m"(g));
+    __asm__ volatile("pushq $0x08\n\tlea 1f(%%rip), %%rax\n\tpushq %%rax\n\tlretq\n1:\n\t"
+                     "mov $0x10, %%ax\n\tmov %%ax, %%ds\n\tmov %%ax, %%es\n\tmov %%ax, %%ss\n\t"
+                     "xor %%eax, %%eax\n\tmov %%ax, %%fs\n\tmov %%ax, %%gs" ::: "rax", "memory");
+    __asm__ volatile("ltr %0" :: "r"((uint16_t)0x28));
+
+    for (int i = 0; i < 48; i++) {
+        uint64_t a = isr_table[i];
+        idt[i].off0 = a & 0xFFFF; idt[i].sel = 0x08; idt[i].ist = (i == 8) ? 1 : 0;
+        idt[i].type = 0x8E; idt[i].off1 = (a >> 16) & 0xFFFF; idt[i].off2 = a >> 32;
+    }
+    dtr_t d = { sizeof idt - 1, (uint64_t)idt };
+    __asm__ volatile("lidt %0" :: "m"(d));
+
+    /* EFER: SCE + NXE, SYSCALL MSRs */
+    wrmsr(0xC0000080, rdmsr(0xC0000080) | 1 | (1 << 11));
+    wrmsr(0xC0000081, (0x10ULL << 48) | (0x08ULL << 32));
+    wrmsr(0xC0000082, (uint64_t)syscall_entry);
+    wrmsr(0xC0000084, 0x700);
+    /* PAT: make entry 4 write-combining (default PAT: WB,WT,UC-,UC,WB,WT,UC-,UC) for the framebuffer */
+    wrmsr(0x277, 0x0007040100070406ULL);
+    /* SMEP if available */
+    uint32_t a = 7, b, c = 0, dd;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(dd));
+    if (b & (1 << 7)) {
+        uint64_t cr4; __asm__ volatile("mov %%cr4,%0" : "=r"(cr4)); cr4 |= 1 << 20;
+        __asm__ volatile("mov %0,%%cr4" :: "r"(cr4));
+    }
+}
+
+void isr_handler(regs_t *r) {
+    if (r->int_no >= 32) {
+        uint32_t irq = (uint32_t)r->int_no - 32;
+        HalEndOfInterrupt(irq);
+        if (irq == 0) {
+            ticks++;
+            if (current) current->cpu_ticks++;
+            VidBlink();
+            if (r->cs & 3) schedule();
+        } else irq_dispatch(irq);
+        return;
+    }
+    uint64_t cr2; __asm__ volatile("mov %%cr2,%0" : "=r"(cr2));
+    const char *nm = r->int_no < 20 ? exc_names[r->int_no] : "exception";
+    if (r->cs & 3) {
+        kprintf("\n\x1b[91m[%s pid %d] %s at rip=%lx", current->name, current->pid, nm, r->rip);
+        if (r->int_no == 14) kprintf(" addr=%lx", cr2);
+        kprintf(" -- terminated\x1b[0m\n");
+        proc_exit(139);
+    }
+    kpanic("%s (#%lu) in kernel  rip=%lx err=%lx cr2=%lx rsp=%lx", nm, r->int_no, r->rip, r->err, cr2, r->rsp);
+}

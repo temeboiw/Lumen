@@ -1,0 +1,104 @@
+#include "kernel.h"
+
+static int user_str(char *dst, uint64_t uva, size_t max) {
+    for (size_t i = 0; i < max; i++) {
+        if (i == 0 || ((uva + i) & 0xFFF) == 0)
+            if (!vmm_user_ok(current->cr3, uva + i, 1, 0)) return -1;
+        dst[i] = *(const char *)(uva + i);
+        if (!dst[i]) return 0;
+    }
+    dst[max - 1] = 0;
+    return 0;
+}
+
+void syscall_dispatch(regs_t *r) {
+    uint64_t a = r->rdi, b = r->rsi, c = r->rdx;
+    int64_t ret = -1;
+    switch (r->rax) {
+    case SYS_EXIT: proc_exit((int)a);
+    case SYS_WRITE:
+        if (b > 65536) b = 65536;
+        if (!vmm_user_ok(current->cr3, a, b, 0)) break;
+        console_write((const char *)a, b); ret = (int64_t)b; break;
+    case SYS_READKEY:
+        while (!kbd_available()) proc_block(W_KEY, 0);
+        ret = kbd_get(); break;
+    case SYS_POLLKEY: ret = kbd_available() ? kbd_get() : -1; break;
+    case SYS_SLEEP:
+        if (a) proc_block(W_SLEEP, ticks + (a + 9) / 10); else schedule();
+        ret = 0; break;
+    case SYS_TICKS: ret = (int64_t)(ticks * 10); break;
+    case SYS_YIELD: schedule(); ret = 0; break;
+    case SYS_SPAWN: {
+        char buf[256];
+        if (user_str(buf, a, sizeof buf)) break;
+        ret = proc_spawn(buf, current->pid); break; }
+    case SYS_WAIT: ret = proc_wait((int)a); break;
+    case SYS_GETPID: ret = current->pid; break;
+    case SYS_MAPFB: {
+        const BootInfo *bi = boot_info();
+        if (!vmm_user_ok(current->cr3, a, sizeof(fbinfo_t), 1)) break;
+        uint64_t bytes = (uint64_t)bi->fb_pitch * bi->fb_height, off = bi->fb_phys & 0xFFF;
+        if (!vmm_virt_to_phys(current->cr3, USER_FB_BASE))
+            for (uint64_t o = 0; o < bytes + off; o += 4096)
+                if (vmm_map(current->cr3, USER_FB_BASE + o, (bi->fb_phys & ~0xFFFULL) + o, PTE_U | PTE_W | PTE_NX | PTE_NOFREE | PTE_PAT)) goto done;
+        fbinfo_t *fi = (fbinfo_t *)a;
+        fi->addr = USER_FB_BASE + off; fi->width = bi->fb_width; fi->height = bi->fb_height;
+        fi->pitch = bi->fb_pitch; fi->format = bi->fb_format;
+        console_gfx_owner(current->pid); ret = 0; break; }
+    case SYS_SYSINFO: {
+        if (!vmm_user_ok(current->cr3, a, sizeof(sysinfo_t), 1)) break;
+        sysinfo_t *s = (sysinfo_t *)a; memset(s, 0, sizeof *s);
+        s->mem_total_kb = pmm_total_kb(); s->mem_free_kb = pmm_free_kb(); s->uptime_ms = ticks * 10;
+        s->nprocs = (uint32_t)proc_count(); console_size(&s->cols, &s->rows);
+        s->fb_w = boot_info()->fb_width; s->fb_h = boot_info()->fb_height;
+        memcpy(s->kernel, KERNEL_NAME, sizeof KERNEL_NAME); ret = 0; break; }
+    case SYS_CLEAR:
+        if (console_gfx_owner_get() == current->pid) console_gfx_owner(0); else console_clear();
+        ret = 0; break;
+    case SYS_PS: {
+        if (!vmm_user_ok(current->cr3, b, sizeof(psinfo_t), 1)) break;
+        int n = 0;
+        for (int i = 0; i < MAX_PROC; i++) {
+            if (procs[i].state == P_FREE) continue;
+            if (n++ != (int)a) continue;
+            psinfo_t *p = (psinfo_t *)b;
+            p->pid = procs[i].pid; p->parent = procs[i].parent; p->state = (uint32_t)procs[i].state;
+            p->cpu_ticks = procs[i].cpu_ticks; memcpy(p->name, procs[i].name, 32); ret = 0; break;
+        }
+        break; }
+    case SYS_REBOOT: HalReboot();
+    case SYS_SHUTDOWN: HalPowerOff(); kprintf("\n\x1b[93mIt is now safe to turn off your computer.\x1b[0m\n"); for (;;) __asm__ volatile("cli; hlt");
+    case SYS_GETTIME:
+        if (!vmm_user_ok(current->cr3, a, sizeof(rtc_t), 1)) break;
+        HalReadRtc((rtc_t *)a); ret = 0; break;
+    case SYS_SBRK: {
+        uint64_t old = current->brk, nw = old + (uint64_t)a;
+        if ((int64_t)a < 0 || nw > 0x1F000000ULL || nw < old) break;
+        for (uint64_t pg = (old + 4095) & ~4095ULL; pg < nw; pg += 4096) {
+            uint64_t f = pmm_alloc();
+            if (!f || vmm_map(current->cr3, pg, f, PTE_U | PTE_W | PTE_NX)) goto done;
+        }
+        current->brk = nw; ret = (int64_t)old; break; }
+    case SYS_MOUSE: {
+        if (!vmm_user_ok(current->cr3, a, sizeof(mouse_t), 1)) break;
+        mouse_t *m = (mouse_t *)a; mouse_get(&m->x, &m->y, &m->buttons); ret = 0; break; }
+    case SYS_OPEN: { char p[128]; if (user_str(p, a, sizeof p)) break; ret = vfs_open(current, p, (int)b); break; }
+    case SYS_READ:
+        if (!vmm_user_ok(current->cr3, b, c, 1)) break;
+        ret = vfs_read(current, (int)a, (void *)b, c); break;
+    case SYS_FWRITE:
+        if (!vmm_user_ok(current->cr3, b, c, 0)) break;
+        ret = vfs_write(current, (int)a, (const void *)b, c); break;
+    case SYS_CLOSE: ret = vfs_close(current, (int)a); break;
+    case SYS_UNLINK: { char p[128]; if (user_str(p, a, sizeof p)) break; ret = vfs_unlink(p); break; }
+    case SYS_MKDIR: { char p[128]; if (user_str(p, a, sizeof p)) break; ret = vfs_mkdir(p); break; }
+    case SYS_READDIR: { char p[128]; if (user_str(p, a, sizeof p) || !vmm_user_ok(current->cr3, c, sizeof(dirent_t), 1)) break;
+        ret = vfs_readdir(p, (int)b, (dirent_t *)c); break; }
+    case SYS_STAT: { char p[128]; if (user_str(p, a, sizeof p) || !vmm_user_ok(current->cr3, b, sizeof(dirent_t), 1)) break;
+        ret = vfs_stat(p, (dirent_t *)b); break; }
+    default: break;
+    }
+done:
+    r->rax = (uint64_t)ret;
+}

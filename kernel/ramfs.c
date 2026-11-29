@@ -1,0 +1,212 @@
+/* Writable RAM disk (up to 128 nodes, 1 MiB per file). Populated at boot from the files the boot manager
+ * preloaded (config\bootfiles.txt), so the tree looks like C:\Windows\System32\... Names are case-insensitive. */
+#include "kernel.h"
+
+#define RF_MAX 128
+#define RF_PAGES 256
+typedef struct { char path[96]; int type; uint64_t size; uint64_t pages[RF_PAGES]; } rnode_t;
+static rnode_t nodes[RF_MAX];
+
+static int is_sep(char c) { return c == '/' || c == '\\'; }
+static int norm(const char *in, char *out) {
+    char comp[16][48]; int nc = 0; const char *p = in;
+    if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':') p += 2;   /* drive letter */
+    while (*p) {
+        while (is_sep(*p)) p++;
+        if (!*p) break;
+        char c[48]; int l = 0;
+        while (*p && !is_sep(*p)) { if (l < 47) c[l++] = *p; p++; }
+        c[l] = 0;
+        if (!strcmp(c, ".")) continue;
+        if (!strcmp(c, "..")) { if (nc) nc--; continue; }
+        if (nc >= 16) return -1;
+        memcpy(comp[nc++], c, (size_t)l + 1);
+    }
+    int o = 0;
+    if (!nc) { out[0] = '/'; out[1] = 0; return 0; }
+    for (int i = 0; i < nc; i++) {
+        size_t l = strlen(comp[i]);
+        if (o + 1 + (int)l >= 95) return -1;
+        out[o++] = '/'; memcpy(out + o, comp[i], l); o += (int)l;
+    }
+    out[o] = 0;
+    return 0;
+}
+static int find(const char *path) {
+    for (int i = 0; i < RF_MAX; i++) if (nodes[i].type && !kstricmp(nodes[i].path, path)) return i;
+    return -1;
+}
+static int last_slash(const char *s) { int r = -1; for (int i = 0; s[i]; i++) if (s[i] == '/') r = i; return r; }
+static int parent_ok(const char *path) {
+    char par[96]; int ls = last_slash(path);
+    if (ls <= 0) return 1;
+    memcpy(par, path, (size_t)ls); par[ls] = 0;
+    int i = find(par);
+    return i >= 0 && nodes[i].type == 2;
+}
+static int ci_ncmp(const char *a, const char *b, size_t n) {
+    for (; n; n--, a++, b++) {
+        int x = (uint8_t)*a, y = (uint8_t)*b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return x - y;
+        if (!x) return 0;
+    }
+    return 0;
+}
+static int is_child(const char *np, const char *dir) {
+    if (!strcmp(dir, "/")) return last_slash(np) == 0;
+    size_t dl = strlen(dir);
+    return !ci_ncmp(np, dir, dl) && np[dl] == '/' && last_slash(np) == (int)dl;
+}
+static void free_pages_of(rnode_t *n) {
+    for (int i = 0; i < RF_PAGES; i++) if (n->pages[i]) { pmm_free(n->pages[i]); n->pages[i] = 0; }
+    n->size = 0;
+}
+static int new_node(const char *path, int type) {
+    if (strlen(path) >= 95 || !parent_ok(path)) return -1;
+    for (int i = 0; i < RF_MAX; i++) if (!nodes[i].type) {
+        memset(&nodes[i], 0, sizeof nodes[i]);
+        memcpy(nodes[i].path, path, strlen(path) + 1); nodes[i].type = type; return i;
+    }
+    return -1;
+}
+static uint64_t node_write(int n, uint64_t pos, const uint8_t *buf, uint64_t len) {
+    rnode_t *r = &nodes[n]; uint64_t done = 0;
+    while (done < len) {
+        uint64_t pg = pos >> 12, off = pos & 4095, ch = 4096 - off;
+        if (pg >= RF_PAGES) break;
+        if (ch > len - done) ch = len - done;
+        if (!r->pages[pg]) { r->pages[pg] = pmm_alloc(); if (!r->pages[pg]) break; }
+        memcpy((uint8_t *)P2V(r->pages[pg]) + off, buf + done, ch);
+        pos += ch; done += ch;
+        if (pos > r->size) r->size = pos;
+    }
+    return done;
+}
+static uint64_t node_read(int n, uint64_t pos, uint8_t *buf, uint64_t len) {
+    rnode_t *r = &nodes[n];
+    if (pos >= r->size) return 0;
+    if (len > r->size - pos) len = r->size - pos;
+    uint64_t done = 0;
+    while (done < len) {
+        uint64_t pg = pos >> 12, off = pos & 4095, ch = 4096 - off;
+        if (ch > len - done) ch = len - done;
+        if (r->pages[pg]) memcpy(buf + done, (uint8_t *)P2V(r->pages[pg]) + off, ch); else memset(buf + done, 0, ch);
+        pos += ch; done += ch;
+    }
+    return done;
+}
+
+/* create C:\a\b\c style directory chains */
+static int mkdir_p(const char *path) {
+    char tmp[96]; size_t n = strlen(path); memcpy(tmp, path, n + 1);
+    for (size_t i = 1; i <= n; i++) {
+        if (tmp[i] == '/' || tmp[i] == 0) {
+            char c = tmp[i]; tmp[i] = 0;
+            if (find(tmp) < 0 && new_node(tmp, 2) < 0) return -1;
+            tmp[i] = c;
+        }
+    }
+    return 0;
+}
+void vfs_init_boot(const BootInfo *bi) {
+    const BootFile *f = (const BootFile *)bi->files;
+    static const char *dirs[] = { "/Windows", "/Windows/System32", "/Windows/System32/drivers", "/Windows/System32/config", "/Users", "/Users/Public", "/Temp" };
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) mkdir_p(dirs[i]);
+    for (uint64_t i = 0; i < bi->file_count; i++) {
+        char p[96];
+        if (norm(f[i].path, p)) continue;
+        char par[96]; int ls = last_slash(p);
+        if (ls > 0) { memcpy(par, p, (size_t)ls); par[ls] = 0; mkdir_p(par); }
+        int n = find(p);
+        if (n < 0) n = new_node(p, 1);
+        if (n < 0) continue;
+        node_write(n, 0, (const uint8_t *)P2V(f[i].data_phys), f[i].size);
+    }
+}
+long long vfs_read_all(const char *path, void *buf, uint64_t max) {
+    char np[96];
+    if (norm(path, np)) return -1;
+    int n = find(np);
+    if (n < 0 || nodes[n].type != 1) return -1;
+    if (nodes[n].size > max) return -2;
+    return (long long)node_read(n, 0, (uint8_t *)buf, nodes[n].size);
+}
+
+int vfs_open(proc_t *p, const char *path, int flags) {
+    char np[96];
+    if (norm(path, np)) return -1;
+    int fd = -1;
+    for (int i = 0; i < MAX_FD; i++) if (!p->fds[i].kind) { fd = i; break; }
+    if (fd < 0) return -1;
+    fd_t *f = &p->fds[fd];
+    int n = find(np);
+    if (n >= 0) {
+        if (nodes[n].type == 2) return -1;
+        if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
+    } else {
+        if (!((flags & O_CREATE) && (flags & O_WRITE))) return -1;
+        n = new_node(np, 1);
+        if (n < 0) return -1;
+    }
+    f->kind = 1; f->node = n; f->pos = (flags & O_APPEND) ? nodes[n].size : 0; f->flags = flags;
+    return fd;
+}
+int vfs_close(proc_t *p, int fd) {
+    if (fd < 0 || fd >= MAX_FD || !p->fds[fd].kind) return -1;
+    memset(&p->fds[fd], 0, sizeof(fd_t)); return 0;
+}
+long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n) {
+    if (fd < 0 || fd >= MAX_FD || !p->fds[fd].kind || !(p->fds[fd].flags & O_READ)) return -1;
+    fd_t *f = &p->fds[fd];
+    uint64_t got = node_read(f->node, f->pos, (uint8_t *)buf, n);
+    f->pos += got; return (long long)got;
+}
+long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n) {
+    if (fd < 0 || fd >= MAX_FD || p->fds[fd].kind != 1 || !(p->fds[fd].flags & O_WRITE)) return -1;
+    fd_t *f = &p->fds[fd];
+    if (f->flags & O_APPEND) f->pos = nodes[f->node].size;
+    uint64_t done = node_write(f->node, f->pos, (const uint8_t *)buf, n);
+    f->pos += done;
+    return done || !n ? (long long)done : -1;
+}
+int vfs_unlink(const char *path) {
+    char np[96];
+    if (norm(path, np) || !strcmp(np, "/")) return -1;
+    int n = find(np);
+    if (n < 0) return -1;
+    if (nodes[n].type == 2)
+        for (int i = 0; i < RF_MAX; i++) if (nodes[i].type && is_child(nodes[i].path, np)) return -1;
+    free_pages_of(&nodes[n]); nodes[n].type = 0;
+    return 0;
+}
+int vfs_mkdir(const char *path) {
+    char np[96];
+    if (norm(path, np) || !strcmp(np, "/") || find(np) >= 0) return -1;
+    return new_node(np, 2) < 0 ? -1 : 0;
+}
+static void fill(dirent_t *o, const char *name, uint64_t size, uint32_t type) {
+    size_t l = strlen(name); if (l > 47) l = 47;
+    memset(o, 0, sizeof *o); memcpy(o->name, name, l); o->size = size; o->type = type;
+}
+int vfs_readdir(const char *path, int idx, dirent_t *out) {
+    char np[96];
+    if (norm(path, np) || idx < 0) return -1;
+    if (strcmp(np, "/")) { int d = find(np); if (d < 0 || nodes[d].type != 2) return -1; }
+    int k = 0;
+    for (int i = 0; i < RF_MAX; i++) {
+        if (!nodes[i].type || !is_child(nodes[i].path, np)) continue;
+        if (k++ == idx) { fill(out, nodes[i].path + last_slash(nodes[i].path) + 1, nodes[i].size, (uint32_t)nodes[i].type); return 0; }
+    }
+    return -1;
+}
+int vfs_stat(const char *path, dirent_t *out) {
+    char np[96];
+    if (norm(path, np)) return -1;
+    if (!strcmp(np, "/")) { fill(out, "/", 0, 2); return 0; }
+    int n = find(np);
+    if (n < 0) return -1;
+    fill(out, nodes[n].path + last_slash(nodes[n].path) + 1, nodes[n].size, (uint32_t)nodes[n].type);
+    return 0;
+}

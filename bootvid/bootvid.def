@@ -1,0 +1,10 @@
+LIBRARY bootvid.dll
+EXPORTS
+    VidInitialize
+    VidWrite
+    VidClear
+    VidBlink
+    VidSetGfxOwner
+    VidGetGfxOwner
+    VidGetSize
+    VidBigText
