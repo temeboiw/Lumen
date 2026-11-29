@@ -1,0 +1,12 @@
+LIBRARY ntoskrnl.exe
+EXPORTS
+    DbgPrint
+    IoConnectInterrupt
+    KbdInject
+    MouseInject
+    memcpy
+    memset
+    memmove
+    memcmp
+    strlen
+    strcmp

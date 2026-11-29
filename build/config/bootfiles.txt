@@ -1,0 +1,14 @@
+# files preloaded into the RAM disk (C:\)
+\Windows\System32\ntoskrnl.exe
+\Windows\System32\hal.dll
+\Windows\System32\bootvid.dll
+\Windows\System32\drivers\i8042prt.sys
+\Windows\System32\config\bootdrivers.txt
+\Windows\System32\smss.exe
+\Windows\System32\cmd.exe
+\Windows\System32\explorer.exe
+\Windows\System32\systeminfo.exe
+\Windows\System32\hello.exe
+\Windows\System32\plasma.exe
+\Windows\System32\stars.exe
+\readme.txt

@@ -1,0 +1,136 @@
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include <stdarg.h>
+#include "../include/bootinfo.h"
+#include "../include/abi.h"
+
+#define KERNEL_NAME "LUMEN NT prism 0.3"
+#define USER_LIMIT  0x0000800000000000ULL
+#define USER_STACK_TOP 0x7FFFF000ULL
+#define USER_STACK_PAGES 16
+#define MAX_PROC 16
+
+typedef struct regs {
+    uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
+    uint64_t int_no, err, rip, cs, rflags, rsp, ss;
+} regs_t;
+
+/* ---- ntoskrnl: lib ---- */
+void *memcpy(void *, const void *, size_t);
+void *memmove(void *, const void *, size_t);
+void *memset(void *, int, size_t);
+int memcmp(const void *, const void *, size_t);
+size_t strlen(const char *);
+int strcmp(const char *, const char *);
+int strncmp(const char *, const char *, size_t);
+int kstricmp(const char *, const char *);
+void kprintf(const char *fmt, ...);
+int DbgPrint(const char *fmt, ...);
+int kvsnprintf(char *buf, size_t n, const char *fmt, va_list ap);
+void kpanic(const char *fmt, ...) __attribute__((noreturn));
+
+/* ---- hal.dll ---- */
+void HalInitializeSystem(void);
+void HalEnableIrq(uint32_t irq);
+void HalEndOfInterrupt(uint32_t irq);
+void HalSerialWrite(char c);
+void HalReadRtc(rtc_t *t);
+void HalReboot(void);
+void HalPowerOff(void);
+uint8_t READ_PORT_UCHAR(uint16_t port);
+void WRITE_PORT_UCHAR(uint16_t port, uint8_t v);
+void WRITE_PORT_USHORT(uint16_t port, uint16_t v);
+
+/* ---- bootvid.dll ---- */
+void VidInitialize(const BootInfo *bi);
+void VidWrite(const char *s, size_t n);
+void VidClear(void);
+void VidBlink(void);
+void VidSetGfxOwner(int pid);
+int  VidGetGfxOwner(void);
+void VidGetSize(uint32_t *cols, uint32_t *rows);
+void VidBigText(const char *s, int scale, uint32_t c0, uint32_t c1);
+#define console_write VidWrite
+#define console_clear VidClear
+#define console_gfx_owner VidSetGfxOwner
+#define console_gfx_owner_get VidGetGfxOwner
+#define console_size VidGetSize
+
+/* ---- ntoskrnl: arch / interrupts / input ---- */
+void arch_init(void);
+void tss_set_rsp0(uint64_t rsp0);
+void isr_handler(regs_t *r);
+void syscall_dispatch(regs_t *r);
+extern uint64_t kernel_rsp0;
+void syscall_entry(void);
+void switch_context(uint64_t *old_sp, uint64_t new_sp);
+void first_entry(void);
+typedef void (*isr_fn)(void *);
+int  IoConnectInterrupt(uint32_t irq, isr_fn fn, void *ctx);
+void irq_dispatch(uint32_t irq);
+void KbdInject(int key);
+void MouseInject(int dx, int dy, int buttons);
+void input_init(const BootInfo *bi);
+int  kbd_available(void);
+int  kbd_get(void);
+void mouse_get(int32_t *x, int32_t *y, int32_t *b);
+extern volatile uint64_t ticks;
+
+/* ---- memory ---- */
+void pmm_init(const BootInfo *bi);
+uint64_t pmm_alloc(void);
+void pmm_free(uint64_t phys);
+uint64_t pmm_total_kb(void);
+uint64_t pmm_free_kb(void);
+#define P2V(p) ((void *)((uint64_t)(p) + HHDM_BASE))
+#define PTE_P 1ULL
+#define PTE_W 2ULL
+#define PTE_U 4ULL
+#define PTE_NOFREE (1ULL << 9)
+#define PTE_PAT (1ULL << 7)
+#define PTE_NX (1ULL << 63)
+void vmm_init(void);
+uint64_t vmm_new_space(void);
+int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags);
+uint64_t vmm_virt_to_phys(uint64_t pml4, uint64_t va);
+int vmm_user_ok(uint64_t pml4, uint64_t va, uint64_t len, int write);
+void vmm_destroy(uint64_t pml4);
+extern uint64_t kernel_pml4;
+
+/* ---- processes ---- */
+enum { P_FREE = 0, P_RUN, P_BLOCKED, P_ZOMBIE };
+enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP };
+typedef struct { int kind; int node; uint64_t size, pos; int flags; } fd_t;
+#define MAX_FD 8
+typedef struct proc {
+    int pid, parent, state, wait_kind, exit_code;
+    uint64_t wait_arg, cr3, ksp, kstack_top, cpu_ticks;
+    uint64_t brk;
+    fd_t fds[MAX_FD];
+    char name[32];
+} proc_t;
+extern proc_t *current;
+extern proc_t procs[MAX_PROC];
+void proc_init(void);
+int  proc_spawn(const char *cmdline, int parent);
+void proc_exit(int code) __attribute__((noreturn));
+void schedule(void);
+void proc_block(int kind, uint64_t arg);
+int  proc_wait(int pid);
+void proc_reap_orphans(void);
+int  proc_count(void);
+int  proc_alive(int pid);
+const BootInfo *boot_info(void);
+
+/* ---- file system: writable RAM disk populated from the boot volume ---- */
+void vfs_init_boot(const BootInfo *bi);
+int  vfs_open(proc_t *p, const char *path, int flags);
+long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n);
+long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n);
+int  vfs_close(proc_t *p, int fd);
+int  vfs_unlink(const char *path);
+int  vfs_mkdir(const char *path);
+int  vfs_readdir(const char *path, int idx, dirent_t *out);
+int  vfs_stat(const char *path, dirent_t *out);
+long long vfs_read_all(const char *path, void *buf, uint64_t max);

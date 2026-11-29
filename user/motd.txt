@@ -1,0 +1,7 @@
+LUMEN OS  --  prism kernel 0.2
+
+A from-scratch x86_64 operating system.
+  * UEFI bootloader, higher-half kernel, ring 0 / ring 3 split
+  * Preemptive multitasking, per-process address spaces, SYSCALL ABI
+  * Writable RAM filesystem, user heap, PS/2 keyboard + mouse
+  * Try:  desk   sysinfo   hello crash   plasma   stars   help
