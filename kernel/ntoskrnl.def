@@ -10,3 +10,24 @@ EXPORTS
     memcmp
     strlen
     strcmp
+    ExAllocatePool
+    ExAllocatePoolWithTag
+    ExAllocatePoolZero
+    ExFreePool
+    ExQueryPoolUsage
+    MmMapIoSpace
+    MmUnmapIoSpace
+    MmAllocateContiguousMemory
+    MmFreeContiguousMemory
+    MmGetPhysicalAddress
+    PciGetDeviceCount
+    PciGetDevice
+    PciFindDevice
+    PciFindClass
+    PciReadConfig
+    PciWriteConfig
+    PciEnableDevice
+    DxgkInitialize
+    DxgkCbQueryPostDisplayInformation
+    DxgkCbAcquirePostDisplayOwnership
+    DxgkCbReleasePostDisplayOwnership

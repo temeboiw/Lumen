@@ -24,6 +24,9 @@ int  ps_get(int idx, psinfo_t *p);
 void reboot(void) __attribute__((noreturn));
 void shutdown(void) __attribute__((noreturn));
 int  get_time(rtc_t *t);
+int  pci_info(int idx, pci_info_t *p);   /* returns device count, -1 past the end */
+int  gfx_info(int idx, gfxinfo_t *g);    /* returns adapter count, -1 past the end */
+int  gfx_present(const gfxpresent_t *p); /* 0 = presented through the display port, -1 = unavailable */
 
 int  sys_open(const char *path, int flags);
 long long sys_read(int fd, void *buf, long long n);

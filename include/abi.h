@@ -3,6 +3,7 @@
  * SYSCALL instruction: rax = number, args in rdi, rsi, rdx, r10, r8, r9.
  * Return value in rax. rcx and r11 are clobbered by the CPU. */
 #include <stdint.h>
+#include "pci.h"
 
 enum {
     SYS_EXIT = 0, SYS_WRITE, SYS_READKEY, SYS_POLLKEY, SYS_SLEEP, SYS_TICKS,
@@ -10,7 +11,7 @@ enum {
     SYS_MAPFB, SYS_SYSINFO, SYS_CLEAR, SYS_PS, SYS_REBOOT, SYS_SHUTDOWN,
     SYS_GETTIME,
     SYS_SBRK, SYS_MOUSE, SYS_OPEN, SYS_READ, SYS_FWRITE, SYS_CLOSE, SYS_UNLINK, SYS_MKDIR,
-    SYS_READDIR, SYS_STAT, SYS_COUNT
+    SYS_READDIR, SYS_STAT, SYS_PCIINFO, SYS_GFXINFO, SYS_GFXPRESENT, SYS_COUNT
 };
 
 #define KEY_UP    256
@@ -39,3 +40,20 @@ typedef struct { int32_t pid, parent; uint32_t state; uint32_t _pad; uint64_t cp
 typedef struct { char name[48]; uint64_t size; uint32_t type, _pad; } dirent_t;
 typedef struct { int32_t x, y, buttons, _pad; } mouse_t;
 typedef struct { uint16_t year; uint8_t month, day, hour, min, sec, _pad; } rtc_t;
+
+/* ---- display port (dxgkrnl) ---- */
+typedef struct { uint64_t src; uint32_t pitch, _pad; int32_t x, y, w, h; } gfxpresent_t;   /* src: user pointer to the pixel at (x,y) */
+typedef struct {
+    uint32_t adapters, index;
+    uint16_t vendor, device, subsys_vendor, subsys_device;
+    uint8_t  bus, dev, func, has_pci;
+    uint32_t revision, width, height, pitch, format, caps, primary, _pad[2];
+    uint64_t vram_bytes, presents, pixels;
+    char     driver[32], name[48];
+} gfxinfo_t;
+_Static_assert(sizeof(gfxpresent_t) == 32, "gfxpresent_t ABI");
+_Static_assert(sizeof(gfxinfo_t) == 160, "gfxinfo_t ABI");
+#define GFX_CAP_CPU_BLIT 0x01u
+#define GFX_CAP_GPU_BLIT 0x02u
+#define GFX_CAP_MODESET  0x04u
+#define GFX_CAP_3D       0x08u

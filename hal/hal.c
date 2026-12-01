@@ -2,10 +2,12 @@
 #include <stdint.h>
 #include "../include/abi.h"
 
+#ifndef LUMEN_HOST_TEST
 static inline void outb(uint16_t p, uint8_t v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
 static inline void outw(uint16_t p, uint16_t v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
 static inline uint8_t inb(uint16_t p) { uint8_t v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static inline void io_wait(void) { outb(0x80, 0); }
+#endif
 
 uint8_t READ_PORT_UCHAR(uint16_t port) { return inb(port); }
 void WRITE_PORT_UCHAR(uint16_t port, uint8_t v) { outb(port, v); }
@@ -64,4 +66,53 @@ void HalPowerOff(void) {
     outw(0x604, 0x2000);    /* QEMU / newer */
     outw(0xB004, 0x2000);   /* Bochs / older QEMU */
     outw(0x4004, 0x3400);   /* VirtualBox */
+}
+
+/* ---- PCI configuration space (mechanism #1: ports 0xCF8 / 0xCFC) ---- */
+static inline void outl(uint16_t p, uint32_t v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
+static inline uint32_t inl(uint16_t p) { uint32_t v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static uint32_t pci_rd32(uint32_t b, uint32_t d, uint32_t f, uint32_t off) {
+    outl(0xCF8, 0x80000000u | (b << 16) | (d << 11) | (f << 8) | (off & 0xFCu));
+    return inl(0xCFC);
+}
+static void pci_wr32(uint32_t b, uint32_t d, uint32_t f, uint32_t off, uint32_t v) {
+    outl(0xCF8, 0x80000000u | (b << 16) | (d << 11) | (f << 8) | (off & 0xFCu));
+    outl(0xCFC, v);
+}
+static int pci_args_ok(uint32_t b, uint32_t d, uint32_t f, uint32_t off, uint32_t size) {
+    if (b > 255 || d > 31 || f > 7 || off > 255) return 0;
+    if (size != 1 && size != 2 && size != 4) return 0;
+    return (off & 3u) + size <= 4u;
+}
+uint32_t HalPciReadConfig(uint32_t b, uint32_t d, uint32_t f, uint32_t off, uint32_t size) {
+    if (!pci_args_ok(b, d, f, off, size)) return 0xFFFFFFFFu;
+    uint32_t v = pci_rd32(b, d, f, off) >> ((off & 3u) * 8u);
+    return size == 1 ? (v & 0xFFu) : size == 2 ? (v & 0xFFFFu) : v;
+}
+void HalPciWriteConfig(uint32_t b, uint32_t d, uint32_t f, uint32_t off, uint32_t size, uint32_t val) {
+    if (!pci_args_ok(b, d, f, off, size)) return;
+    if (size == 4) { pci_wr32(b, d, f, off, val); return; }
+    uint32_t sh = (off & 3u) * 8u, mask = (size == 1 ? 0xFFu : 0xFFFFu) << sh;
+    uint32_t old = pci_rd32(b, d, f, off);
+    if ((off & ~3u) == 4 && sh == 0) old &= 0xFFFFu;      /* keep write-1-to-clear status bits untouched */
+    pci_wr32(b, d, f, off, (old & ~mask) | ((val << sh) & mask));
+}
+
+/* ---- KeStallExecutionProcessor: busy-wait on PIT channel 0. HalInitializeSystem programs it in mode 3 with
+ * reload 11932: the counter counts down by TWO per 1.193182 MHz clock (2.386364 units per microsecond). ---- */
+#define PIT_RELOAD 11932u
+static uint16_t pit_read(void) {
+    outb(0x43, 0x00);                                    /* latch channel 0 */
+    uint8_t lo = inb(0x40), hi = inb(0x40);
+    return (uint16_t)(lo | (hi << 8));
+}
+void KeStallExecutionProcessor(uint32_t us) {
+    uint64_t need = ((uint64_t)us * 2386364ull + 999999ull) / 1000000ull, got = 0;
+    uint16_t last = pit_read();
+    for (uint32_t i = 0; got < need && i < 50000000u; i++) {   /* the cap keeps a dead PIT from hanging the kernel */
+        uint16_t now = pit_read();
+        if (now > PIT_RELOAD) continue;
+        got += last >= now ? (uint32_t)(last - now) : (uint32_t)last + (PIT_RELOAD - now);
+        last = now;
+    }
 }

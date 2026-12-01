@@ -27,6 +27,15 @@ void KiMain(BootInfo *bi) {
     ok("Mm: %lu MiB usable physical memory", pmm_total_kb() / 1024);
     vmm_init();
     ok("Mm: 4-level paging, higher-half kernel, per-process address spaces");
+    MmInitializeSystem();
+    ok("Mm: system I/O space mapper + non-paged pool");
+    PciInitializeSystem();
+    ok("Io: PCI bus scan, %d device(s)", PciGetDeviceCount());
+    for (int i = 0; i < PciGetDeviceCount(); i++) {
+        const pci_info_t *pd = PciGetDevice(i);
+        if (pd->class_code != PCI_CLASS_DISPLAY) continue;
+        ok("Io: display adapter %04x:%04x (%s) at %02x:%02x.%u", pd->vendor, pd->device, pci_vendor_name(pd->vendor), pd->bus, pd->dev, pd->func);
+    }
     vfs_init_boot(bi);
     ok("Io: RAM disk mounted as C:\\ (%lu boot files)", bi->file_count);
     input_init(bi);
@@ -39,6 +48,14 @@ void KiMain(BootInfo *bi) {
         int st = entry();
         ok("Io: DriverEntry(%s) returned %d", m[i].name, st);
     }
+    DxgkStartAdapters();
+    ok("Dxgkrnl: %d display adapter(s) started", DxgkGetAdapterCount());
+    for (int i = 0; i < DxgkGetAdapterCount(); i++) {
+        gfxinfo_t gi;
+        if (DxgkQueryAdapterStatus(i, &gi) != DXGK_OK) continue;
+        ok("Dxgkrnl: adapter %d: %s via %s, %ux%u%s", i, gi.name, gi.driver, gi.width, gi.height, gi.primary ? " (primary)" : "");
+    }
+    if (!DxgkGetAdapterCount()) kprintf("\x1b[93mDxgkrnl: no display adapter started - the desktop will use the raw framebuffer\x1b[0m\n");
     kprintf("\n");
 
     int init_pid = proc_spawn("smss.exe", 0);

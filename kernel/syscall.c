@@ -97,6 +97,27 @@ void syscall_dispatch(regs_t *r) {
         ret = vfs_readdir(p, (int)b, (dirent_t *)c); break; }
     case SYS_STAT: { char p[128]; if (user_str(p, a, sizeof p) || !vmm_user_ok(current->cr3, b, sizeof(dirent_t), 1)) break;
         ret = vfs_stat(p, (dirent_t *)b); break; }
+    case SYS_PCIINFO: {
+        if (!vmm_user_ok(current->cr3, b, sizeof(pci_info_t), 1)) break;
+        const pci_info_t *pi = PciGetDevice((int)a);
+        if (!pi) break;
+        memcpy((void *)b, pi, sizeof *pi); ret = PciGetDeviceCount(); break; }
+    case SYS_GFXINFO: {
+        gfxinfo_t gi;
+        if (!vmm_user_ok(current->cr3, b, sizeof gi, 1)) break;
+        if (DxgkQueryAdapterStatus((int)a, &gi) != DXGK_OK) break;
+        memcpy((void *)b, &gi, sizeof gi); ret = DxgkGetAdapterCount(); break; }
+    case SYS_GFXPRESENT: {
+        gfxpresent_t gp;
+        if (!vmm_user_ok(current->cr3, a, sizeof gp, 0)) break;
+        memcpy(&gp, (const void *)a, sizeof gp);
+        if (gp.w <= 0 || gp.h <= 0 || gp.w > 16384 || gp.h > 16384) break;
+        if (gp.x < -16384 || gp.x > 16384 || gp.y < -16384 || gp.y > 16384) break;
+        if (gp.pitch < (uint32_t)gp.w * 4 || gp.pitch > (1u << 20)) break;
+        if (!vmm_user_ok(current->cr3, gp.src, (uint64_t)(gp.h - 1) * gp.pitch + (uint64_t)gp.w * 4, 0)) break;
+        if (console_gfx_owner_get() != current->pid) console_gfx_owner(current->pid);
+        if (DxgkPresent((const void *)gp.src, gp.pitch, gp.x, gp.y, gp.w, gp.h) == DXGK_OK) ret = 0;
+        break; }
     default: break;
     }
 done:

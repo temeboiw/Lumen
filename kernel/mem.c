@@ -129,3 +129,29 @@ void vmm_destroy(uint64_t pml4) {
     }
     pmm_free(pml4);
 }
+
+/* ---- GPU stack phase 1: contiguous physical allocation (DMA) and single-page unmap ---- */
+uint64_t pmm_alloc_contig(uint64_t n, uint64_t max_phys) {
+    if (!n || n > npages) return 0;
+    uint64_t limit = npages;
+    if (max_phys && (max_phys >> 12) < limit) limit = max_phys >> 12;
+    uint64_t run = 0;
+    for (uint64_t pg = 256; pg < limit; pg++) {               /* never below 1 MiB */
+        if (bit_get(pg)) { run = 0; continue; }
+        if (++run == n) {
+            uint64_t s = pg - n + 1;
+            for (uint64_t i = s; i <= pg; i++) { bit_set(i); free_pages--; memset(P2V(i << 12), 0, 4096); }
+            return s << 12;
+        }
+    }
+    return 0;
+}
+void pmm_free_contig(uint64_t phys, uint64_t n) { for (uint64_t i = 0; i < n; i++) pmm_free(phys + i * 4096); }
+uint64_t vmm_unmap(uint64_t pml4, uint64_t va) {
+    uint64_t *e = walk_leaf(pml4, va);
+    if (!e || !(*e & PTE_P)) return 0;
+    uint64_t pa = *e & 0x000FFFFFFFFFF000ULL;
+    *e = 0;
+    __asm__ volatile("invlpg (%0)" :: "r"(va) : "memory");
+    return pa;
+}
