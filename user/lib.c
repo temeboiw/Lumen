@@ -174,3 +174,8 @@ void *realloc(void *p, size_t n) {
     if (q) { memcpy(q, p, b->size); free(p); }
     return q;
 }
+
+int pci_info(int idx, pci_info_t *p) { return (int)lumen_syscall(SYS_PCIINFO, idx, (long long)p, 0); }
+
+int gfx_info(int idx, gfxinfo_t *g) { return (int)lumen_syscall(SYS_GFXINFO, idx, (long long)g, 0); }
+int gfx_present(const gfxpresent_t *p) { return (int)lumen_syscall(SYS_GFXPRESENT, (long long)p, 0, 0); }

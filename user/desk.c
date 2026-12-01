@@ -342,30 +342,38 @@ static void composite_rect(int x, int y, int w, int h) {
     CX0 = 0; CY0 = 0; CX1 = W; CY1 = H;
 }
 static inline void flush_wc(void) { __asm__ volatile("sfence" ::: "memory"); }
-static void blit_rect(int x, int y, int w, int h) { for (int j = y; j < y + h; j++) memcpy(fb + j * FS + x, back + j * W + x, (size_t)w * 4); flush_wc(); }
+static int use_gfx = 1;
+static void present_buf(const uint32_t *src, int pitch_bytes, int x, int y, int w, int h) {
+    if (use_gfx) {
+        gfxpresent_t p; p.src = (uint64_t)(uintptr_t)src; p.pitch = (uint32_t)pitch_bytes; p._pad = 0; p.x = x; p.y = y; p.w = w; p.h = h;
+        if (gfx_present(&p) == 0) return;
+        use_gfx = 0;                      /* no display adapter / unsupported: fall back to the mapped framebuffer */
+    }
+    for (int j = 0; j < h; j++) memcpy(fb + (y + j) * FS + x, (const uint8_t *)src + (size_t)j * pitch_bytes, (size_t)w * 4);
+    flush_wc();
+}
+static void blit_rect(int x, int y, int w, int h) { present_buf(back + y * W + x, W * 4, x, y, w, h); }
 
 static const char *cur_art[19] = {
     "X           ", "XX          ", "X.X         ", "X..X        ", "X...X       ", "X....X      ", "X.....X     ", "X......X    ",
     "X.......X   ", "X........X  ", "X.....XXXXX ", "X..X..X     ", "X.X X..X    ", "XX  X..X    ", "X    X..X   ", "     X..X   ",
     "      X..X  ", "      X..X  ", "       XX   " };
 static inline void flush_wc2(void) { __asm__ volatile("sfence" ::: "memory"); }
-static void cursor_restore(int x, int y) {
-    for (int j = 0; j < 19; j++) {
-        int py = y + j; if (py < 0 || py >= H) continue;
-        for (int i = 0; i < 12; i++) { int px = x + i; if (px >= 0 && px < W) fb[py * FS + px] = back[py * W + px]; }
-    }
-}
-static void cursor_draw(int x, int y) {
+static uint32_t cbuf[19 * 12];
+static void cursor_put(int x, int y, int draw) {      /* compose scene (+ cursor) for the 12x19 box and present it */
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + 12 > W ? W : x + 12, y1 = y + 19 > H ? H : y + 19;
+    if (x1 <= x0 || y1 <= y0) return;
     uint32_t k = col(0x000000), wh = col(0xffffff);
-    for (int j = 0; j < 19; j++) {
-        int py = y + j; if (py < 0 || py >= H) continue;
-        for (int i = 0; i < 12; i++) {
-            char c = cur_art[j][i]; int px = x + i;
-            if (c == ' ' || px < 0 || px >= W) continue;
-            fb[py * FS + px] = c == 'X' ? k : wh;
+    for (int py = y0; py < y1; py++)
+        for (int px = x0; px < x1; px++) {
+            uint32_t v = back[py * W + px];
+            if (draw) { char c = cur_art[py - y][px - x]; if (c != ' ') v = c == 'X' ? k : wh; }
+            cbuf[(py - y0) * 12 + (px - x0)] = v;
         }
-    }
+    present_buf(cbuf, 12 * 4, x0, y0, x1 - x0, y1 - y0);
 }
+static void cursor_restore(int x, int y) { cursor_put(x, y, 0); }
+static void cursor_draw(int x, int y) { cursor_put(x, y, 1); }
 
 static void make_wallpaper(void) {
     int bx = W * 3 / 4, by = H * 3 / 10, br = H * 6 / 10, cx2 = W / 5, cy2 = H * 7 / 10, cr = H / 2;

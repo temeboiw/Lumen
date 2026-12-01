@@ -134,3 +134,16 @@ int  vfs_mkdir(const char *path);
 int  vfs_readdir(const char *path, int idx, dirent_t *out);
 int  vfs_stat(const char *path, dirent_t *out);
 long long vfs_read_all(const char *path, void *buf, uint64_t max);
+
+/* ---- GPU stack phase 1: PCI, pool, I/O space (driver-facing part lives in include/ntddk.h) ---- */
+#include "../include/ntddk.h"
+uint32_t HalPciReadConfig(uint32_t bus, uint32_t dev, uint32_t fn, uint32_t off, uint32_t size);
+void HalPciWriteConfig(uint32_t bus, uint32_t dev, uint32_t fn, uint32_t off, uint32_t size, uint32_t val);
+#define PTE_PWT (1ULL << 3)
+#define PTE_PCD (1ULL << 4)
+uint64_t pmm_alloc_contig(uint64_t npages, uint64_t max_phys);
+void pmm_free_contig(uint64_t phys, uint64_t npages);
+uint64_t vmm_unmap(uint64_t pml4, uint64_t va);
+void MmInitializeSystem(void);
+void PciInitializeSystem(void);
+#include "../include/dxgkrnl.h"      /* GPU stack phase 2: display port */

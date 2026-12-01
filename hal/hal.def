@@ -10,3 +10,6 @@ EXPORTS
     READ_PORT_UCHAR
     WRITE_PORT_UCHAR
     WRITE_PORT_USHORT
+    HalPciReadConfig
+    HalPciWriteConfig
+    KeStallExecutionProcessor
