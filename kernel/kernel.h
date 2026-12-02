@@ -53,7 +53,7 @@ void VidGetSize(uint32_t *cols, uint32_t *rows);
 void VidBigText(const char *s, int scale, uint32_t c0, uint32_t c1);
 #define console_write VidWrite
 #define console_clear VidClear
-#define console_gfx_owner VidSetGfxOwner
+#define console_gfx_owner KeSetGfxOwner
 #define console_gfx_owner_get VidGetGfxOwner
 #define console_size VidGetSize
 

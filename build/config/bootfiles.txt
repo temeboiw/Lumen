@@ -4,6 +4,8 @@
 \Windows\System32\bootvid.dll
 \Windows\System32\drivers\i8042prt.sys
 \Windows\System32\drivers\basicdisplay.sys
+\Windows\System32\drivers\bochsvga.sys
+\Windows\System32\drivers\viogpudo.sys
 \Windows\System32\config\bootdrivers.txt
 \Windows\System32\smss.exe
 \Windows\System32\cmd.exe

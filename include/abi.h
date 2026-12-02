@@ -11,7 +11,7 @@ enum {
     SYS_MAPFB, SYS_SYSINFO, SYS_CLEAR, SYS_PS, SYS_REBOOT, SYS_SHUTDOWN,
     SYS_GETTIME,
     SYS_SBRK, SYS_MOUSE, SYS_OPEN, SYS_READ, SYS_FWRITE, SYS_CLOSE, SYS_UNLINK, SYS_MKDIR,
-    SYS_READDIR, SYS_STAT, SYS_PCIINFO, SYS_GFXINFO, SYS_GFXPRESENT, SYS_COUNT
+    SYS_READDIR, SYS_STAT, SYS_PCIINFO, SYS_GFXINFO, SYS_GFXPRESENT, SYS_GFXMODE, SYS_COUNT
 };
 
 #define KEY_UP    256
@@ -57,3 +57,11 @@ _Static_assert(sizeof(gfxinfo_t) == 160, "gfxinfo_t ABI");
 #define GFX_CAP_GPU_BLIT 0x02u
 #define GFX_CAP_MODESET  0x04u
 #define GFX_CAP_3D       0x08u
+
+/* ---- display port: modes (SYS_GFXMODE) ---- */
+#define GFX_CAP_DMA_SCANOUT 0x10u
+#define GFXMODE_ENUM    0   /* adapter, index -> width, height, format, refresh */
+#define GFXMODE_SET     1   /* adapter, width, height (must be an enumerated mode) */
+#define GFXMODE_RESTORE 2   /* back to the boot (console) mode */
+typedef struct { uint32_t op, adapter, index, width, height, format, refresh, _pad; } gfxmode_t;
+_Static_assert(sizeof(gfxmode_t) == 32, "gfxmode_t ABI");

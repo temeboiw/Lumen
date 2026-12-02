@@ -1,5 +1,14 @@
-/* ntoskrnl.exe - dxgkrnl: display port driver. Adapter discovery, miniport binding, present routing. */
+/* ntoskrnl.exe - dxgkrnl: display port driver. Adapter discovery, miniport binding, present routing,
+ * console redirection (for scanouts that are not the firmware framebuffer) and boot-mode restore. */
 #include "kernel.h"
+
+#ifndef LUMEN_HOST_TEST
+static inline uint64_t irq_save(void) { uint64_t f; __asm__ volatile("pushfq; popq %0; cli" : "=r"(f) :: "memory"); return f; }
+static inline void irq_restore(uint64_t f) { if (f & 0x200) __asm__ volatile("sti" ::: "memory"); }
+#else
+static inline uint64_t irq_save(void) { return 0; }
+static inline void irq_restore(uint64_t f) { (void)f; }
+#endif
 
 typedef struct {
     int owns_boot, primary, drv, has_pci;
@@ -16,6 +25,10 @@ static adapter_t adapters[DXGK_MAX_ADAPTERS];
 static int nadapters;
 static adapter_t *g_primary;
 static int boot_display_owned;
+
+static int g_busy;                                          /* a miniport call is in flight (console flushes arrive from the timer ISR) */
+static uint32_t pend0 = 0xFFFFFFFFu, pend1;                 /* console rows waiting for the busy miniport */
+static struct { int valid; uint8_t *base; uint32_t pitch, w, h, fmt; } con;
 
 static void copy_str(char *d, const char *s, size_t n) {
     size_t i = 0;
@@ -46,6 +59,83 @@ int DxgkCbAcquirePostDisplayOwnership(DXGK_DISPLAY_INFORMATION *out) {
 }
 void DxgkCbReleasePostDisplayOwnership(void) { boot_display_owned = 0; }
 
+/* ---------------- presenting ---------------- */
+static int present_core(adapter_t *a, const void *src, uint32_t pitch, int64_t x, int64_t y, int64_t w, int64_t h) {
+    int64_t x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int64_t)a->mode.Width) x1 = a->mode.Width;
+    if (y1 > (int64_t)a->mode.Height) y1 = a->mode.Height;
+    if (x1 <= x0 || y1 <= y0) return DXGK_OK;             /* entirely off screen */
+    DXGK_PRESENT p;
+    p.Src = (const uint8_t *)src + (uint64_t)(y0 - y) * pitch + (uint64_t)(x0 - x) * 4;
+    p.SrcPitch = pitch;
+    p.Dest.left = (int32_t)x0; p.Dest.top = (int32_t)y0; p.Dest.right = (int32_t)x1; p.Dest.bottom = (int32_t)y1;
+    g_busy = 1;
+    int st = drivers[a->drv].DxgkDdiPresent(a->ctx, &p);
+    g_busy = 0;
+    if (st == DXGK_OK) { a->presents++; a->pixels += (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0); }
+    return st;
+}
+
+static void console_present(uint32_t y0, uint32_t y1) {
+    adapter_t *a = g_primary;
+    if (!a || !con.valid) return;
+    if (a->mode.Width != con.w || a->mode.Height != con.h) return;   /* display is not in the console geometry */
+    if (y1 > con.h) y1 = con.h;
+    if (y1 <= y0) return;
+    present_core(a, con.base + (size_t)y0 * con.pitch, con.pitch, 0, y0, con.w, y1 - y0);
+}
+
+static void flush_pending(void) {
+    for (;;) {
+        uint64_t fl = irq_save();
+        uint32_t a = pend0, b = pend1;
+        pend0 = 0xFFFFFFFFu; pend1 = 0;
+        irq_restore(fl);
+        if (b <= a) return;
+        console_present(a, b);
+    }
+}
+
+static void console_flush_cb(uint32_t y0, uint32_t y1) {          /* called by bootvid, possibly from the timer ISR */
+    uint64_t fl = irq_save();
+    if (y0 < pend0) pend0 = y0;
+    if (y1 > pend1) pend1 = y1;
+    irq_restore(fl);
+    if (!g_busy) flush_pending();
+}
+
+int DxgkPresent(const void *src, uint32_t pitch, int32_t x, int32_t y, int32_t w, int32_t h) {
+    adapter_t *a = g_primary;
+    if (!a || !src || w <= 0 || h <= 0) return DXGK_E_INVALID;
+    int st = present_core(a, src, pitch, x, y, w, h);
+    flush_pending();
+    return st;
+}
+
+/* The console of a non-firmware scanout draws into the miniport's own surface; the existing picture is carried over. */
+static void console_attach(adapter_t *a) {
+    const DXGK_INITIALIZATION_DATA *dr = &drivers[a->drv];
+    DXGK_CONSOLE_SURFACE s;
+    const BootInfo *bi = boot_info();
+    memset(&con, 0, sizeof con);
+    if (!dr->DxgkDdiGetConsoleSurface) return;
+    memset(&s, 0, sizeof s);
+    if (dr->DxgkDdiGetConsoleSurface(a->ctx, &s) != DXGK_OK || !s.Base) return;
+    if (!bi || !bi->fb_phys || s.Width != bi->fb_width || s.Height != bi->fb_height || s.Format != bi->fb_format) return;
+    const uint8_t *fw = (const uint8_t *)(bi->hhdm + bi->fb_phys);
+    for (uint32_t y = 0; y < s.Height; y++)
+        memcpy((uint8_t *)s.Base + (size_t)y * s.Pitch, fw + (size_t)y * bi->fb_pitch, (size_t)s.Width * 4);
+    uint64_t fl = irq_save();
+    con.valid = 1; con.base = s.Base; con.pitch = s.Pitch; con.w = s.Width; con.h = s.Height; con.fmt = s.Format;
+    VidSetSurface(s.Base, s.Pitch);
+    VidSetFlushCallback(console_flush_cb);
+    irq_restore(fl);
+    console_present(0, con.h);
+}
+
+/* ---------------- adapter discovery ---------------- */
 /* Offer one device (pci == NULL: root-enumerated) to the miniports of one class; first that starts wins. */
 static int start_on(const pci_info_t *pci, int fallback_pass) {
     for (int d = 0; d < ndrivers && nadapters < DXGK_MAX_ADAPTERS; d++) {
@@ -85,7 +175,7 @@ void DxgkStartAdapters(void) {
     if (nadapters == 0 && ndrivers) start_on(0, 1);       /* nothing claimed a PCI adapter: root-enumerated fallback */
     for (int i = 0; i < nadapters; i++) if (adapters[i].owns_boot) g_primary = &adapters[i];
     if (!g_primary && nadapters) g_primary = &adapters[0];
-    if (g_primary) g_primary->primary = 1;
+    if (g_primary) { g_primary->primary = 1; console_attach(g_primary); }
 }
 
 int DxgkGetAdapterCount(void) { return nadapters; }
@@ -108,25 +198,6 @@ int DxgkQueryAdapterStatus(int idx, gfxinfo_t *g) {
     return DXGK_OK;
 }
 
-/* Present a rectangle of 32-bit pixels. (x,y) is where src's first pixel lands on the primary adapter's display. */
-int DxgkPresent(const void *src, uint32_t pitch, int32_t x, int32_t y, int32_t w, int32_t h) {
-    adapter_t *a = g_primary;
-    if (!a || !src || w <= 0 || h <= 0) return DXGK_E_INVALID;
-    int64_t x0 = x, y0 = y, x1 = (int64_t)x + w, y1 = (int64_t)y + h;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > (int64_t)a->mode.Width) x1 = a->mode.Width;
-    if (y1 > (int64_t)a->mode.Height) y1 = a->mode.Height;
-    if (x1 <= x0 || y1 <= y0) return DXGK_OK;             /* entirely off screen */
-    DXGK_PRESENT p;
-    p.Src = (const uint8_t *)src + (uint64_t)(y0 - y) * pitch + (uint64_t)(x0 - x) * 4;
-    p.SrcPitch = pitch;
-    p.Dest.left = (int32_t)x0; p.Dest.top = (int32_t)y0; p.Dest.right = (int32_t)x1; p.Dest.bottom = (int32_t)y1;
-    int st = drivers[a->drv].DxgkDdiPresent(a->ctx, &p);
-    if (st == DXGK_OK) { a->presents++; a->pixels += (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0); }
-    return st;
-}
-
 int DxgkEnumDisplayModes(int idx, uint32_t i, DXGK_MODE *m) {
     if (idx < 0 || idx >= nadapters || !m) return DXGK_E_INVALID;
     const DXGK_INITIALIZATION_DATA *dr = &drivers[adapters[idx].drv];
@@ -141,7 +212,31 @@ int DxgkSetDisplayMode(int idx, const DXGK_MODE *m) {
     adapter_t *a = &adapters[idx];
     const DXGK_INITIALIZATION_DATA *dr = &drivers[a->drv];
     if (!dr->DxgkDdiCommitVidPn) return DXGK_E_NOT_SUPPORTED;
-    int st = dr->DxgkDdiCommitVidPn(a->ctx, m);
-    if (st == DXGK_OK) a->mode = *m;
+    DXGK_MODE want = *m, e;
+    int listed = 0;
+    for (uint32_t i = 0; i < 256 && DxgkEnumDisplayModes(idx, i, &e) == DXGK_OK; i++)
+        if (e.Width == want.Width && e.Height == want.Height) { listed = 1; want.RefreshRate = e.RefreshRate; break; }
+    if (!listed) return DXGK_E_INVALID;                    /* only modes the miniport enumerates */
+    want.Format = a->mode.Format;                          /* the pixel format is fixed per adapter */
+    if (g_busy) return DXGK_E_FAIL;
+    g_busy = 1;
+    int st = dr->DxgkDdiCommitVidPn(a->ctx, &want);
+    g_busy = 0;
+    if (st == DXGK_OK) a->mode = want;
+    flush_pending();
     return st;
+}
+
+int DxgkRestoreBootMode(void) {
+    adapter_t *a = g_primary;
+    DXGK_DISPLAY_INFORMATION di;
+    if (!a || g_busy || DxgkCbQueryPostDisplayInformation(&di) != DXGK_OK) return DXGK_E_FAIL;
+    if (a->mode.Width == di.Width && a->mode.Height == di.Height) return DXGK_OK;
+    DXGK_MODE m; m.Width = di.Width; m.Height = di.Height; m.Format = di.Format; m.RefreshRate = 0;
+    return DxgkSetDisplayMode((int)(a - adapters), &m);
+}
+
+void KeSetGfxOwner(int pid) {
+    if (pid == 0 && VidGetGfxOwner() != 0) DxgkRestoreBootMode();   /* console geometry first, then repaint it */
+    VidSetGfxOwner(pid);
 }

@@ -1,6 +1,6 @@
 #pragma once
 /* dxgkrnl display port + miniport DDI (a compact, WDDM-shaped interface).
- * Display miniports (BasicDisplay.sys now; Bochs/virtio-gpu/vendor drivers later) call DxgkInitialize()
+ * Display miniports (BasicDisplay.sys, bochsvga.sys, viogpudo.sys, later vendor drivers) call DxgkInitialize()
  * from DriverEntry. dxgkrnl enumerates PCI display adapters, offers each to the registered miniports
  * (vendor drivers first, DXGK_DRIVER_FALLBACK drivers last) and routes presents from user mode. */
 #include <stdint.h>
@@ -20,10 +20,11 @@
 
 #define DXGK_DRIVER_FALLBACK 0x1u      /* only tried on adapters no other miniport claimed */
 
-#define DXGK_CAP_CPU_BLIT GFX_CAP_CPU_BLIT   /* DdiPresent copies pixels with the CPU */
-#define DXGK_CAP_GPU_BLIT GFX_CAP_GPU_BLIT   /* DdiPresent is executed by a 2D engine / DMA */
-#define DXGK_CAP_MODESET  GFX_CAP_MODESET    /* DdiCommitVidPn can change the mode */
-#define DXGK_CAP_3D       GFX_CAP_3D
+#define DXGK_CAP_CPU_BLIT    GFX_CAP_CPU_BLIT      /* DdiPresent copies pixels with the CPU */
+#define DXGK_CAP_GPU_BLIT    GFX_CAP_GPU_BLIT      /* DdiPresent is executed by a 2D engine */
+#define DXGK_CAP_MODESET     GFX_CAP_MODESET       /* DdiCommitVidPn can change the mode */
+#define DXGK_CAP_3D          GFX_CAP_3D
+#define DXGK_CAP_DMA_SCANOUT GFX_CAP_DMA_SCANOUT   /* the device scans out of system memory it reads by DMA */
 
 enum { DXGK_FORMAT_RGBX = 0, DXGK_FORMAT_BGRX = 1 };   /* same numbering as BootInfo.fb_format */
 
@@ -51,6 +52,11 @@ typedef struct {
     DXGK_RECT   Dest;                  /* already clipped to the current mode */
 } DXGK_PRESENT;
 
+typedef struct {                       /* system-memory surface the boot console draws into (miniports that do not scan out the firmware fb) */
+    void    *Base;                     /* kernel virtual address, stays valid for the life of the adapter */
+    uint32_t Pitch, Width, Height, Format;
+} DXGK_CONSOLE_SURFACE;
+
 typedef struct {
     uint32_t Size, Version, Flags;
     const char *Name;
@@ -61,6 +67,7 @@ typedef struct {
     int  (*DxgkDdiEnumVidPnModes)(void *Ctx, uint32_t Index, DXGK_MODE *Mode);   /* DXGK_E_INVALID past the end */
     int  (*DxgkDdiCommitVidPn)(void *Ctx, const DXGK_MODE *Mode);
     int  (*DxgkDdiPresent)(void *Ctx, const DXGK_PRESENT *Present);
+    int  (*DxgkDdiGetConsoleSurface)(void *Ctx, DXGK_CONSOLE_SURFACE *Surface);   /* optional */
 } DXGK_INITIALIZATION_DATA;
 
 /* ---- services for miniports (exported by ntoskrnl.exe) ---- */
@@ -75,4 +82,8 @@ int  DxgkGetAdapterCount(void);
 int  DxgkQueryAdapterStatus(int adapter, gfxinfo_t *out);
 int  DxgkPresent(const void *src, uint32_t pitch, int32_t x, int32_t y, int32_t w, int32_t h);
 int  DxgkEnumDisplayModes(int adapter, uint32_t index, DXGK_MODE *mode);
-int  DxgkSetDisplayMode(int adapter, const DXGK_MODE *mode);
+int  DxgkSetDisplayMode(int adapter, const DXGK_MODE *mode);             /* must be one of the enumerated modes */
+int  DxgkRestoreBootMode(void);                                          /* back to the firmware (console) geometry */
+void KeSetGfxOwner(int pid);                                             /* console ownership; restores the boot mode on release */
+void VidSetSurface(void *base, uint32_t pitch);                          /* bootvid.dll */
+void VidSetFlushCallback(void (*cb)(uint32_t y0, uint32_t y1));

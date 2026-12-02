@@ -118,6 +118,25 @@ void syscall_dispatch(regs_t *r) {
         if (console_gfx_owner_get() != current->pid) console_gfx_owner(current->pid);
         if (DxgkPresent((const void *)gp.src, gp.pitch, gp.x, gp.y, gp.w, gp.h) == DXGK_OK) ret = 0;
         break; }
+    case SYS_GFXMODE: {
+        gfxmode_t gm;
+        DXGK_MODE dm;
+        if (!vmm_user_ok(current->cr3, a, sizeof gm, 1)) break;
+        memcpy(&gm, (const void *)a, sizeof gm);
+        if (gm.op == GFXMODE_ENUM) {
+            if (DxgkEnumDisplayModes((int)gm.adapter, gm.index, &dm) != DXGK_OK) break;
+            gm.width = dm.Width; gm.height = dm.Height; gm.format = dm.Format; gm.refresh = dm.RefreshRate;
+            memcpy((void *)a, &gm, sizeof gm); ret = 0;
+        } else if (gm.op == GFXMODE_SET) {
+            if (gm.width > 16384 || gm.height > 16384) break;
+            dm.Width = gm.width; dm.Height = gm.height; dm.Format = 0; dm.RefreshRate = 0;
+            if (DxgkSetDisplayMode((int)gm.adapter, &dm) != DXGK_OK) break;
+            if (console_gfx_owner_get() != current->pid) console_gfx_owner(current->pid);
+            ret = 0;
+        } else if (gm.op == GFXMODE_RESTORE) {
+            if (DxgkRestoreBootMode() == DXGK_OK) ret = 0;
+        }
+        break; }
     default: break;
     }
 done:
