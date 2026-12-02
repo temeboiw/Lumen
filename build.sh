@@ -35,6 +35,8 @@ cat > $B/config/bootdrivers.txt <<'EOT'
 # boot-start drivers, loaded from \Windows\System32\drivers by the boot manager
 i8042prt.sys
 basicdisplay.sys
+bochsvga.sys
+viogpudo.sys
 EOT
 cat > $B/config/bootfiles.txt <<'EOT'
 # files preloaded into the RAM disk (C:\)
@@ -43,6 +45,8 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\bootvid.dll
 \Windows\System32\drivers\i8042prt.sys
 \Windows\System32\drivers\basicdisplay.sys
+\Windows\System32\drivers\bochsvga.sys
+\Windows\System32\drivers\viogpudo.sys
 \Windows\System32\config\bootdrivers.txt
 \Windows\System32\smss.exe
 \Windows\System32\cmd.exe

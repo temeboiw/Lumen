@@ -8,3 +8,5 @@ EXPORTS
     VidGetGfxOwner
     VidGetSize
     VidBigText
+    VidSetSurface
+    VidSetFlushCallback

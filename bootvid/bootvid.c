@@ -30,18 +30,49 @@ static struct {
 static inline uint32_t pack(uint32_t rgb) {
     return C.fmt == 1 ? rgb : (((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF));
 }
+/* ---- display-port hooks (dxgkrnl): redirectable surface + dirty-row reporting ---- */
+#ifndef LUMEN_HOST_TEST
+static inline uint64_t irq_save(void) { uint64_t f; __asm__ volatile("pushfq; popq %0; cli" : "=r"(f) :: "memory"); return f; }
+static inline void irq_restore(uint64_t f) { if (f & 0x200) __asm__ volatile("sti" ::: "memory"); }
+#else
+static inline uint64_t irq_save(void) { return 0; }
+static inline void irq_restore(uint64_t f) { (void)f; }
+#endif
+static uint32_t dirty_y0 = 0xFFFFFFFFu, dirty_y1;
+static void (*flush_cb)(uint32_t y0, uint32_t y1);
+static void mark(int y, int h) {
+    if (h <= 0) return;
+    int y0 = y < 0 ? 0 : y, y1 = y + h > (int)C.h ? (int)C.h : y + h;
+    if (y1 <= y0) return;
+    uint64_t fl = irq_save();
+    if ((uint32_t)y0 < dirty_y0) dirty_y0 = (uint32_t)y0;
+    if ((uint32_t)y1 > dirty_y1) dirty_y1 = (uint32_t)y1;
+    irq_restore(fl);
+}
+static void flush_dirty(void) {
+    uint64_t fl = irq_save();
+    uint32_t a = dirty_y0, b = dirty_y1;
+    dirty_y0 = 0xFFFFFFFFu; dirty_y1 = 0;
+    irq_restore(fl);
+    if (b > a && flush_cb) flush_cb(a, b);
+}
+void VidSetSurface(void *base, uint32_t pitch) { C.fb = (uint8_t *)base; C.pitch = pitch; }
+void VidSetFlushCallback(void (*cb)(uint32_t y0, uint32_t y1)) { flush_cb = cb; }
+
 static void fill_rect(int x, int y, int w, int h, uint32_t rgb) {
     uint32_t p = pack(rgb);
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > (int)C.w) w = C.w - x;
     if (y + h > (int)C.h) h = C.h - y;
+    if (w > 0) mark(y, h);
     for (int j = 0; j < h; j++) {
         uint32_t *row = (uint32_t *)(C.fb + (size_t)(y + j) * C.pitch) + x;
         for (int i = 0; i < w; i++) row[i] = p;
     }
 }
 static void xor_rect(int x, int y, int w, int h) {
+    mark(y, h);
     for (int j = 0; j < h; j++) {
         uint32_t *row = (uint32_t *)(C.fb + (size_t)(y + j) * C.pitch) + x;
         for (int i = 0; i < w; i++) row[i] ^= 0x00FFFFFF;
@@ -49,6 +80,7 @@ static void xor_rect(int x, int y, int w, int h) {
 }
 static void draw_glyph(uint8_t c, int px, int py, uint32_t fg, uint32_t bg, int scale) {
     uint32_t f = pack(fg), b = pack(bg);
+    mark(py, 16 * scale);
     for (int r = 0; r < 16; r++) {
         uint8_t bits = font8x16[c][r];
         for (int sy = 0; sy < scale; sy++) {
@@ -97,6 +129,7 @@ void VidClear(void) {
     fill_rect(0, 0, C.w, C.h, BG_DEFAULT);
     draw_bar();
     C.cx = C.cy = 0; C.fg = FG_DEFAULT; C.bg = BG_DEFAULT; C.bold = C.rev = 0; C.st = 0; C.cur_vis = 0;
+    flush_dirty();
 }
 void VidSetGfxOwner(int pid) {
     int was = C.gfx_owner;
@@ -119,9 +152,11 @@ void VidBlink(void) {
     if (++phase < 40) return;   /* 40 ticks ~ 400 ms */
     phase = 0;
     if (C.cur_vis) cursor_hide(); else cursor_show();
+    flush_dirty();
 }
 
 static void scroll(void) {
+    mark(C.top, C.rows * C.ch);
     size_t rowb = (size_t)C.ch * C.pitch;
     memmove(C.fb + (size_t)C.top * C.pitch, C.fb + (size_t)C.top * C.pitch + rowb, rowb * (C.rows - 1));
     fill_rect(0, C.top + (C.rows - 1) * C.ch, C.w, C.ch + 4, C.bg == 0 ? BG_DEFAULT : BG_DEFAULT);
@@ -141,6 +176,7 @@ void VidBigText(const char *s, int scale, uint32_t c0, uint32_t c1) {
         x += 8 * scale + 2 * scale;
     }
     console_skip_px(16 * scale + 8);
+    flush_dirty();
 }
 
 static void sgr(void) {
@@ -212,4 +248,5 @@ void VidWrite(const char *s, size_t n) {
     cursor_hide();
     for (size_t i = 0; i < n; i++) putc_con((uint8_t)s[i]);
     cursor_show();
+    flush_dirty();
 }
