@@ -31,7 +31,8 @@ typedef struct {
     pci_bar_t bar[6];
 } pci_info_t;
 
-static inline const char *pci_vendor_name(uint16_t v) {
+/* NULL when the vendor ID is not in the table (callers that must tell "known" from "unknown" use this one). */
+static inline const char *pci_vendor_lookup(uint16_t v) {
     switch (v) {
     case 0x8086: return "Intel";
     case 0x10DE: return "NVIDIA";
@@ -45,8 +46,12 @@ static inline const char *pci_vendor_name(uint16_t v) {
     case 0x1414: return "Microsoft";
     case 0x1013: return "Cirrus Logic";
     case 0x1AB8: return "Parallels";
-    default:     return "Unknown";
+    default:     return 0;
     }
+}
+static inline const char *pci_vendor_name(uint16_t v) {
+    const char *n = pci_vendor_lookup(v);
+    return n ? n : "Unknown";
 }
 
 static inline const char *pci_class_name(uint8_t c, uint8_t s) {
