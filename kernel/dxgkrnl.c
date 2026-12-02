@@ -192,6 +192,7 @@ int DxgkQueryAdapterStatus(int idx, gfxinfo_t *g) {
     g->width = a->mode.Width; g->height = a->mode.Height; g->format = a->mode.Format;
     g->pitch = a->mode.Width * 4;
     g->caps = a->info.Capabilities; g->vram_bytes = a->info.DedicatedVideoMemory;
+    if (drivers[a->drv].Flags & DXGK_DRIVER_FALLBACK) g->flags |= GFXINFO_FLAG_FALLBACK;
     g->presents = a->presents; g->pixels = a->pixels;
     copy_str(g->driver, drivers[a->drv].Name, sizeof g->driver);
     copy_str(g->name, a->info.Description, sizeof g->name);

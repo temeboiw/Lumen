@@ -1,4 +1,5 @@
 #include "lumen.h"
+#include "../include/pcids.h"
 
 static const uint8_t bars[8][3] = { {255,255,255}, {255,255,0}, {0,255,255}, {0,255,0}, {255,0,255}, {255,0,0}, {0,0,255}, {0,0,0} };
 
@@ -23,6 +24,25 @@ static int pattern(const gfxinfo_t *g) {
         if (gfx_present(&p) < 0) return -2;
     }
     return 0;
+}
+
+/* PCI display controllers that no miniport started: identified by ID only, nothing controls them. */
+static void report_unbound(int nadapters) {
+    pci_info_t d; gfxinfo_t g;
+    int count = pci_info(0, &d), shown = 0;
+    for (int i = 0; i < count; i++) {
+        if (pci_info(i, &d) < 0) break;
+        if (d.class_code != PCI_CLASS_DISPLAY) continue;
+        int bound = 0;
+        for (int a = 0; a < nadapters && !bound; a++)
+            if (gfx_info(a, &g) >= 0 && g.has_pci && g.bus == d.bus && g.dev == d.dev && g.func == d.func) bound = 1;
+        if (bound) continue;
+        char id[96]; pci_gpu_describe(d.vendor, d.device, id, sizeof id);
+        if (!shown++) printf(" \x1b[93mDisplay controllers no driver controls\x1b[0m   (identified by PCI ID only)\n");
+        printf("   PCI           %02x:%02x.%u  %04x:%04x (%s)  rev %02x\n", d.bus, d.dev, d.func, d.vendor, d.device, pci_vendor_name(d.vendor), d.revision);
+        printf("   Identified    %s\n", id);
+        printf("   Control       none: no miniport started on this device\n");
+    }
 }
 
 static int parse_mode(const char *s, int *w, int *h) {
@@ -58,19 +78,33 @@ int main(int argc, char **argv) {
         printf("   Driver        %s\n", g.driver);
         if (g.has_pci) printf("   PCI           %02x:%02x.%u  %04x:%04x (%s)  rev %02x\n", g.bus, g.dev, g.func, g.vendor, g.device, pci_vendor_name(g.vendor), g.revision);
         else printf("   PCI           (root-enumerated)\n");
+        if (g.has_pci) {                                       /* identification is a name lookup only; it never implies driver control */
+            char id[96]; pci_gpu_describe(g.vendor, g.device, id, sizeof id);
+            printf("   Identified    %s\n", id);
+        }
+        if (g.flags & GFXINFO_FLAG_FALLBACK)
+            printf("   Control       fallback only: %s scans out the firmware framebuffer; this device itself is not driven\n", g.driver);
+        else
+            printf("   Control       native miniport %s drives this device\n", g.driver);
         printf("   Display mode  %ux%u, 32 bpp, %s, pitch %u\n", g.width, g.height, g.format ? "BGRX" : "RGBX", g.pitch);
         printf("   Video memory  %lu MiB\n", (unsigned long long)(g.vram_bytes >> 20));
         printf("   Capabilities  %s%s%s%s%s\n", (g.caps & GFX_CAP_CPU_BLIT) ? "cpu-blit " : "", (g.caps & GFX_CAP_GPU_BLIT) ? "gpu-blit " : "",
                (g.caps & GFX_CAP_MODESET) ? "modeset " : "", (g.caps & GFX_CAP_3D) ? "3d " : "", (g.caps & GFX_CAP_DMA_SCANOUT) ? "dma-scanout " : "");
         printf("   Present       %lu calls, %lu pixels\n", (unsigned long long)g.presents, (unsigned long long)g.pixels);
         printf("   Modes         ");
+        uint32_t seen_w[32], seen_h[32], nseen = 0;            /* a mode is listed once, whatever the miniport enumerates */
         for (uint32_t k = 0; k < 32; k++) {
             gfxmode_t m; memset(&m, 0, sizeof m); m.op = GFXMODE_ENUM; m.adapter = (uint32_t)i; m.index = k;
             if (gfx_mode(&m) < 0) break;
+            int dup = 0;
+            for (uint32_t q = 0; q < nseen; q++) if (seen_w[q] == m.width && seen_h[q] == m.height) { dup = 1; break; }
+            if (dup) continue;
+            seen_w[nseen] = m.width; seen_h[nseen] = m.height; nseen++;
             printf("%ux%u%s ", m.width, m.height, (m.width == g.width && m.height == g.height) ? "*" : "");
         }
         printf("\n");
     }
+    report_unbound(n);
     printf("\n");
 
     if (setw) {

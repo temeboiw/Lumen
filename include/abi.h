@@ -47,12 +47,13 @@ typedef struct {
     uint32_t adapters, index;
     uint16_t vendor, device, subsys_vendor, subsys_device;
     uint8_t  bus, dev, func, has_pci;
-    uint32_t revision, width, height, pitch, format, caps, primary, _pad[2];
+    uint32_t revision, width, height, pitch, format, caps, primary, flags, _pad;   /* flags: GFXINFO_FLAG_* (was _pad[0]) */
     uint64_t vram_bytes, presents, pixels;
     char     driver[32], name[48];
 } gfxinfo_t;
 _Static_assert(sizeof(gfxpresent_t) == 32, "gfxpresent_t ABI");
 _Static_assert(sizeof(gfxinfo_t) == 160, "gfxinfo_t ABI");
+#define GFXINFO_FLAG_FALLBACK 0x1u   /* the bound miniport is a DXGK_DRIVER_FALLBACK driver (generic scanout of the firmware framebuffer) */
 #define GFX_CAP_CPU_BLIT 0x01u
 #define GFX_CAP_GPU_BLIT 0x02u
 #define GFX_CAP_MODESET  0x04u
