@@ -190,6 +190,6 @@ if __name__ == '__main__':
         cur = open(dst).read() if os.path.exists(dst) else ''
         print('pcids_gpu.h is %s (pci.ids %s)' % ('up to date' if cur.strip() == text.strip() else 'STALE', ver))
         sys.exit(0 if cur.strip() == text.strip() else 1)
-    open(dst, 'w', newline='\\n').write(text + '\\n')
+    open(dst, 'w', newline='\n').write(text + '\n')
     print('pci.ids %s -> %s' % (ver, os.path.normpath(dst)))
     for t, (n, tot) in stats.items(): print('  %-7s %5d classified of %5d vendor entries' % (t, n, tot))
