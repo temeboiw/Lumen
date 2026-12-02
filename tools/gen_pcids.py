@@ -14,7 +14,7 @@ Provenance and policy
     matched by any rule and therefore never appear.
   * dxdiag only looks a device up after the PCI class code says it is a display controller (class 0x03).
 """
-import re, sys, os
+import re, sys, os, gzip
 
 NVIDIA_RULES = [
     (r'^(NV4[0-9]|NV5[0-9]|G7[0-9])\b',                          'Curie (GeForce 6/7)'),
@@ -74,7 +74,10 @@ VENDORS = [(0x8086, 'intel', INTEL_RULES, True), (0x1002, 'amd', AMD_RULES, Fals
 def parse(path):
     vend, dev, ver = {}, {}, ''
     cur = None
-    for l in open(path, encoding='utf-8', errors='replace').read().splitlines():
+    opener = gzip.open if path.endswith('.gz') else open
+    with opener(path, 'rt', encoding='utf-8', errors='replace') as source:
+        lines = source.read().splitlines()
+    for l in lines:
         if l.startswith('#\tVersion:'): ver = l.split(':', 1)[1].strip()
         if not l or l.startswith('#'): continue
         if l.startswith('C '): break
@@ -135,14 +138,58 @@ def generate(path):
         out.append('')
     return '\n'.join(out), stats, ents, dev, vend, ver
 
+DEFAULT_PCI_IDS_PATHS = (
+    '/usr/share/hwdata/pci.ids',
+    '/usr/share/misc/pci.ids',
+    '/usr/share/pci.ids',
+    '/usr/local/share/pci.ids',
+    '/usr/share/hwdata/pci.ids.gz',
+    '/usr/share/misc/pci.ids.gz',
+    '/usr/share/pci.ids.gz',
+)
+
+
+def resolve_pci_ids(requested):
+    """Use the requested database, then try common distro locations."""
+    if os.path.isfile(requested):
+        return requested
+
+    for candidate in DEFAULT_PCI_IDS_PATHS:
+        if os.path.isfile(candidate):
+            print('[info] %s not found; using %s' % (requested, candidate), file=sys.stderr)
+            return candidate
+
+    searched = ', '.join(DEFAULT_PCI_IDS_PATHS)
+    print('[error] PCI ID database not found.', file=sys.stderr)
+    print('[error] Requested: %s' % requested, file=sys.stderr)
+    print('[error] Also searched: %s' % searched, file=sys.stderr)
+    print('[hint] Debian/Ubuntu: apt-get update && apt-get install -y hwdata', file=sys.stderr)
+    print('[hint] Then run: python3 tools/gen_pcids.py /usr/share/hwdata/pci.ids', file=sys.stderr)
+    print('[hint] Or download pci.ids from https://pci-ids.ucw.cz/v2.2/pci.ids and pass its path.', file=sys.stderr)
+    return None
+
+
 if __name__ == '__main__':
-    if len(sys.argv) < 2: sys.exit(__doc__)
-    text, stats, ents, dev, vend, ver = generate(sys.argv[1])
+    if len(sys.argv) < 2 or sys.argv[1].startswith('-'):
+        print('Usage: python3 tools/gen_pcids.py PATH_TO_PCI_IDS [--check]')
+        print('Common pci.ids locations are detected automatically if PATH_TO_PCI_IDS is missing.')
+        sys.exit(0 if len(sys.argv) < 2 else 2)
+
+    source = resolve_pci_ids(sys.argv[1])
+    if source is None:
+        sys.exit(2)
+
+    try:
+        text, stats, ents, dev, vend, ver = generate(source)
+    except OSError as exc:
+        print('[error] Could not read PCI ID database %s: %s' % (source, exc), file=sys.stderr)
+        sys.exit(2)
+
     dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'include', 'pcids_gpu.h')
-    if '--check' in sys.argv:
+    if '--check' in sys.argv[2:]:
         cur = open(dst).read() if os.path.exists(dst) else ''
         print('pcids_gpu.h is %s (pci.ids %s)' % ('up to date' if cur.strip() == text.strip() else 'STALE', ver))
         sys.exit(0 if cur.strip() == text.strip() else 1)
-    open(dst, 'w', newline='\n').write(text + '\n')
+    open(dst, 'w', newline='\\n').write(text + '\\n')
     print('pci.ids %s -> %s' % (ver, os.path.normpath(dst)))
     for t, (n, tot) in stats.items(): print('  %-7s %5d classified of %5d vendor entries' % (t, n, tot))
