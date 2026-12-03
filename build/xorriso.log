@@ -11,7 +11,7 @@ xorriso : WARNING : EFI boot equipment is provided but no directory /EFI/BOOT
 xorriso : WARNING : will emerge in the ISO filesystem. A popular method to
 xorriso : WARNING : prepare a USB stick on MS-Windows relies on having in the
 xorriso : WARNING : ISO filesystem a copy of the EFI System Partition tree.
-xorriso : UPDATE :  77.57% done
+xorriso : UPDATE :  78.33% done
 ISO image produced: 16584 sectors
 Written to medium : 16584 sectors at LBA 0
 Writing to 'stdio:lumen.iso' completed successfully.

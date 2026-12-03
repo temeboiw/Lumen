@@ -37,6 +37,7 @@ i8042prt.sys
 basicdisplay.sys
 bochsvga.sys
 viogpudo.sys
+nvprobe.sys
 EOT
 cat > $B/config/bootfiles.txt <<'EOT'
 # files preloaded into the RAM disk (C:\)
@@ -47,6 +48,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\drivers\basicdisplay.sys
 \Windows\System32\drivers\bochsvga.sys
 \Windows\System32\drivers\viogpudo.sys
+\Windows\System32\drivers\nvprobe.sys
 \Windows\System32\config\bootdrivers.txt
 \Windows\System32\smss.exe
 \Windows\System32\cmd.exe
