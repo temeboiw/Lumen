@@ -18,7 +18,7 @@ mc $B/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mc $B/BOOTX64.EFI ::/EFI/LUMEN/bootmgfw.efi
 S=::/Windows/System32
 mc $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $S/
-mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $S/drivers/
+mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $S/drivers/
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
 for e in smss cmd explorer systeminfo hello plasma stars lspci dxdiag; do mc $B/user/$e.exe $S/; done
 mc user/readme.txt ::/readme.txt

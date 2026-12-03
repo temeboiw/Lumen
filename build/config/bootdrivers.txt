@@ -3,3 +3,4 @@ i8042prt.sys
 basicdisplay.sys
 bochsvga.sys
 viogpudo.sys
+nvprobe.sys
