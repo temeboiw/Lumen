@@ -20,5 +20,6 @@
 \Windows\System32\kernel32.dll
 \Windows\System32\w32hello.exe
 \Windows\System32\w32crt.exe
+\Windows\System32\w32fs.exe
 \Windows\System32\w32bad.exe
 \readme.txt

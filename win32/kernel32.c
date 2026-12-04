@@ -77,6 +77,10 @@ EXPORT void SetLastError(DWORD e) { g_last_error = e; }
 #define HANDLE_HEAP   ((HANDLE)(uintptr_t)0x100)
 #define PSEUDO_PROCESS ((HANDLE)(intptr_t)-1)
 static int is_console(HANDLE h) { return h == HANDLE_STDIN || h == HANDLE_STDOUT || h == HANDLE_STDERR; }
+static int is_file_handle(HANDLE h);                                         /* file/dir/find handles live in k32_file.inc */
+static int fh_kind_is_open(HANDLE h);
+static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped);
+static BOOL file_close(HANDLE h);
 
 static long out_bytes(const char *p, DWORD n) {
     DWORD done = 0;
@@ -110,14 +114,14 @@ EXPORT BOOL SetStdHandle(DWORD which, HANDLE h) {
     if ((which != (DWORD)-10 && which != (DWORD)-11 && which != (DWORD)-12) || !is_console(h)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     return 1;                                              /* only the console handles exist, so there is nothing to redirect to */
 }
-EXPORT BOOL CloseHandle(HANDLE h) { if (is_console(h)) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }
-EXPORT DWORD GetFileType(HANDLE h) { if (is_console(h)) return 2; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* FILE_TYPE_CHAR */
+EXPORT BOOL CloseHandle(HANDLE h) { if (is_console(h)) return 1; if (is_file_handle(h)) return file_close(h); g_last_error = ERROR_INVALID_HANDLE; return 0; }
+EXPORT DWORD GetFileType(HANDLE h) { if (is_console(h)) return 2; if (is_file_handle(h)) return fh_kind_is_open(h) ? 1 : 0; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* FILE_TYPE_CHAR */
 EXPORT BOOL GetConsoleMode(HANDLE h, DWORD *mode) { if (!is_console(h) || !mode) { g_last_error = ERROR_INVALID_HANDLE; return 0; } *mode = 3; return 1; }
 EXPORT DWORD GetConsoleOutputCP(void) { return 65001; }
 
 EXPORT BOOL WriteFile(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped) {
-    (void)overlapped;
     if (written) *written = 0;
+    if (is_file_handle(h)) return file_write(h, buf, n, written, overlapped);
     if (h != HANDLE_STDOUT && h != HANDLE_STDERR) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
     long r = out_bytes((const char *)buf, n);
@@ -554,3 +558,5 @@ EXPORT __attribute__((noreturn)) void RtlUnwind(void *frame, void *target, void 
     say("RtlUnwind: stack unwinding is not supported, terminating\n");
     ExitProcess(0xC0000026u);
 }
+
+#include "k32_file.inc"

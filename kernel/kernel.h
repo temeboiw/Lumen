@@ -134,6 +134,7 @@ int  vfs_mkdir(const char *path);
 int  vfs_readdir(const char *path, int idx, dirent_t *out);
 int  vfs_stat(const char *path, dirent_t *out);
 long long vfs_read_all(const char *path, void *buf, uint64_t max);
+long long vfs_seek(proc_t *p, int fd, long long off, int whence);   /* new file position, or -1 */
 
 /* ---- GPU stack phase 1: PCI, pool, I/O space (driver-facing part lives in include/ntddk.h) ---- */
 #include "../include/ntddk.h"
