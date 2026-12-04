@@ -1,0 +1,556 @@
+/* kernel32.dll for Lumen - Win32 milestone 2a: the non-file core. Original code, freestanding, single-threaded.
+ *
+ * Implemented: process/handle basics, heap + local memory, virtual memory (allocation only), critical sections, SRW locks,
+ * TLS/FLS, SList, pointer encoding, system/version info, clocks and the performance counter, code-page conversion (UTF-8
+ * and Latin-1 only), ASCII locale mapping, console handles/output, module handles and GetProcAddress for modules that are
+ * already mapped, and loud failure for exceptions.
+ *
+ * Deliberately NOT implemented yet (the import is simply absent, so a program needing it is refused by the loader):
+ *   file/directory API, resources, FormatMessage, handles other than the console, threads, events, exception dispatch.
+ *
+ * Honest limitations, each one documented where it matters:
+ *   - one thread only: locks never block, TLS/FLS are plain arrays, GetCurrentThreadId == process id
+ *   - GetVersionExW reports Windows 10.0 build 19045 (what installers expect); Lumen is not Windows
+ *   - HeapFree/VirtualFree release nothing (bump arena); VirtualProtect refuses to make memory executable
+ *   - LoadLibrary only "finds" kernel32.dll (already loaded); there is no run-time loader yet
+ *   - RaiseException / RtlUnwind terminate the process with a message: structured exception handling is not supported */
+#include <stdint.h>
+#include <stddef.h>
+#include "../include/abi.h"
+
+typedef void *HANDLE;
+typedef uint32_t DWORD;
+typedef int32_t LONG;
+typedef int BOOL;
+typedef void *LPVOID;
+typedef uint64_t SIZE_T;
+typedef uint64_t ULONGLONG;
+typedef uint16_t WCHAR;
+typedef uint16_t WORD;
+typedef uint8_t BYTE;
+#define EXPORT __declspec(dllexport)
+
+#define ERROR_INVALID_FUNCTION 1
+#define ERROR_FILE_NOT_FOUND 2
+#define ERROR_INVALID_HANDLE 6
+#define ERROR_NOT_ENOUGH_MEMORY 8
+#define ERROR_NOT_SUPPORTED 50
+#define ERROR_INVALID_PARAMETER 87
+#define ERROR_INSUFFICIENT_BUFFER 122
+#define ERROR_MOD_NOT_FOUND 126
+#define ERROR_PROC_NOT_FOUND 127
+#define ERROR_NO_MORE_ITEMS 259
+#define ERROR_NO_UNICODE_TRANSLATION 1113
+#define ERROR_TIMEOUT 1460
+
+extern char __ImageBase;                                   /* this DLL's own base (provided by the linker) */
+#define EXE_BASE ((uintptr_t)0x140000000ULL)               /* Win32 programs are linked here on Lumen */
+#define SELF_BASE ((uintptr_t)&__ImageBase)
+
+static long long sc(long long n, long long a, long long b, long long c) {
+    long long r;
+    __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
+    return r;
+}
+
+/* ---- memory primitives (no C library; rep-string asm so the optimizer cannot turn them into calls to themselves) ---- */
+void *memcpy(void *d, const void *s, size_t n) { void *r = d; __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); return r; }
+void *memset(void *d, int c, size_t n) { void *r = d; __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(c) : "memory"); return r; }
+void *memmove(void *d, const void *s, size_t n) {
+    if ((uintptr_t)d <= (uintptr_t)s || (uintptr_t)d >= (uintptr_t)s + n) return memcpy(d, s, n);
+    void *r = d; d = (char *)d + n - 1; s = (const char *)s + n - 1;
+    __asm__ volatile("std\n\trep movsb\n\tcld" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+    return r;
+}
+static SIZE_T k_wcslen(const WCHAR *s) { SIZE_T n = 0; while (s[n]) n++; return n; }
+static SIZE_T k_strlen(const char *s) { SIZE_T n = 0; while (s[n]) n++; return n; }
+static int k_streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+
+/* ---- error state, console output ---- */
+static DWORD g_last_error;
+EXPORT DWORD GetLastError(void) { return g_last_error; }
+EXPORT void SetLastError(DWORD e) { g_last_error = e; }
+
+#define HANDLE_STDIN  ((HANDLE)(uintptr_t)3)
+#define HANDLE_STDOUT ((HANDLE)(uintptr_t)7)
+#define HANDLE_STDERR ((HANDLE)(uintptr_t)11)
+#define HANDLE_HEAP   ((HANDLE)(uintptr_t)0x100)
+#define PSEUDO_PROCESS ((HANDLE)(intptr_t)-1)
+static int is_console(HANDLE h) { return h == HANDLE_STDIN || h == HANDLE_STDOUT || h == HANDLE_STDERR; }
+
+static long out_bytes(const char *p, DWORD n) {
+    DWORD done = 0;
+    while (done < n) {
+        DWORD chunk = n - done > 4096 ? 4096 : n - done;
+        long long r = sc(SYS_WRITE, (long long)(p + done), chunk, 0);
+        if (r <= 0) return -1;
+        done += (DWORD)r;
+    }
+    return (long)done;
+}
+static void say(const char *s) { out_bytes(s, (DWORD)k_strlen(s)); }
+static void say_hex(DWORD v) { char b[11] = "0x00000000"; for (int i = 0; i < 8; i++) b[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15]; out_bytes(b, 10); }
+
+EXPORT __attribute__((noreturn)) void ExitProcess(DWORD code) { sc(SYS_EXIT, code, 0, 0); for (;;) ; }
+EXPORT BOOL TerminateProcess(HANDLE h, DWORD code) {
+    if (h != PSEUDO_PROCESS) { g_last_error = ERROR_INVALID_HANDLE; return 0; }          /* only "this process" exists as a handle */
+    ExitProcess(code);
+}
+
+EXPORT HANDLE GetStdHandle(DWORD which) {
+    switch (which) {
+    case (DWORD)-10: return HANDLE_STDIN;
+    case (DWORD)-11: return HANDLE_STDOUT;
+    case (DWORD)-12: return HANDLE_STDERR;
+    }
+    g_last_error = ERROR_INVALID_HANDLE;
+    return (HANDLE)(intptr_t)-1;
+}
+EXPORT BOOL SetStdHandle(DWORD which, HANDLE h) {
+    if ((which != (DWORD)-10 && which != (DWORD)-11 && which != (DWORD)-12) || !is_console(h)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    return 1;                                              /* only the console handles exist, so there is nothing to redirect to */
+}
+EXPORT BOOL CloseHandle(HANDLE h) { if (is_console(h)) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }
+EXPORT DWORD GetFileType(HANDLE h) { if (is_console(h)) return 2; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* FILE_TYPE_CHAR */
+EXPORT BOOL GetConsoleMode(HANDLE h, DWORD *mode) { if (!is_console(h) || !mode) { g_last_error = ERROR_INVALID_HANDLE; return 0; } *mode = 3; return 1; }
+EXPORT DWORD GetConsoleOutputCP(void) { return 65001; }
+
+EXPORT BOOL WriteFile(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped) {
+    (void)overlapped;
+    if (written) *written = 0;
+    if (h != HANDLE_STDOUT && h != HANDLE_STDERR) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    long r = out_bytes((const char *)buf, n);
+    if (r < 0) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (written) *written = (DWORD)r;
+    return 1;
+}
+
+/* ---- UTF-16 <-> UTF-8 / Latin-1 ---- */
+static int utf8_next(const uint8_t *s, SIZE_T n, uint32_t *cp) {            /* bytes consumed, 0 = invalid sequence */
+    uint8_t c = s[0];
+    if (c < 0x80) { *cp = c; return 1; }
+    if (c >= 0xC2 && c <= 0xDF && n >= 2 && (s[1] & 0xC0) == 0x80) { *cp = ((uint32_t)(c & 0x1F) << 6) | (s[1] & 0x3F); return 2; }
+    if (c >= 0xE0 && c <= 0xEF && n >= 3 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+        uint32_t v = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+        if (v < 0x800 || (v >= 0xD800 && v <= 0xDFFF)) return 0;
+        *cp = v; return 3;
+    }
+    if (c >= 0xF0 && c <= 0xF4 && n >= 4 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+        uint32_t v = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(s[1] & 0x3F) << 12) | ((uint32_t)(s[2] & 0x3F) << 6) | (s[3] & 0x3F);
+        if (v < 0x10000 || v > 0x10FFFF) return 0;
+        *cp = v; return 4;
+    }
+    return 0;
+}
+static int cp_is_utf8(DWORD cp) { return cp == 65001; }
+static int cp_known(DWORD cp) { return cp == 0 || cp == 1 || cp == 2 || cp == 3 || cp == 437 || cp == 850 || cp == 1252 || cp == 20127 || cp == 28591 || cp == 65001; }
+
+EXPORT int MultiByteToWideChar(DWORD cp, DWORD flags, const char *src, int cb, WCHAR *dst, int cchDst) {
+    if (!src || cb == 0 || cchDst < 0 || (cchDst > 0 && !dst) || !cp_known(cp)) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    SIZE_T n = cb < 0 ? k_strlen(src) + 1 : (SIZE_T)cb;
+    const uint8_t *s = (const uint8_t *)src;
+    SIZE_T count = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        SIZE_T i = 0, o = 0;
+        while (i < n) {
+            uint32_t c; int used;
+            if (cp_is_utf8(cp)) {
+                used = utf8_next(s + i, n - i, &c);
+                if (!used) { if (flags & 8) { g_last_error = ERROR_NO_UNICODE_TRANSLATION; return 0; } used = 1; c = 0xFFFD; }
+            } else { c = s[i]; used = 1; }                  /* every other code page is treated as Latin-1 */
+            i += (SIZE_T)used;
+            if (c >= 0x10000) {
+                if (pass) { dst[o] = (WCHAR)(0xD800 + ((c - 0x10000) >> 10)); dst[o + 1] = (WCHAR)(0xDC00 + ((c - 0x10000) & 0x3FF)); }
+                o += 2;
+            } else { if (pass) dst[o] = (WCHAR)c; o++; }
+        }
+        count = o;
+        if (pass == 0) {
+            if (cchDst == 0) return (int)count;
+            if (count > (SIZE_T)cchDst) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+        }
+    }
+    return (int)count;
+}
+
+EXPORT int WideCharToMultiByte(DWORD cp, DWORD flags, const WCHAR *src, int cch, char *dst, int cbDst, const char *defchar, BOOL *used_def) {
+    (void)flags; (void)defchar;
+    if (used_def) *used_def = 0;
+    if (!src || cch == 0 || cbDst < 0 || (cbDst > 0 && !dst) || !cp_known(cp)) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    SIZE_T n = cch < 0 ? k_wcslen(src) + 1 : (SIZE_T)cch;
+    SIZE_T count = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        SIZE_T i = 0, o = 0;
+        while (i < n) {
+            uint32_t c = src[i++];
+            if (c >= 0xD800 && c <= 0xDBFF && i < n && src[i] >= 0xDC00 && src[i] <= 0xDFFF) { c = 0x10000 + ((c - 0xD800) << 10) + (src[i] - 0xDC00); i++; }
+            else if (c >= 0xD800 && c <= 0xDFFF) c = 0xFFFD;                              /* unpaired surrogate */
+            uint8_t tmp[4]; int len;
+            if (cp_is_utf8(cp)) {
+                if (c < 0x80) { tmp[0] = (uint8_t)c; len = 1; }
+                else if (c < 0x800) { tmp[0] = (uint8_t)(0xC0 | (c >> 6)); tmp[1] = (uint8_t)(0x80 | (c & 0x3F)); len = 2; }
+                else if (c < 0x10000) { tmp[0] = (uint8_t)(0xE0 | (c >> 12)); tmp[1] = (uint8_t)(0x80 | ((c >> 6) & 0x3F)); tmp[2] = (uint8_t)(0x80 | (c & 0x3F)); len = 3; }
+                else { tmp[0] = (uint8_t)(0xF0 | (c >> 18)); tmp[1] = (uint8_t)(0x80 | ((c >> 12) & 0x3F)); tmp[2] = (uint8_t)(0x80 | ((c >> 6) & 0x3F)); tmp[3] = (uint8_t)(0x80 | (c & 0x3F)); len = 4; }
+            } else {
+                if (c > 0xFF) { tmp[0] = '?'; if (used_def) *used_def = 1; } else tmp[0] = (uint8_t)c;
+                len = 1;
+            }
+            if (pass) for (int k = 0; k < len; k++) dst[o + (SIZE_T)k] = (char)tmp[k];
+            o += (SIZE_T)len;
+        }
+        count = o;
+        if (pass == 0) {
+            if (cbDst == 0) return (int)count;
+            if (count > (SIZE_T)cbDst) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+        }
+    }
+    return (int)count;
+}
+
+EXPORT BOOL WriteConsoleW(HANDLE h, const WCHAR *buf, DWORD n, DWORD *written, LPVOID reserved) {
+    (void)reserved;
+    if (written) *written = 0;
+    if (h != HANDLE_STDOUT && h != HANDLE_STDERR) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    DWORD i = 0;
+    while (i < n) {                                         /* convert in chunks that never split a surrogate pair */
+        DWORD take = n - i > 256 ? 256 : n - i;
+        if (take < n - i && buf[i + take - 1] >= 0xD800 && buf[i + take - 1] <= 0xDBFF) take--;
+        char tmp[256 * 3 + 8];
+        int len = WideCharToMultiByte(65001, 0, buf + i, (int)take, tmp, (int)sizeof tmp, 0, 0);
+        if (len <= 0 || out_bytes(tmp, (DWORD)len) < 0) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+        i += take;
+    }
+    if (written) *written = n;
+    return 1;
+}
+
+EXPORT DWORD GetACP(void) { return 65001; }                /* Lumen's text is UTF-8 */
+EXPORT DWORD GetOEMCP(void) { return 437; }
+EXPORT BOOL IsValidCodePage(DWORD cp) { return cp != 0 && cp != 1 && cp != 2 && cp != 3 && cp_known(cp); }
+typedef struct { DWORD MaxCharSize; BYTE DefaultChar[2]; BYTE LeadByte[12]; } CPINFO;
+EXPORT BOOL GetCPInfo(DWORD cp, CPINFO *info) {
+    if (!info || !cp_known(cp)) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    for (int i = 0; i < 12; i++) info->LeadByte[i] = 0;
+    info->MaxCharSize = cp_is_utf8(cp) ? 4 : 1; info->DefaultChar[0] = '?'; info->DefaultChar[1] = 0;
+    return 1;
+}
+
+/* ASCII-only locale services: every non-ASCII character is passed through unchanged */
+EXPORT int LCMapStringW(DWORD locale, DWORD flags, const WCHAR *src, int cch, WCHAR *dst, int cchDst) {
+    (void)locale;
+    if (!src || cchDst < 0 || (cchDst > 0 && !dst)) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    SIZE_T n = cch < 0 ? k_wcslen(src) + 1 : (SIZE_T)cch;
+    if (cchDst == 0) return (int)n;
+    if (n > (SIZE_T)cchDst) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    for (SIZE_T i = 0; i < n; i++) {
+        WCHAR c = src[i];
+        if ((flags & 0x200) && c >= 'a' && c <= 'z') c = (WCHAR)(c - 32);              /* LCMAP_UPPERCASE */
+        else if ((flags & 0x100) && c >= 'A' && c <= 'Z') c = (WCHAR)(c + 32);         /* LCMAP_LOWERCASE */
+        dst[i] = c;
+    }
+    return (int)n;
+}
+EXPORT BOOL GetStringTypeW(DWORD type, const WCHAR *src, int cch, WORD *out) {
+    if (type != 1 || !src || !out) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }       /* CT_CTYPE1 only */
+    SIZE_T n = cch < 0 ? k_wcslen(src) + 1 : (SIZE_T)cch;
+    for (SIZE_T i = 0; i < n; i++) {
+        WCHAR c = src[i]; WORD f = 0;
+        if (c >= 'A' && c <= 'Z') f = 0x1 | 0x100;                      /* C1_UPPER | C1_ALPHA */
+        else if (c >= 'a' && c <= 'z') f = 0x2 | 0x100;                 /* C1_LOWER | C1_ALPHA */
+        else if (c >= '0' && c <= '9') f = 0x4 | 0x80;                  /* C1_DIGIT | C1_XDIGIT */
+        else if (c == ' ') f = 0x8 | 0x40;                              /* C1_SPACE | C1_BLANK */
+        else if (c == '\t') f = 0x8 | 0x20 | 0x40;
+        else if (c == '\n' || c == '\r' || c == 0x0B || c == 0x0C) f = 0x8 | 0x20;
+        else if (c < 0x20 || c == 0x7F) f = 0x20;                       /* C1_CNTRL */
+        else if (c < 0x80) f = 0x10;                                    /* C1_PUNCT */
+        else f = 0x100;                                                 /* assume non-ASCII is a letter */
+        if ((c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) f |= 0x80;
+        out[i] = f;
+    }
+    return 1;
+}
+EXPORT int lstrcmpW(const WCHAR *a, const WCHAR *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return (int)*a - (int)*b;
+}
+
+/* ---- memory: bump arena over sbrk; every heap block carries a 16-byte header so HeapSize/HeapReAlloc work ---- */
+static uintptr_t arena_cur, arena_end;
+static void *bump(SIZE_T n, SIZE_T align) {
+    if (!n || n > 0x10000000ULL) return 0;
+    if (align < 16) align = 16;
+    n = (n + 15) & ~(SIZE_T)15;
+    for (;;) {
+        uintptr_t p = (arena_cur + align - 1) & ~(uintptr_t)(align - 1);
+        if (arena_cur && p + n <= arena_end) { arena_cur = p + n; return (void *)p; }
+        SIZE_T need = n + align;
+        if (need < 65536) need = 65536;
+        need = (need + 4095) & ~(SIZE_T)4095;
+        long long old = sc(SYS_SBRK, (long long)need, 0, 0);       /* fresh pages arrive zeroed */
+        if (old == -1 || old == 0) return 0;
+        if ((uintptr_t)old == arena_end) arena_end += need; else { arena_cur = (uintptr_t)old; arena_end = arena_cur + need; }
+    }
+}
+typedef struct { uint64_t size, tag; } HEAPHDR;
+#define HEAP_TAG 0x4B33324845415021ULL
+static void *heap_alloc(SIZE_T n) {
+    HEAPHDR *h = bump(n + sizeof(HEAPHDR), 16);
+    if (!h) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    h->size = n; h->tag = HEAP_TAG;
+    return h + 1;
+}
+static HEAPHDR *heap_hdr(LPVOID p) {
+    if (!p) return 0;
+    HEAPHDR *h = (HEAPHDR *)p - 1;
+    return h->tag == HEAP_TAG ? h : 0;
+}
+EXPORT HANDLE GetProcessHeap(void) { return HANDLE_HEAP; }
+EXPORT HANDLE HeapCreate(DWORD options, SIZE_T initial, SIZE_T max) { (void)options; (void)initial; (void)max; return HANDLE_HEAP; }   /* one shared arena */
+EXPORT BOOL HeapDestroy(HANDLE heap) { return heap == HANDLE_HEAP; }
+EXPORT LPVOID HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes) { (void)flags; if (heap != HANDLE_HEAP) { g_last_error = ERROR_INVALID_HANDLE; return 0; } return heap_alloc(bytes); }
+EXPORT BOOL HeapFree(HANDLE heap, DWORD flags, LPVOID p) { (void)flags; if (heap != HANDLE_HEAP) return 0; if (p && !heap_hdr(p)) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } return 1; }
+EXPORT SIZE_T HeapSize(HANDLE heap, DWORD flags, const void *p) { (void)flags; HEAPHDR *h = heap == HANDLE_HEAP ? heap_hdr((LPVOID)p) : 0; if (!h) { g_last_error = ERROR_INVALID_PARAMETER; return (SIZE_T)-1; } return h->size; }
+EXPORT LPVOID HeapReAlloc(HANDLE heap, DWORD flags, LPVOID p, SIZE_T bytes) {
+    (void)flags;
+    HEAPHDR *h = heap == HANDLE_HEAP ? heap_hdr(p) : 0;
+    if (!h) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (bytes <= h->size) { h->size = bytes; return p; }
+    void *n = heap_alloc(bytes);
+    if (!n) return 0;
+    memcpy(n, p, h->size);
+    return n;
+}
+EXPORT LPVOID LocalAlloc(DWORD flags, SIZE_T bytes) { (void)flags; return heap_alloc(bytes); }
+EXPORT LPVOID LocalFree(LPVOID p) { (void)p; return 0; }                 /* NULL = success */
+EXPORT LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD protect) {
+    (void)type; (void)protect;
+    if (addr) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }       /* fixed-address reservations: not supported yet */
+    void *p = bump(size, 4096);
+    if (!p) g_last_error = ERROR_NOT_ENOUGH_MEMORY;
+    return p;
+}
+EXPORT BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) { (void)addr; (void)size; (void)type; return 1; }
+EXPORT BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD prot, DWORD *old) {
+    (void)addr; (void)size;
+    if (prot & 0xF0) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }    /* PAGE_EXECUTE_*: the kernel cannot change page flags yet */
+    if (old) *old = 0x04;                                                /* PAGE_READWRITE: all our memory is */
+    return 1;
+}
+
+/* ---- synchronization: one thread, so nothing ever blocks; the structures keep the Windows x64 layout ---- */
+typedef struct { void *DebugInfo; LONG LockCount; LONG RecursionCount; HANDLE OwningThread; HANDLE LockSemaphore; uintptr_t SpinCount; } CRITSEC;
+EXPORT void InitializeCriticalSection(CRITSEC *c) { memset(c, 0, sizeof *c); c->LockCount = -1; }
+EXPORT BOOL InitializeCriticalSectionEx(CRITSEC *c, DWORD spin, DWORD flags) { (void)spin; (void)flags; InitializeCriticalSection(c); return 1; }
+EXPORT BOOL InitializeCriticalSectionAndSpinCount(CRITSEC *c, DWORD spin) { (void)spin; InitializeCriticalSection(c); return 1; }
+EXPORT void EnterCriticalSection(CRITSEC *c) { c->LockCount++; c->RecursionCount++; }
+EXPORT BOOL TryEnterCriticalSection(CRITSEC *c) { EnterCriticalSection(c); return 1; }
+EXPORT void LeaveCriticalSection(CRITSEC *c) { if (c->RecursionCount > 0) { c->RecursionCount--; c->LockCount--; } }
+EXPORT void DeleteCriticalSection(CRITSEC *c) { memset(c, 0, sizeof *c); }
+typedef struct { uintptr_t state; } SRWLOCK;
+EXPORT void InitializeSRWLock(SRWLOCK *l) { l->state = 0; }
+EXPORT void AcquireSRWLockExclusive(SRWLOCK *l) { l->state++; }
+EXPORT void ReleaseSRWLockExclusive(SRWLOCK *l) { if (l->state) l->state--; }
+EXPORT void AcquireSRWLockShared(SRWLOCK *l) { l->state++; }
+EXPORT void ReleaseSRWLockShared(SRWLOCK *l) { if (l->state) l->state--; }
+EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flags) { (void)cv; (void)l; (void)flags; if (ms && ms != 0xFFFFFFFFu) sc(SYS_SLEEP, ms, 0, 0); g_last_error = ERROR_TIMEOUT; return 0; }   /* no second thread can ever signal */
+EXPORT void WakeAllConditionVariable(void *cv) { (void)cv; }
+
+/* ---- TLS / FLS (one thread: plain arrays; FLS destructor callbacks are accepted and never called) ---- */
+#define SLOTS 256
+static void *tls_val[SLOTS], *fls_val[SLOTS];
+static uint8_t tls_used[SLOTS], fls_used[SLOTS];
+static DWORD slot_alloc(uint8_t *used, void **val) {
+    for (DWORD i = 0; i < SLOTS; i++) if (!used[i]) { used[i] = 1; val[i] = 0; return i; }
+    g_last_error = ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu;
+}
+static BOOL slot_set(uint8_t *used, void **val, DWORD i, void *v) { if (i >= SLOTS || !used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } val[i] = v; return 1; }
+static void *slot_get(uint8_t *used, void **val, DWORD i) { if (i >= SLOTS || !used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } g_last_error = 0; return val[i]; }
+EXPORT DWORD TlsAlloc(void) { return slot_alloc(tls_used, tls_val); }
+EXPORT BOOL TlsFree(DWORD i) { if (i >= SLOTS || !tls_used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } tls_used[i] = 0; return 1; }
+EXPORT LPVOID TlsGetValue(DWORD i) { return slot_get(tls_used, tls_val, i); }
+EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) { return slot_set(tls_used, tls_val, i, v); }
+EXPORT DWORD FlsAlloc(void *callback) { (void)callback; return slot_alloc(fls_used, fls_val); }
+EXPORT BOOL FlsFree(DWORD i) { if (i >= SLOTS || !fls_used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } fls_used[i] = 0; return 1; }
+EXPORT LPVOID FlsGetValue(DWORD i) { return slot_get(fls_used, fls_val, i); }
+EXPORT BOOL FlsSetValue(DWORD i, LPVOID v) { return slot_set(fls_used, fls_val, i, v); }
+
+/* ---- singly linked lists (layout of the header is private to this DLL) ---- */
+typedef struct SLE { struct SLE *Next; } SLE;
+typedef struct { SLE *Next; ULONGLONG Depth; } SLH;
+EXPORT void InitializeSListHead(SLH *h) { h->Next = 0; h->Depth = 0; }
+EXPORT SLE *InterlockedPushEntrySList(SLH *h, SLE *e) { SLE *old = h->Next; e->Next = old; h->Next = e; h->Depth++; return old; }
+EXPORT SLE *InterlockedPopEntrySList(SLH *h) { SLE *e = h->Next; if (e) { h->Next = e->Next; h->Depth--; } return e; }
+EXPORT SLE *InterlockedFlushSList(SLH *h) { SLE *e = h->Next; h->Next = 0; h->Depth = 0; return e; }
+EXPORT WORD QueryDepthSList(SLH *h) { return (WORD)h->Depth; }
+
+/* ---- pointer encoding (a fixed per-build cookie: obfuscation only, like the real thing's purpose is hardening) ---- */
+#define PTR_COOKIE ((uintptr_t)0x4C554D454E5A3F21ULL)
+EXPORT LPVOID EncodePointer(LPVOID p) { return (LPVOID)((uintptr_t)p ^ PTR_COOKIE); }
+EXPORT LPVOID DecodePointer(LPVOID p) { return (LPVOID)((uintptr_t)p ^ PTR_COOKIE); }
+
+/* ---- process, system, time ---- */
+EXPORT DWORD GetCurrentProcessId(void) { return (DWORD)sc(SYS_GETPID, 0, 0, 0); }
+EXPORT DWORD GetCurrentThreadId(void) { return (DWORD)sc(SYS_GETPID, 0, 0, 0); }            /* single thread: its id is the process id */
+EXPORT HANDLE GetCurrentProcess(void) { return PSEUDO_PROCESS; }
+EXPORT BOOL IsDebuggerPresent(void) { return 0; }
+EXPORT __attribute__((noreturn)) void DebugBreak(void) { say("DebugBreak: no debugger on Lumen, terminating\n"); ExitProcess(0x80000003u); }
+EXPORT void OutputDebugStringW(const WCHAR *s) { (void)s; }
+EXPORT DWORD SetErrorMode(DWORD mode) { (void)mode; return 0; }
+EXPORT BOOL SetDefaultDllDirectories(DWORD flags) { (void)flags; return 1; }
+EXPORT BOOL IsProcessorFeaturePresent(DWORD f) {
+    switch (f) {
+    case 2: case 8: case 9: case 10: case 12: return 1;        /* CMPXCHG8B, RDTSC, PAE, SSE2, NX: every x86-64 CPU has these */
+    default: return 0;                                           /* incl. 23 (__fastfail): callers then fall back to a breakpoint */
+    }
+}
+EXPORT const char *GetCommandLineA(void) { return "lumen-win32-program"; }
+EXPORT const WCHAR *GetCommandLineW(void) { return u"lumen-win32-program"; }                /* the kernel does not pass a command line yet */
+static const WCHAR empty_env[2] = {0, 0};
+EXPORT const WCHAR *GetEnvironmentStringsW(void) { return empty_env; }                      /* an empty environment block */
+EXPORT BOOL FreeEnvironmentStringsW(const WCHAR *p) { (void)p; return 1; }
+EXPORT DWORD ExpandEnvironmentStringsW(const WCHAR *src, WCHAR *dst, DWORD size) {          /* no variables exist: the text is returned unchanged */
+    if (!src) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    DWORD n = (DWORD)k_wcslen(src) + 1;
+    if (dst && size >= n) memcpy(dst, src, (SIZE_T)n * 2);
+    return n;
+}
+typedef struct { DWORD cb; BYTE rest[100]; } STARTUPINFOW;                                 /* 104 bytes on x64 */
+EXPORT void GetStartupInfoW(STARTUPINFOW *si) { memset(si, 0, sizeof *si); si->cb = sizeof *si; }
+
+typedef struct { WORD arch, reserved; DWORD page; uint64_t min_addr, max_addr, mask; DWORD nproc, type, gran; WORD level, rev; } SYSINFO;
+EXPORT void GetSystemInfo(SYSINFO *si) {
+    memset(si, 0, sizeof *si);
+    si->arch = 9; si->page = 4096; si->min_addr = 0x10000; si->max_addr = 0x7FFFFFFEFFFFULL; si->mask = 1;
+    si->nproc = 1; si->type = 8664; si->gran = 65536; si->level = 6;
+}
+typedef struct { DWORD size, major, minor, build, platform; WCHAR csd[128]; } OSVERSIONINFOW;
+EXPORT BOOL GetVersionExW(OSVERSIONINFOW *v) {
+    if (!v || v->size < sizeof(OSVERSIONINFOW)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    v->major = 10; v->minor = 0; v->build = 19045; v->platform = 2;       /* reported as Windows 10 so installers proceed */
+    for (int i = 0; i < 128; i++) v->csd[i] = 0;
+    return 1;
+}
+EXPORT ULONGLONG VerSetConditionMask(ULONGLONG mask, DWORD types, BYTE cond) {
+    for (int i = 0; i < 8; i++) if (types & (1u << i)) mask = (mask & ~(7ULL << (i * 3))) | ((ULONGLONG)(cond & 7) << (i * 3));
+    return mask;
+}
+EXPORT BOOL VerifyVersionInfoW(void *info, DWORD types, ULONGLONG mask) { (void)info; (void)types; (void)mask; return 1; }   /* we claim to satisfy any requirement */
+
+EXPORT ULONGLONG GetTickCount64(void) { return (ULONGLONG)sc(SYS_TICKS, 0, 0, 0); }
+EXPORT void Sleep(DWORD ms) { sc(SYS_SLEEP, ms, 0, 0); }
+EXPORT BOOL QueryPerformanceFrequency(int64_t *f) { if (!f) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } *f = 1000000; return 1; }
+EXPORT BOOL QueryPerformanceCounter(int64_t *c) { if (!c) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } *c = (int64_t)sc(SYS_TICKS, 0, 0, 0) * 1000; return 1; }   /* microseconds since boot */
+typedef struct { DWORD lo, hi; } FILETIME;
+EXPORT void GetSystemTimeAsFileTime(FILETIME *ft) {
+    rtc_t t; memset(&t, 0, sizeof t);
+    sc(SYS_GETTIME, (long long)&t, 0, 0);
+    int64_t y = t.year, m = t.month, d = t.day;                           /* days from 1970-01-01 to the given civil date */
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    uint64_t secs = (uint64_t)days * 86400 + t.hour * 3600u + t.min * 60u + t.sec + 11644473600ULL;   /* seconds since 1601 */
+    uint64_t v = secs * 10000000ULL;
+    ft->lo = (DWORD)v; ft->hi = (DWORD)(v >> 32);
+}
+
+/* ---- modules: only the program and this DLL exist; their export tables can be searched ---- */
+static const uint8_t *pe_nt(uintptr_t base) {
+    const uint8_t *b = (const uint8_t *)base;
+    if (b[0] != 'M' || b[1] != 'Z') return 0;
+    uint32_t off = *(const uint32_t *)(b + 0x3C);
+    if (off > 0x1000 || *(const uint32_t *)(b + off) != 0x4550) return 0;
+    return b + off;
+}
+static void *pe_export(uintptr_t base, const char *name) {
+    const uint8_t *nt = pe_nt(base), *b = (const uint8_t *)base;
+    if (!nt) return 0;
+    uint32_t erva = *(const uint32_t *)(nt + 24 + 112), esz = *(const uint32_t *)(nt + 24 + 116);
+    if (!erva) return 0;
+    const uint8_t *e = b + erva;
+    uint32_t nbase = *(const uint32_t *)(e + 16), nfun = *(const uint32_t *)(e + 20), nnam = *(const uint32_t *)(e + 24);
+    const uint32_t *fun = (const uint32_t *)(b + *(const uint32_t *)(e + 28)), *nam = (const uint32_t *)(b + *(const uint32_t *)(e + 32));
+    const uint16_t *ord = (const uint16_t *)(b + *(const uint32_t *)(e + 36));
+    uint32_t idx;
+    if ((uintptr_t)name < 0x10000) { uint32_t o = (uint32_t)(uintptr_t)name; if (o < nbase || o - nbase >= nfun) return 0; idx = o - nbase; }
+    else {
+        uint32_t i;
+        for (i = 0; i < nnam; i++) if (k_streq((const char *)(b + nam[i]), name)) break;
+        if (i == nnam) return 0;
+        idx = ord[i];
+        if (idx >= nfun) return 0;
+    }
+    uint32_t rva = fun[idx];
+    if (!rva || (rva >= erva && rva < erva + esz)) return 0;           /* missing or forwarded export */
+    return (void *)(b + rva);
+}
+static int wide_eq_ascii_nocase(const WCHAR *w, const char *a) {
+    for (; *a; a++, w++) { WCHAR c = *w; if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + 32); if (c != (WCHAR)*a) return 0; }
+    return *w == 0;
+}
+static HANDLE module_by_name(const WCHAR *n) {
+    if (!n) return (HANDLE)EXE_BASE;
+    if (wide_eq_ascii_nocase(n, "kernel32.dll") || wide_eq_ascii_nocase(n, "kernel32")) return (HANDLE)SELF_BASE;
+    g_last_error = ERROR_MOD_NOT_FOUND;
+    return 0;
+}
+EXPORT HANDLE GetModuleHandleW(const WCHAR *name) { return module_by_name(name); }
+EXPORT HANDLE GetModuleHandleA(const char *name) {
+    WCHAR w[64]; SIZE_T i;
+    if (!name) return (HANDLE)EXE_BASE;
+    for (i = 0; name[i] && i < 63; i++) w[i] = (BYTE)name[i];
+    w[i] = 0;
+    return module_by_name(w);
+}
+EXPORT BOOL GetModuleHandleExW(DWORD flags, const WCHAR *name, HANDLE *out) {
+    if (!out) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (flags & 4) { uintptr_t a = (uintptr_t)name; *out = (HANDLE)((a >= SELF_BASE && a < SELF_BASE + 0x100000) ? SELF_BASE : EXE_BASE); return 1; }   /* FROM_ADDRESS */
+    HANDLE h = module_by_name(name);
+    *out = h;
+    return h != 0;
+}
+static const char exe_path[] = "C:\\lumen\\program.exe";                                  /* fixed: the kernel does not pass the image path yet */
+EXPORT DWORD GetModuleFileNameA(HANDLE mod, char *buf, DWORD size) {
+    if (mod && mod != (HANDLE)EXE_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+    DWORD n = (DWORD)sizeof exe_path - 1;
+    if (!buf || size == 0) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    if (size <= n) { memcpy(buf, exe_path, size); buf[size - 1] = 0; g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
+    memcpy(buf, exe_path, n + 1);
+    return n;
+}
+EXPORT DWORD GetModuleFileNameW(HANDLE mod, WCHAR *buf, DWORD size) {
+    if (mod && mod != (HANDLE)EXE_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+    DWORD n = (DWORD)sizeof exe_path - 1;
+    if (!buf || size == 0) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    DWORD lim = size <= n ? size - 1 : n;
+    for (DWORD i = 0; i < lim; i++) buf[i] = (BYTE)exe_path[i];
+    buf[lim] = 0;
+    if (size <= n) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
+    return n;
+}
+EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
+    if (mod != (HANDLE)EXE_BASE && mod != (HANDLE)SELF_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }    /* never walk an arbitrary pointer */
+    void *p = name ? pe_export((uintptr_t)mod, name) : 0;
+    if (!p) g_last_error = ERROR_PROC_NOT_FOUND;
+    return p;
+}
+EXPORT HANDLE LoadLibraryW(const WCHAR *name) { return module_by_name(name); }               /* only kernel32.dll, which is already loaded */
+EXPORT HANDLE LoadLibraryExW(const WCHAR *name, HANDLE file, DWORD flags) { (void)file; (void)flags; return module_by_name(name); }
+EXPORT BOOL FreeLibrary(HANDLE mod) { if (mod == (HANDLE)EXE_BASE || mod == (HANDLE)SELF_BASE) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }
+
+/* ---- exceptions: not supported; fail loudly instead of continuing in an undefined state ---- */
+static void *g_unhandled_filter;
+EXPORT void *SetUnhandledExceptionFilter(void *f) { void *old = g_unhandled_filter; g_unhandled_filter = f; return old; }
+EXPORT LONG UnhandledExceptionFilter(void *info) { (void)info; return 1; }                  /* EXCEPTION_EXECUTE_HANDLER */
+EXPORT __attribute__((noreturn)) void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t *args) {
+    (void)flags; (void)nargs; (void)args;
+    say("RaiseException: exception "); say_hex(code); say(" raised; structured exception handling is not supported, terminating\n");
+    ExitProcess(code);
+}
+EXPORT __attribute__((noreturn)) void RtlUnwind(void *frame, void *target, void *rec, void *ret) {
+    (void)frame; (void)target; (void)rec; (void)ret;
+    say("RtlUnwind: stack unwinding is not supported, terminating\n");
+    ExitProcess(0xC0000026u);
+}
