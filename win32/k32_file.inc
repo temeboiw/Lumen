@@ -1,0 +1,388 @@
+/* win32/k32_file.inc - file, directory and path API for kernel32.dll (milestone 2b). #included at the end of kernel32.c, so it
+ * shares that file's helpers (sc, g_last_error, WideCharToMultiByte, ...). Original code.
+ *
+ * Built on Lumen's RAM filesystem syscalls. What that means in practice, stated once here:
+ *   - at most 8 open files per process (the kernel's descriptor table) and 128 files/directories in the whole filesystem
+ *   - no timestamps, no attributes beyond "directory" / "normal", no sharing modes, no overlapped I/O, no file locking
+ *   - paths: "C:\a\b", "\a\b", "a\b", "\\?\C:\a" are all accepted; every drive letter means the one filesystem root;
+ *     a trailing backslash is dropped by normalization; components are limited to 47 bytes of UTF-8, 16 per path
+ *   - MoveFileExW copies then deletes (files only; moving a directory is refused), since the kernel has no rename */
+#define ERROR_PATH_NOT_FOUND 3
+#define ERROR_TOO_MANY_OPEN_FILES 4
+#define ERROR_ACCESS_DENIED 5
+#define ERROR_NO_MORE_FILES 18
+#define ERROR_FILE_EXISTS 80
+#define ERROR_DISK_FULL 112
+#define ERROR_INVALID_NAME 123
+#define ERROR_NEGATIVE_SEEK 131
+#define ERROR_DIR_NOT_EMPTY 145
+#define ERROR_ALREADY_EXISTS 183
+#define ERROR_FILENAME_EXCED_RANGE 206
+#define ERROR_DIRECTORY 267
+#define INVALID_HANDLE_VALUE_ ((HANDLE)(intptr_t)-1)
+#define INVALID_FILE_ATTRIBUTES_ 0xFFFFFFFFu
+
+/* ---- handle table (files, directories opened for attribute queries, and find handles) ---- */
+#define FH_BASE 0x1000
+#define MAXH 64
+#define FK_FILE 1
+#define FK_DIR 2
+#define FK_FIND 3
+typedef struct { uint8_t kind; uint8_t root; int fd; int idx; char path[96]; char pat[48]; } FH;
+static FH fh[MAXH];
+static int is_file_handle(HANDLE h) { uintptr_t v = (uintptr_t)h; return v >= FH_BASE && v < FH_BASE + 4 * MAXH; }
+static FH *fh_get(HANDLE h, int kind) {
+    uintptr_t v = (uintptr_t)h;
+    if (!is_file_handle(h) || ((v - FH_BASE) & 3)) return 0;
+    FH *f = &fh[(v - FH_BASE) / 4];
+    if (!f->kind || (kind && f->kind != kind)) return 0;
+    return f;
+}
+static int fh_kind_is_open(HANDLE h) { return fh_get(h, 0) != 0 && fh_get(h, FK_FIND) == 0; }      /* files and directories are 'disk' */
+static FH *fh_alloc(HANDLE *out) {
+    for (int i = 0; i < MAXH; i++) if (!fh[i].kind) { memset(&fh[i], 0, sizeof fh[i]); *out = (HANDLE)(uintptr_t)(FH_BASE + 4 * i); return &fh[i]; }
+    g_last_error = ERROR_TOO_MANY_OPEN_FILES;
+    return 0;
+}
+
+/* ---- paths ---- */
+static char g_cwd[96] = "/";                                  /* current directory, kept in normalized Lumen form */
+
+static int add_segments(const char *s, char comp[][48], int *nc) {
+    while (*s) {
+        while (*s == '\\' || *s == '/') s++;
+        if (!*s) break;
+        char c[64]; int l = 0;
+        while (*s && *s != '\\' && *s != '/') { if (l < 63) c[l] = *s; l++; s++; }
+        if (l > 47) return -1;
+        c[l] = 0;
+        if (l == 1 && c[0] == '.') continue;
+        if (l == 2 && c[0] == '.' && c[1] == '.') { if (*nc) (*nc)--; continue; }
+        if (*nc >= 16) return -1;
+        memcpy(comp[*nc], c, (SIZE_T)l + 1); (*nc)++;
+    }
+    return 0;
+}
+/* Windows path (UTF-16) -> normalized absolute Lumen path in out[96]. 0 on success; otherwise sets the last error. */
+static int wpath_to_lumen(const WCHAR *w, char *out) {
+    if (!w) { g_last_error = ERROR_INVALID_PARAMETER; return -1; }
+    if (!w[0]) { g_last_error = ERROR_INVALID_NAME; return -1; }
+    char u[800];
+    int n = WideCharToMultiByte(65001, 0, w, -1, u, (int)sizeof u, 0, 0);
+    if (n <= 0) { g_last_error = ERROR_FILENAME_EXCED_RANGE; return -1; }
+    const char *p = u;
+    if (p[0] == '\\' && p[1] == '\\' && (p[2] == '?' || p[2] == '.') && p[3] == '\\') p += 4;
+    int absolute = 0;
+    if (((p[0] | 32) >= 'a' && (p[0] | 32) <= 'z') && p[1] == ':') { p += 2; absolute = (p[0] == '\\' || p[0] == '/'); }
+    else if (p[0] == '\\' || p[0] == '/') absolute = 1;
+    char comp[16][48]; int nc = 0;
+    if (!absolute && add_segments(g_cwd, comp, &nc)) { g_last_error = ERROR_FILENAME_EXCED_RANGE; return -1; }
+    if (add_segments(p, comp, &nc)) { g_last_error = ERROR_FILENAME_EXCED_RANGE; return -1; }
+    int o = 0;
+    if (!nc) { out[0] = '/'; out[1] = 0; return 0; }
+    for (int i = 0; i < nc; i++) {
+        SIZE_T l = k_strlen(comp[i]);
+        if (o + 1 + (int)l >= 95) { g_last_error = ERROR_FILENAME_EXCED_RANGE; return -1; }
+        out[o++] = '/'; memcpy(out + o, comp[i], l); o += (int)l;
+    }
+    out[o] = 0;
+    return 0;
+}
+/* Lumen path -> "C:\a\b" (UTF-16). Returns the length without the terminator; writes only if cap allows. */
+static DWORD lumen_to_wpath(const char *lp, WCHAR *out, DWORD cap) {
+    WCHAR tmp[200]; DWORD n = 0;
+    tmp[n++] = 'C'; tmp[n++] = ':';
+    if (lp[0] == '/' && !lp[1]) tmp[n++] = '\\';
+    else {
+        int w = MultiByteToWideChar(65001, 0, lp, -1, tmp + n, (int)(200 - n));
+        if (w <= 0) return 0;
+        for (int i = 0; i < w - 1; i++) if (tmp[n + (DWORD)i] == '/') tmp[n + (DWORD)i] = '\\';
+        n += (DWORD)(w - 1);
+    }
+    if (out && cap > n) { memcpy(out, tmp, (SIZE_T)n * 2); out[n] = 0; }
+    return n;
+}
+static void parent_of(const char *lp, char *par) {
+    SIZE_T l = k_strlen(lp), i = l;
+    while (i > 0 && lp[i - 1] != '/') i--;
+    if (i <= 1) { par[0] = '/'; par[1] = 0; return; }
+    memcpy(par, lp, i - 1); par[i - 1] = 0;
+}
+static int kstr_ieq(const char *a, const char *b) {                              /* ASCII case-insensitive equality */
+    for (;; a++, b++) {
+        char x = *a, y = *b;
+        if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+        if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+static int lstat_(const char *lp, dirent_t *d) { return (int)sc(SYS_STAT, (long long)lp, (long long)d, 0); }
+static int is_dir_path(const char *lp) { dirent_t d; return lstat_(lp, &d) == 0 && d.type == 2; }
+
+/* ---- files ---- */
+EXPORT HANDLE CreateFileW(const WCHAR *name, DWORD access, DWORD share, void *sa, DWORD disp, DWORD flags, HANDLE tmpl) {
+    (void)share; (void)sa; (void)tmpl;
+    char lp[96];
+    if (wpath_to_lumen(name, lp)) return INVALID_HANDLE_VALUE_;
+    if (disp < 1 || disp > 5) { g_last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE_; }
+    dirent_t d; int exists = lstat_(lp, &d) == 0;
+    if (exists && d.type == 2) {                                              /* a directory: only with FILE_FLAG_BACKUP_SEMANTICS */
+        if (disp == 1) { g_last_error = ERROR_FILE_EXISTS; return INVALID_HANDLE_VALUE_; }
+        if (!(flags & 0x02000000u) || disp == 2 || disp == 5) { g_last_error = ERROR_ACCESS_DENIED; return INVALID_HANDLE_VALUE_; }
+        HANDLE h; FH *f = fh_alloc(&h);
+        if (!f) return INVALID_HANDLE_VALUE_;
+        f->kind = FK_DIR; f->fd = -1; memcpy(f->path, lp, k_strlen(lp) + 1);
+        return h;
+    }
+    if (exists && disp == 1) { g_last_error = ERROR_FILE_EXISTS; return INVALID_HANDLE_VALUE_; }
+    if (!exists && (disp == 3 || disp == 5)) {
+        char par[96]; parent_of(lp, par);
+        g_last_error = is_dir_path(par) ? ERROR_FILE_NOT_FOUND : ERROR_PATH_NOT_FOUND;
+        return INVALID_HANDLE_VALUE_;
+    }
+    if (!exists) {                                                            /* about to create: the parent directory must exist */
+        char par[96]; parent_of(lp, par);
+        if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
+    }
+    int want_read  = (access & (0x80000000u | 0x10000000u | 1u)) != 0;
+    int want_write = (access & (0x40000000u | 0x10000000u | 2u | 4u)) != 0;
+    if (!want_read && !want_write) want_read = 1;                             /* access 0: attribute-style open */
+    int of = 0;
+    if (want_read) of |= O_READ;
+    if (want_write || disp == 2 || disp == 5 || (disp == 4 && !exists)) of |= O_WRITE;   /* creating/truncating needs write */
+    if (disp == 2 || disp == 4 || disp == 1) of |= O_CREATE;
+    if (disp == 2 || disp == 5) of |= O_TRUNC;
+    if ((access & 4u) && !(access & (0x40000000u | 0x10000000u | 2u))) of |= O_APPEND;   /* FILE_APPEND_DATA only */
+    HANDLE h; FH *f = fh_alloc(&h);
+    if (!f) return INVALID_HANDLE_VALUE_;
+    long long fd = sc(SYS_OPEN, (long long)lp, of, 0);
+    if (fd < 0) { g_last_error = ERROR_TOO_MANY_OPEN_FILES; return INVALID_HANDLE_VALUE_; }     /* descriptors exhausted or the filesystem is full */
+    f->kind = FK_FILE; f->fd = (int)fd; memcpy(f->path, lp, k_strlen(lp) + 1);
+    return h;
+}
+
+static BOOL file_close(HANDLE h) {
+    FH *f = fh_get(h, 0);
+    if (!f || f->kind == FK_FIND) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (f->kind == FK_FILE) sc(SYS_CLOSE, f->fd, 0, 0);
+    memset(f, 0, sizeof *f);
+    return 1;
+}
+static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped) {
+    FH *f = fh_get(h, FK_FILE);
+    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (overlapped) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
+    if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    DWORD done = 0;
+    while (done < n) {
+        long long r = sc(SYS_FWRITE, f->fd, (long long)((const char *)buf + done), n - done);
+        if (r < 0) { g_last_error = done ? ERROR_DISK_FULL : ERROR_ACCESS_DENIED; if (written) *written = done; return 0; }
+        if (r == 0) { g_last_error = ERROR_DISK_FULL; if (written) *written = done; return 0; }
+        done += (DWORD)r;
+    }
+    if (written) *written = done;
+    return 1;
+}
+EXPORT BOOL ReadFile(HANDLE h, void *buf, DWORD n, DWORD *nread, LPVOID overlapped) {
+    if (nread) *nread = 0;
+    if (overlapped) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
+    FH *f = fh_get(h, FK_FILE);
+    if (!f) { g_last_error = h == HANDLE_STDIN ? ERROR_NOT_SUPPORTED : (fh_get(h, FK_DIR) ? ERROR_ACCESS_DENIED : ERROR_INVALID_HANDLE); return 0; }
+    if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    DWORD done = 0;
+    while (done < n) {
+        long long r = sc(SYS_READ, f->fd, (long long)((char *)buf + done), n - done);
+        if (r < 0) { g_last_error = ERROR_ACCESS_DENIED; if (nread) *nread = done; return 0; }
+        if (r == 0) break;                                                    /* end of file */
+        done += (DWORD)r;
+    }
+    if (nread) *nread = done;
+    return 1;
+}
+EXPORT BOOL SetFilePointerEx(HANDLE h, int64_t dist, int64_t *newpos, DWORD method) {
+    FH *f = fh_get(h, FK_FILE);
+    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (method > 2) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    long long r = sc(SYS_SEEK, f->fd, dist, method);
+    if (r < 0) { g_last_error = ERROR_NEGATIVE_SEEK; return 0; }
+    if (newpos) *newpos = r;
+    return 1;
+}
+EXPORT BOOL GetFileSizeEx(HANDLE h, int64_t *size) {
+    FH *f = fh_get(h, FK_FILE);
+    dirent_t d;
+    if (!f || !size) { g_last_error = f ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE; return 0; }
+    if (lstat_(f->path, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
+    *size = (int64_t)d.size;
+    return 1;
+}
+EXPORT BOOL FlushFileBuffers(HANDLE h) { if (is_console(h) || fh_get(h, FK_FILE)) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* RAM filesystem: always flushed */
+EXPORT BOOL AreFileApisANSI(void) { return 1; }
+
+/* ---- attributes, directories, deletion ---- */
+EXPORT DWORD GetFileAttributesW(const WCHAR *name) {
+    char lp[96]; dirent_t d;
+    if (wpath_to_lumen(name, lp)) return INVALID_FILE_ATTRIBUTES_;
+    if (lstat_(lp, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_FILE_ATTRIBUTES_; }
+    return d.type == 2 ? 0x10u : 0x80u;                                       /* FILE_ATTRIBUTE_DIRECTORY / _NORMAL */
+}
+EXPORT BOOL CreateDirectoryW(const WCHAR *name, void *sa) {
+    (void)sa;
+    char lp[96], par[96];
+    if (wpath_to_lumen(name, lp)) return 0;
+    dirent_t d;
+    if (lstat_(lp, &d) == 0) { g_last_error = ERROR_ALREADY_EXISTS; return 0; }
+    parent_of(lp, par);
+    if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; }
+    if (sc(SYS_MKDIR, (long long)lp, 0, 0) < 0) { g_last_error = ERROR_DISK_FULL; return 0; }
+    return 1;
+}
+EXPORT BOOL RemoveDirectoryW(const WCHAR *name) {
+    char lp[96]; dirent_t d;
+    if (wpath_to_lumen(name, lp)) return 0;
+    if (lstat_(lp, &d)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; }
+    if (d.type != 2) { g_last_error = ERROR_DIRECTORY; return 0; }
+    if (sc(SYS_UNLINK, (long long)lp, 0, 0) < 0) { g_last_error = lp[1] ? ERROR_DIR_NOT_EMPTY : ERROR_ACCESS_DENIED; return 0; }
+    return 1;
+}
+EXPORT BOOL DeleteFileW(const WCHAR *name) {
+    char lp[96]; dirent_t d;
+    if (wpath_to_lumen(name, lp)) return 0;
+    if (lstat_(lp, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
+    if (d.type == 2) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
+    if (sc(SYS_UNLINK, (long long)lp, 0, 0) < 0) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
+    return 1;
+}
+EXPORT BOOL MoveFileExW(const WCHAR *from, const WCHAR *to, DWORD flags) {
+    char a[96], b[96], par[96]; dirent_t d;
+    if (wpath_to_lumen(from, a) || wpath_to_lumen(to, b)) return 0;
+    if (lstat_(a, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
+    if (d.type == 2) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }        /* moving directories needs a kernel rename */
+    if (!kstr_ieq(a, b)) {
+        dirent_t e;
+        if (lstat_(b, &e) == 0) {
+            if (!(flags & 1u)) { g_last_error = ERROR_ALREADY_EXISTS; return 0; }          /* MOVEFILE_REPLACE_EXISTING */
+            if (e.type == 2) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
+        } else { parent_of(b, par); if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; } }
+        long long in = sc(SYS_OPEN, (long long)a, O_READ, 0);
+        if (in < 0) { g_last_error = ERROR_TOO_MANY_OPEN_FILES; return 0; }
+        long long outf = sc(SYS_OPEN, (long long)b, O_WRITE | O_CREATE | O_TRUNC, 0);
+        if (outf < 0) { sc(SYS_CLOSE, in, 0, 0); g_last_error = ERROR_TOO_MANY_OPEN_FILES; return 0; }
+        char buf[4096]; int ok = 1;
+        for (;;) {
+            long long r = sc(SYS_READ, in, (long long)buf, sizeof buf);
+            if (r < 0) { ok = 0; break; }
+            if (r == 0) break;
+            long long off = 0;
+            while (off < r) { long long w = sc(SYS_FWRITE, outf, (long long)(buf + off), r - off); if (w <= 0) { ok = 0; break; } off += w; }
+            if (!ok) break;
+        }
+        sc(SYS_CLOSE, in, 0, 0); sc(SYS_CLOSE, outf, 0, 0);
+        if (!ok) { sc(SYS_UNLINK, (long long)b, 0, 0); g_last_error = ERROR_DISK_FULL; return 0; }
+        sc(SYS_UNLINK, (long long)a, 0, 0);
+    }
+    return 1;
+}
+
+/* ---- current directory and well-known directories ---- */
+static DWORD give_wide(const WCHAR *src, DWORD n, WCHAR *buf, DWORD size) {          /* GetXxxDirectory convention */
+    if (size < n + 1) return n + 1;
+    memcpy(buf, src, (SIZE_T)(n + 1) * 2);
+    return n;
+}
+EXPORT DWORD GetCurrentDirectoryW(DWORD size, WCHAR *buf) {
+    WCHAR tmp[200]; DWORD n = lumen_to_wpath(g_cwd, tmp, 200);
+    tmp[n] = 0;
+    return give_wide(tmp, n, buf, size);
+}
+EXPORT BOOL SetCurrentDirectoryW(const WCHAR *name) {
+    char lp[96];
+    if (wpath_to_lumen(name, lp)) return 0;
+    if (!is_dir_path(lp)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; }
+    memcpy(g_cwd, lp, k_strlen(lp) + 1);
+    return 1;
+}
+EXPORT DWORD GetFullPathNameW(const WCHAR *name, DWORD size, WCHAR *buf, WCHAR **filepart) {
+    char lp[96]; WCHAR tmp[200];
+    if (wpath_to_lumen(name, lp)) return 0;
+    DWORD n = lumen_to_wpath(lp, tmp, 200);
+    if (size < n + 1) return n + 1;
+    memcpy(buf, tmp, (SIZE_T)n * 2); buf[n] = 0;
+    if (filepart) {
+        DWORD i = n;
+        while (i > 0 && buf[i - 1] != '\\') i--;
+        *filepart = (lp[1] && i < n) ? buf + i : 0;
+    }
+    return n;
+}
+static const WCHAR w_sysdir[] = u"C:\\Windows\\System32", w_windir[] = u"C:\\Windows", w_temp[] = u"C:\\Temp\\";
+EXPORT DWORD GetSystemDirectoryW(WCHAR *buf, DWORD size) { return give_wide(w_sysdir, (DWORD)k_wcslen(w_sysdir), buf, size); }
+EXPORT DWORD GetWindowsDirectoryW(WCHAR *buf, DWORD size) { return give_wide(w_windir, (DWORD)k_wcslen(w_windir), buf, size); }
+EXPORT DWORD GetTempPathW(DWORD size, WCHAR *buf) { return give_wide(w_temp, (DWORD)k_wcslen(w_temp), buf, size); }
+
+/* ---- directory enumeration. Windows returns "." and ".." for every directory except the root; so do we. ---- */
+typedef struct { DWORD attr, ct[2], at[2], wt[2], size_hi, size_lo, res0, res1; WCHAR name[260]; WCHAR alt[14]; } FINDDATAW;   /* 592 bytes */
+static int wc_eq(char a, char b) { if (a >= 'A' && a <= 'Z') a = (char)(a + 32); if (b >= 'A' && b <= 'Z') b = (char)(b + 32); return a == b; }
+static int wild(const char *p, const char *s) {
+    const char *star = 0, *ss = 0;
+    while (*s) {
+        if (*p == '*') { star = p++; ss = s; continue; }
+        if (*p == '?' || (*p && wc_eq(*p, *s))) { p++; s++; continue; }
+        if (star) { p = star + 1; s = ++ss; continue; }
+        return 0;
+    }
+    while (*p == '*') p++;
+    return !*p;
+}
+static int find_step(FH *f, dirent_t *d) {                                    /* next entry matching the pattern; -1 at the end */
+    for (;;) {
+        int v = f->idx++;
+        if (!f->root && v < 2) { memset(d, 0, sizeof *d); d->name[0] = '.'; if (v) d->name[1] = '.'; d->type = 2; }
+        else if (sc(SYS_READDIR, (long long)f->path, f->root ? v : v - 2, (long long)d) < 0) return -1;
+        if (wild(f->pat, d->name)) return 0;
+    }
+}
+static void fill_find(FINDDATAW *o, const dirent_t *d) {
+    memset(o, 0, sizeof *o);
+    o->attr = d->type == 2 ? 0x10u : 0x80u;
+    o->size_hi = (DWORD)(d->size >> 32); o->size_lo = (DWORD)d->size;
+    MultiByteToWideChar(65001, 0, d->name, -1, o->name, 260);
+}
+EXPORT HANDLE FindFirstFileExW(const WCHAR *name, DWORD level, FINDDATAW *out, DWORD op, void *filter, DWORD flags) {
+    (void)op; (void)filter; (void)flags;
+    char lp[96], par[96];
+    if (level > 1 || !out) { g_last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE_; }
+    if (wpath_to_lumen(name, lp)) return INVALID_HANDLE_VALUE_;
+    if (!lp[1]) { g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_; }          /* the bare root has no entry of its own */
+    parent_of(lp, par);
+    for (const char *c = par; *c; c++) if (*c == '*' || *c == '?') { g_last_error = ERROR_PATH_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
+    if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
+    HANDLE h; FH *f = fh_alloc(&h);
+    if (!f) return INVALID_HANDLE_VALUE_;
+    f->kind = FK_FIND; f->fd = -1; f->root = par[1] == 0;
+    memcpy(f->path, par, k_strlen(par) + 1);
+    const char *pat = lp + k_strlen(par) + (par[1] ? 1 : 0);
+    if (k_streq(pat, "*.*")) pat = "*";                                       /* Windows: *.* matches names without a dot too */
+    if (k_strlen(pat) > 47) { memset(f, 0, sizeof *f); g_last_error = ERROR_FILENAME_EXCED_RANGE; return INVALID_HANDLE_VALUE_; }
+    memcpy(f->pat, pat, k_strlen(pat) + 1);
+    dirent_t d;
+    if (find_step(f, &d)) { memset(f, 0, sizeof *f); g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
+    fill_find(out, &d);
+    return h;
+}
+EXPORT HANDLE FindFirstFileW(const WCHAR *name, FINDDATAW *out) { return FindFirstFileExW(name, 0, out, 0, 0, 0); }
+EXPORT BOOL FindNextFileW(HANDLE h, FINDDATAW *out) {
+    FH *f = fh_get(h, FK_FIND);
+    dirent_t d;
+    if (!f || !out) { g_last_error = f ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE; return 0; }
+    if (find_step(f, &d)) { g_last_error = ERROR_NO_MORE_FILES; return 0; }
+    fill_find(out, &d);
+    return 1;
+}
+EXPORT BOOL FindClose(HANDLE h) {
+    FH *f = fh_get(h, FK_FIND);
+    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    memset(f, 0, sizeof *f);
+    return 1;
+}

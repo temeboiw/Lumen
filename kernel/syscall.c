@@ -91,6 +91,7 @@ void syscall_dispatch(regs_t *r) {
         if (!vmm_user_ok(current->cr3, b, c, 0)) break;
         ret = vfs_write(current, (int)a, (const void *)b, c); break;
     case SYS_CLOSE: ret = vfs_close(current, (int)a); break;
+    case SYS_SEEK: ret = vfs_seek(current, (int)a, (long long)b, (int)c); break;
     case SYS_UNLINK: { char p[128]; if (user_str(p, a, sizeof p)) break; ret = vfs_unlink(p); break; }
     case SYS_MKDIR: { char p[128]; if (user_str(p, a, sizeof p)) break; ret = vfs_mkdir(p); break; }
     case SYS_READDIR: { char p[128]; if (user_str(p, a, sizeof p) || !vmm_user_ok(current->cr3, c, sizeof(dirent_t), 1)) break;

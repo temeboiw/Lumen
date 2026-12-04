@@ -2,18 +2,27 @@ LIBRARY kernel32.dll
 EXPORTS
     AcquireSRWLockExclusive
     AcquireSRWLockShared
+    AreFileApisANSI
     CloseHandle
+    CreateDirectoryW
+    CreateFileW
     DebugBreak
     DecodePointer
     DeleteCriticalSection
+    DeleteFileW
     EncodePointer
     EnterCriticalSection
     ExitProcess
     ExpandEnvironmentStringsW
+    FindClose
+    FindFirstFileExW
+    FindFirstFileW
+    FindNextFileW
     FlsAlloc
     FlsFree
     FlsGetValue
     FlsSetValue
+    FlushFileBuffers
     FreeEnvironmentStringsW
     FreeLibrary
     GetACP
@@ -22,11 +31,15 @@ EXPORTS
     GetCommandLineW
     GetConsoleMode
     GetConsoleOutputCP
+    GetCurrentDirectoryW
     GetCurrentProcess
     GetCurrentProcessId
     GetCurrentThreadId
     GetEnvironmentStringsW
+    GetFileAttributesW
+    GetFileSizeEx
     GetFileType
+    GetFullPathNameW
     GetLastError
     GetModuleFileNameA
     GetModuleFileNameW
@@ -39,10 +52,13 @@ EXPORTS
     GetStartupInfoW
     GetStdHandle
     GetStringTypeW
+    GetSystemDirectoryW
     GetSystemInfo
     GetSystemTimeAsFileTime
+    GetTempPathW
     GetTickCount64
     GetVersionExW
+    GetWindowsDirectoryW
     HeapAlloc
     HeapCreate
     HeapDestroy
@@ -66,17 +82,22 @@ EXPORTS
     LoadLibraryW
     LocalAlloc
     LocalFree
+    MoveFileExW
     MultiByteToWideChar
     OutputDebugStringW
     QueryDepthSList
     QueryPerformanceCounter
     QueryPerformanceFrequency
     RaiseException
+    ReadFile
     ReleaseSRWLockExclusive
     ReleaseSRWLockShared
+    RemoveDirectoryW
     RtlUnwind
+    SetCurrentDirectoryW
     SetDefaultDllDirectories
     SetErrorMode
+    SetFilePointerEx
     SetLastError
     SetStdHandle
     SetUnhandledExceptionFilter

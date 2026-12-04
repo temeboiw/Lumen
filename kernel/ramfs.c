@@ -171,6 +171,15 @@ long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n) {
     f->pos += done;
     return done || !n ? (long long)done : -1;
 }
+long long vfs_seek(proc_t *p, int fd, long long off, int whence) {
+    if (fd < 0 || fd >= MAX_FD || p->fds[fd].kind != 1 || whence < 0 || whence > 2) return -1;
+    fd_t *f = &p->fds[fd];
+    long long base = whence == 0 ? 0 : whence == 1 ? (long long)f->pos : (long long)nodes[f->node].size;
+    long long np = base + off;
+    if (off > (1LL << 40) || off < -(1LL << 40) || np < 0 || np > (1LL << 32)) return -1;      /* no negative positions; sane upper bound */
+    f->pos = (uint64_t)np;
+    return np;
+}
 int vfs_unlink(const char *path) {
     char np[96];
     if (norm(path, np) || !strcmp(np, "/")) return -1;

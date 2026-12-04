@@ -4,7 +4,7 @@
     python3 tools/gen_k32_def.py --check  # exit 1 if the committed .def is stale"""
 import re, sys, os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-src = open(os.path.join(root, 'win32', 'kernel32.c')).read()
+src = ''.join(open(os.path.join(root, 'win32', f)).read() + '\n' for f in ['kernel32.c', 'k32_file.inc'] if os.path.exists(os.path.join(root, 'win32', f)))
 names = set()
 for line in src.splitlines():
     if not line.startswith('EXPORT '): continue
