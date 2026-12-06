@@ -456,8 +456,8 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     uint32_t cwd_string=strings+0x1000, dllpath_string=strings+0x1400;
     uint32_t image_chars=wow_ascii_to_utf16(image_string,image_path,512);
     uint32_t cmd_chars=wow_ascii_to_utf16(cmd_string,command_line,1024);
-    uint32_t cwd_chars=wow_ascii_to_utf16(cwd_string,"C:\\\\Windows\\\\System32",256);
-    uint32_t dll_chars=wow_ascii_to_utf16(dllpath_string,"C:\\\\Windows\\\\SysWOW64",256);
+    uint32_t cwd_chars=wow_ascii_to_utf16(cwd_string,"C:\\Windows\\System32",256);
+    uint32_t dll_chars=wow_ascii_to_utf16(dllpath_string,"C:\\Windows\\SysWOW64",256);
     if(!image_chars||!cmd_chars||!cwd_chars||!dll_chars)return -4;
     pp.current_directory.length=(uint16_t)(cwd_chars*2); pp.current_directory.max_length=(uint16_t)((cwd_chars+1)*2); pp.current_directory.buffer=cwd_string;
     pp.dll_path.length=(uint16_t)(dll_chars*2); pp.dll_path.max_length=(uint16_t)((dll_chars+1)*2); pp.dll_path.buffer=dllpath_string;
