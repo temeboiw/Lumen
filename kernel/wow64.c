@@ -374,7 +374,12 @@ static uint32_t wow_export(uint32_t base, const char *name, uint16_t ordinal, in
         if(!terminated)return 0;
         char *dot=0; for(char *p=forward;*p;p++)if(*p=='.')dot=p;
         if(!dot)return 0; *dot++=0;
-        size_t l=strlen(forward); if(l+5<sizeof forward){memcpy(forward+l,".dll",5);}
+        size_t l=strlen(forward);
+        int has_dll = l>=4 && forward[l-4]=='.' &&
+            (forward[l-3]=='d'||forward[l-3]=='D') &&
+            (forward[l-2]=='l'||forward[l-2]=='L') &&
+            (forward[l-1]=='l'||forward[l-1]=='L');
+        if(!has_dll){if(l+5>=sizeof forward)return 0;memcpy(forward+l,".dll",5);}
         uint32_t fbase=wow_load_dll(forward,depth+1); if(!fbase)return 0;
         if(*dot=='#'){uint32_t o=0;for(dot++;*dot>='0'&&*dot<='9';dot++)o=o*10+(*dot-'0');return wow_export(fbase,0,(uint16_t)o,1,depth+1);}
         return wow_export(fbase,dot,0,0,depth+1);
