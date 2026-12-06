@@ -13,7 +13,7 @@
  *   - GetVersionExW reports Windows 10.0 build 19045 (what installers expect); Lumen is not Windows
  *   - HeapFree/VirtualFree release nothing (bump arena); VirtualProtect refuses to make memory executable
  *   - LoadLibrary only "finds" kernel32.dll (already loaded); there is no run-time loader yet
- *   - RaiseException / RtlUnwind terminate the process with a message: structured exception handling is not supported */
+ *   - x86 synchronous SEH walks the TEB registration chain; hardware fault dispatch and x64 SEH remain separate work */
 #include <stdint.h>
 #include <stddef.h>
 #include "../include/abi.h"
@@ -715,23 +715,25 @@ static DWORD x86_fs_dword(DWORD off) {
 }
 
 static void x86_capture_context(LUMEN_X86_CONTEXT *c) {
-    DWORD sp, flags, cs, ss, ds, es, fs, gs;
-    memset(c, 0, sizeof *c);
-    c->flags = 0x00010007u; /* CONTEXT_i386 | CONTROL | INTEGER | SEGMENTS */
-    __asm__ volatile("movl %%esp,%0" : "=r"(sp));
-    __asm__ volatile("pushfl; popl %0" : "=r"(flags));
-    __asm__ volatile("movw %%cs,%0" : "=r"(cs));
-    __asm__ volatile("movw %%ss,%0" : "=r"(ss));
-    __asm__ volatile("movw %%ds,%0" : "=r"(ds));
-    __asm__ volatile("movw %%es,%0" : "=r"(es));
-    __asm__ volatile("movw %%fs,%0" : "=r"(fs));
-    __asm__ volatile("movw %%gs,%0" : "=r"(gs));
-    c->edi=(DWORD)__builtin_frame_address(0); /* preserved frame anchor; other volatile regs are sampled below */
+    DWORD flags;
+    uint16_t cs,ss,ds,es,fs,gs;
+    DWORD frame=(DWORD)(uintptr_t)__builtin_frame_address(0);
+    memset(c,0,sizeof *c);
+    c->flags=0x00010007u; /* CONTEXT_i386 | CONTROL | INTEGER | SEGMENTS */
+    __asm__ volatile("pushfl; popl %0":"=r"(flags));
+    __asm__ volatile("movw %%cs,%0":"=r"(cs));
+    __asm__ volatile("movw %%ss,%0":"=r"(ss));
+    __asm__ volatile("movw %%ds,%0":"=r"(ds));
+    __asm__ volatile("movw %%es,%0":"=r"(es));
+    __asm__ volatile("movw %%fs,%0":"=r"(fs));
+    __asm__ volatile("movw %%gs,%0":"=r"(gs));
     __asm__ volatile("movl %%edi,%0; movl %%esi,%1; movl %%ebx,%2; movl %%edx,%3; movl %%ecx,%4; movl %%eax,%5"
-        : "=m"(c->edi), "=m"(c->esi), "=m"(c->ebx), "=m"(c->edx), "=m"(c->ecx), "=m"(c->eax) :: "memory");
-    c->ebp=(DWORD)__builtin_frame_address(0);
-    c->eip=(DWORD)(uintptr_t)__builtin_return_address(0);
-    c->esp=sp + 4u + 16u; /* return address plus RaiseException's four stdcall arguments */
+        :"=m"(c->edi),"=m"(c->esi),"=m"(c->ebx),"=m"(c->edx),"=m"(c->ecx),"=m"(c->eax)::"memory");
+    /* With a frame pointer, [EBP] and [EBP+4] are the caller's EBP and EIP.
+       RaiseException is stdcall with four 32-bit parameters. */
+    c->ebp=*(volatile DWORD *)(uintptr_t)frame;
+    c->eip=*(volatile DWORD *)(uintptr_t)(frame+4u);
+    c->esp=frame+20u;
     c->seg_cs=cs; c->seg_ss=ss; c->seg_ds=ds; c->seg_es=es; c->seg_fs=fs; c->seg_gs=gs;
     c->eflags=flags;
 }
@@ -741,7 +743,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
     DWORD previous=0;
     for (DWORD depth=0; depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
         if (frame==0xFFFFFFFFu) break;
-        if ((frame & 3u) || frame<stack_limit || frame>stack_base-8u || frame<=previous) break;
+        if ((frame & 3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u || frame<=previous) break;
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record, handler=f->handler;
         if (!handler || (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u))) break;
@@ -796,6 +798,7 @@ EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame, void *target
                                                  void *exception_record, void *return_value) {
 #if defined(__i386__)
     DWORD frame=x86_fs_dword(0), target=(DWORD)(uintptr_t)target_frame;
+    DWORD stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
     LUMEN_EXCEPTION_RECORD local_rec;
     LUMEN_X86_CONTEXT ctx;
     LUMEN_EXCEPTION_RECORD *rec=(LUMEN_EXCEPTION_RECORD *)exception_record;
@@ -807,7 +810,7 @@ EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame, void *target
     rec->flags |= LUMEN_EXCEPTION_UNWINDING;
     x86_capture_context(&ctx);
     for (DWORD depth=0; frame!=0xFFFFFFFFu && depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
-        if ((frame&3u) || frame<ctx.esp-0x100000u || frame>0x7FFFF000u-8u) break;
+        if ((frame&3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u) break;
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record, handler=f->handler;
         if (handler) ((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
