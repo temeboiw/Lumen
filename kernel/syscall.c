@@ -1,5 +1,22 @@
 #include "kernel.h"
 
+#define WOW64_TRACE_CAP 64u
+typedef struct { uint64_t seq,rip,rsp,number,a,b,c; int64_t result; } wow64_trace_entry_t;
+static wow64_trace_entry_t wow64_trace[WOW64_TRACE_CAP];
+static uint64_t wow64_trace_seq;
+void wow64_trace_dump(const char *reason) {
+    if(!current||!current->wow64)return;
+    DbgPrint("\nWOW64 TRACE: %s pid=%d image=%s count=%u\n",reason?reason:"event",
+             current->pid,current->name,(unsigned)(wow64_trace_seq<WOW64_TRACE_CAP?wow64_trace_seq:WOW64_TRACE_CAP));
+    uint64_t first=wow64_trace_seq>WOW64_TRACE_CAP?wow64_trace_seq-WOW64_TRACE_CAP:0;
+    for(uint64_t n=first;n<wow64_trace_seq;n++){
+        const wow64_trace_entry_t *e=&wow64_trace[n%WOW64_TRACE_CAP];
+        DbgPrint("TRACE #%lu RIP=%08lx RSP=%08lx NR=%08lx A=%08lx B=%08lx C=%08lx RET=%ld\n",
+                 e->seq,e->rip,e->rsp,e->number,e->a,e->b,e->c,e->result);
+    }
+    DbgPrint("WOW64 TRACE END\n");
+}
+
 static int user_str(char *dst, uint64_t uva, size_t max) {
     for (size_t i = 0; i < max; i++) {
         if (i == 0 || ((uva + i) & 0xFFF) == 0)
@@ -18,6 +35,13 @@ void syscall_dispatch(regs_t *r) {
     uint64_t c = compat32 ? (uint32_t)r->rdx : r->rdx;
     uint64_t number = compat32 ? (uint32_t)r->rax : r->rax;
     int64_t ret = -1;
+    uint64_t trace_id=0;
+    if(compat32){
+        trace_id=wow64_trace_seq++;
+        wow64_trace_entry_t *e=&wow64_trace[trace_id%WOW64_TRACE_CAP];
+        e->seq=trace_id;e->rip=r->rip;e->rsp=r->rsp;
+        e->number=number;e->a=a;e->b=b;e->c=c;e->result=INT64_MIN;
+    }
     switch (number) {
     case SYS_EXIT: proc_exit((int)a);
     case SYS_WRITE:
@@ -145,5 +169,6 @@ void syscall_dispatch(regs_t *r) {
     default: break;
     }
 done:
+    if(compat32)wow64_trace[trace_id%WOW64_TRACE_CAP].result=ret;
     r->rax = (uint64_t)ret;
 }

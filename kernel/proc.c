@@ -83,6 +83,12 @@ int proc_wait(int pid) {
 }
 
 void proc_exit(int code) {
+    if(current&&current->wow64){
+        DbgPrint("\nWOW64 EXIT: pid=%d image=%s code=%d hex=%x caller=%lx\n",
+                 current->pid,current->name,code,(uint32_t)code,
+                 (uint64_t)(uintptr_t)__builtin_return_address(0));
+        wow64_trace_dump("process exit");
+    }
     if (console_gfx_owner_get() == current->pid) console_gfx_owner(0);
     current->exit_code = code; current->state = P_ZOMBIE;
     for (int i = 1; i < MAX_PROC; i++) if (procs[i].state != P_FREE && procs[i].parent == current->pid) procs[i].parent = 0;
@@ -333,7 +339,7 @@ int proc_spawn(const char *cmdline, int parent) {
     } else {
         rc = pe_map_user(cr3, spawn_buf, (uint64_t)fsz, &entry);
     }
-    if (rc) { if (is_wow64 && rc == -5) DbgPrint("SysWOW64: process image or one of its x86 DLL imports could not be loaded\\n"); vmm_destroy(cr3); return rc == -4 ? -4 : (rc == -5 ? -6 : -2); }
+    if (rc) { if (is_wow64 && rc == -5) DbgPrint("SysWOW64: process image or one of its x86 DLL imports could not be loaded\n"); vmm_destroy(cr3); return rc == -4 ? -4 : (rc == -5 ? -6 : -2); }
     for (int i = 1; i <= USER_STACK_PAGES; i++) {
         uint64_t f = pmm_alloc();
         if (!f || vmm_map(cr3, USER_STACK_TOP - i * 4096ULL, f, PTE_U | PTE_W | PTE_NX)) { vmm_destroy(cr3); return -4; }

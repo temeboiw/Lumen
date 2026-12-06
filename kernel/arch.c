@@ -90,6 +90,11 @@ void isr_handler(regs_t *r) {
     uint64_t cr2; __asm__ volatile("mov %%cr2,%0" : "=r"(cr2));
     const char *nm = r->int_no < 20 ? exc_names[r->int_no] : "exception";
     if (r->cs & 3) {
+        if(current&&current->wow64){
+            kprintf("\nWOW64 TRAP vector=%lu err=%lx CR2=%lx RIP=%lx RSP=%lx RFLAGS=%lx CS=%lx SS=%lx FSBASE=%lx\n",
+                    r->int_no,r->err,cr2,r->rip,r->rsp,r->rflags,r->cs,r->ss,user_fs_base);
+            wow64_trace_dump(r->int_no==14?"page fault":"user exception");
+        }
         kprintf("\n\x1b[91m[%s pid %d] %s at rip=%lx", current->name, current->pid, nm, r->rip);
         if (r->int_no == 14) {
             kprintf(" addr=%lx err=%lx", cr2, r->err);
@@ -97,7 +102,7 @@ void isr_handler(regs_t *r) {
             kprintf("\n  RSI=%lx RDI=%lx RBP=%lx RSP=%lx", r->rsi, r->rdi, r->rbp, r->rsp);
             kprintf("\n  R8=%lx R9=%lx R10=%lx R11=%lx", r->r8, r->r9, r->r10, r->r11);
             kprintf("\n  R12=%lx R13=%lx R14=%lx R15=%lx", r->r12, r->r13, r->r14, r->r15);
-            kprintf("\\n  CS=%lx SS=%lx TEB=%lx\\n  CODE:", r->cs, r->ss, current && current->wow64 ? current->wow64_teb : 0);
+            kprintf("\n  CS=%lx SS=%lx TEB=%lx\n  CODE:", r->cs, r->ss, current && current->wow64 ? current->wow64_teb : 0);
             if (current && current->wow64) {
                 uint32_t teb = (uint32_t)current->wow64_teb, tls = 0, block = 0;
                 uint32_t tls_epoch = 0, global_epoch = 0, object_vtable = 0;
@@ -111,7 +116,7 @@ void isr_handler(regs_t *r) {
                 if (pa) memcpy(&global_epoch, P2V(pa), 4);
                 pa = vmm_virt_to_phys(current->cr3, 0x45418C);
                 if (pa) memcpy(&object_vtable, P2V(pa), 4);
-                kprintf("\\n  WOWTLS teb.vector=%lx slot0=%lx epoch=%lx global=%lx object.vtbl=%lx",
+                kprintf("\n  WOWTLS teb.vector=%lx slot0=%lx epoch=%lx global=%lx object.vtbl=%lx",
                         (uint64_t)tls, (uint64_t)block, (uint64_t)tls_epoch,
                         (uint64_t)global_epoch, (uint64_t)object_vtable);
             }

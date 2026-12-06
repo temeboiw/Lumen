@@ -62,6 +62,7 @@ void arch_init(void);
 void tss_set_rsp0(uint64_t rsp0);
 void isr_handler(regs_t *r);
 void syscall_dispatch(regs_t *r);
+void wow64_trace_dump(const char *reason);
 extern uint64_t kernel_rsp0;
 void syscall_entry(void);
 void switch_context(uint64_t *old_sp, uint64_t new_sp);

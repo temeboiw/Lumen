@@ -300,7 +300,11 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
                 if (!j || j == sizeof fn-1 || (uint64_t)no+j>=fsz) return -1;
                 fn[j]=0; addr = wow_export(dll_base, fn, 0, 0, depth + 1);
             }
-            if (!addr) { if (t & WOW_IMPORT_ORDINAL) DbgPrint("SysWOW64: unresolved x86 import %s!ordinal %u\\n",dll,(unsigned)(t & 0xFFFFu)); else DbgPrint("SysWOW64: unresolved x86 import %s!name\\n",dll); return -1; }
+            if (!addr) { if (t & WOW_IMPORT_ORDINAL) DbgPrint("SysWOW64: unresolved x86 import %s!ordinal %u\n",dll,(unsigned)(t & 0xFFFFu)); else DbgPrint("SysWOW64: unresolved x86 import %s!name\n",dll); return -1; }
+            if(t & WOW_IMPORT_ORDINAL)
+                DbgPrint("WOW64 IMPORT: %s!#%u -> %08x\n",dll,(unsigned)(t&0xFFFFu),addr);
+            else
+                DbgPrint("WOW64 IMPORT: %s!%s -> %08x\n",dll,fn,addr);
             if ((uint64_t)d.first_thunk + (uint64_t)i*4 + 4 > info->image_size ||
                 wow_write_user(wow_cr3, (uint64_t)image_base + d.first_thunk + i*4, &addr, 4)) return -1;
             if (i == 65535) return -1;
@@ -320,7 +324,7 @@ static uint32_t wow_load_dll(const char *name, int depth) {
     size_t p = strlen(path); if (p+n >= sizeof path) return 0;
     memcpy(path+p,name,n+1);
     long long fsz = vfs_read_all(path,wow_dll_files[slot],WOW_DLL_BYTES);
-    if (fsz < 0) { DbgPrint("SysWOW64: missing or oversized DLL %s\\n",path); return 0; }
+    if (fsz < 0) { DbgPrint("SysWOW64: missing or oversized DLL %s\n",path); return 0; }
     wow64_image_info_t info;
     if (Wow64InspectImage(wow_dll_files[slot],(uint64_t)fsz,&info)!=WOW64_IMAGE_PE32 ||
         !(info.characteristics & WOW_IMAGE_DLL)) return 0;
@@ -329,6 +333,8 @@ static uint32_t wow_load_dll(const char *name, int depth) {
     wow_dlls[slot].base=base; wow_dlls[slot].size=info.image_size;
     wow_dlls[slot].entry=base+info.entry_rva; wow_dlls[slot].tls_rva=info.tls_rva;
     wow_dlls[slot].tls_size=info.tls_size; wow_dlls[slot].file_size=(uint64_t)fsz; wow_dlls[slot].state=1;
+    DbgPrint("WOW64 DLL: %s base=%08x size=%08x entry=%08x TLS=%08x/%08x file=%u\n",
+             name,base,info.image_size,base+info.entry_rva,info.tls_rva,info.tls_size,(unsigned)fsz);
     if (wow_resolve_imports(base,wow_dll_files[slot],(uint64_t)fsz,&info,depth)) return 0;
     wow_dlls[slot].state=2;
     return base;
@@ -402,11 +408,11 @@ int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
     wow_dll_count=0; wow_cr3=cr3;
     /* Every Windows process has an ntdll layer; this minimal I386 runtime
        supplies the PEB/TEB and core NT and RTL entrypoints used by the loader. */
-    if(!wow_load_dll("ntdll.dll",0)) { DbgPrint("SysWOW64: required x86 ntdll.dll could not be loaded\\n"); return -5; }
+    if(!wow_load_dll("ntdll.dll",0)) { DbgPrint("SysWOW64: required x86 ntdll.dll could not be loaded\n"); return -5; }
     uint32_t base;
     int rc=wow_map_raw(cr3,image,file_size,info,&base);
     if(rc)return rc;
-    if(wow_resolve_imports(base,image,file_size,info,0)) { DbgPrint("SysWOW64: PE32 static import resolution failed\\n"); return -5; }
+    if(wow_resolve_imports(base,image,file_size,info,0)) { DbgPrint("SysWOW64: PE32 static import resolution failed\n"); return -5; }
     *entry=(uint64_t)base+info->entry_rva;
     return 0;
 }
@@ -512,7 +518,7 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
             wow_read_user(cr3, td.start + 4, &src1, 4) ||
             wow_read_user(cr3, block, &dst0, 4) ||
             wow_read_user(cr3, block + 4, &dst1, 4)) return -1;
-        DbgPrint("WOWTLS COPY src=%08x:%08x dst=%08x:%08x raw=%u start=%08x block=%08x\\n",
+        DbgPrint("WOWTLS COPY src=%08x:%08x dst=%08x:%08x raw=%u start=%08x block=%08x\n",
                  src1, src0, dst1, dst0, raw_size, td.start, block);
     }
     uint32_t index = wow_tls_next_index++;
@@ -583,7 +589,7 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     int rc=Wow64MapImage(cr3,image,file_size,info,entry);
     if(rc)return rc;
     uint32_t exe_base=(uint32_t)(*entry-info->entry_rva);
-    if(wow_tls_initialize(cr3,exe_base,info->image_size,info)) { DbgPrint("SysWOW64: PE32 TLS initialization failed\\n"); return -4; }
+    if(wow_tls_initialize(cr3,exe_base,info->image_size,info)) { DbgPrint("SysWOW64: PE32 TLS initialization failed\n"); return -4; }
     uint32_t peb=0x7FFE0000u, teb=0x7FFD0000u, params=0x7FFC0000u;
     uint32_t strings=0x7FFB0000u, ldr=0x7FF90000u, entries=0x7FF91000u, heap=0x7FF80000u;
     if(!wow_base_free(cr3,peb,0x1000)||!wow_base_free(cr3,teb,0x1000)||
@@ -659,7 +665,7 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     *peb_out=peb; *teb_out=teb;
     uint32_t startup_entry;
     if (wow_tls_build_startup(cr3, exe_base, (uint32_t)*entry, &startup_entry)) {
-        DbgPrint("SysWOW64: TLS callback startup thunk creation failed\\n");
+        DbgPrint("SysWOW64: TLS callback startup thunk creation failed\n");
         return -4;
     }
     *entry = startup_entry;
