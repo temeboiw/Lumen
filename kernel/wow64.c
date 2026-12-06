@@ -255,6 +255,9 @@ static int wow_map_raw(uint64_t cr3, const uint8_t *img, uint64_t fsz,
 /* Per-process loader state; all DLL bytes are retained until import resolution completes. */
 static uint8_t wow_dll_files[WOW_DLL_MAX][WOW_DLL_BYTES];
 static struct { char name[64]; uint32_t base, size, entry, tls_rva, tls_size; uint64_t file_size; uint8_t state; } wow_dlls[WOW_DLL_MAX];
+#define WOW_TLS_CALLBACK_MAX 32u
+static uint32_t wow_tls_callbacks[WOW_DLL_MAX + 1][WOW_TLS_CALLBACK_MAX];
+static uint32_t wow_tls_callback_count[WOW_DLL_MAX + 1];
 static int wow_dll_count;
 static uint64_t wow_cr3;
 
@@ -444,14 +447,35 @@ static int wow_tls_copy(uint64_t cr3, uint32_t dst, uint32_t src, uint32_t size)
 
 /* Materialize one module's PE32 static TLS template and publish its TLS index. */
 static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
-                       uint32_t tls_rva, uint32_t tls_size) {
+                       uint32_t tls_rva, uint32_t tls_size, uint32_t module_slot) {
     if (!tls_rva || !tls_size) return 0;
+    if (module_slot > WOW_DLL_MAX) return -1;
     if (tls_size < sizeof(wow_tls_directory_t) || wow_tls_next_index >= WOW_TLS_SLOTS) return -1;
     wow_tls_directory_t td;
     if (wow_read_user(cr3, (uint64_t)image_base + tls_rva, &td, sizeof td)) return -1;
     if (td.start < image_base || td.end < td.start ||
         (uint64_t)td.end > (uint64_t)image_base + image_size ||
         !td.index || td.index >= (uint64_t)image_base + image_size) return -1;
+    /* AddressOfCallbacks is a VA in the mapped PE32 image. Capture the
+       terminated callback list now; it will run from a user-mode thunk only
+       after the TEB and process environment have been installed. */
+    wow_tls_callback_count[module_slot] = 0;
+    if (td.callbacks) {
+        if (td.callbacks < image_base ||
+            (uint64_t)td.callbacks + 4 > (uint64_t)image_base + image_size) return -1;
+        int terminated = 0;
+        for (uint32_t i = 0; i < WOW_TLS_CALLBACK_MAX; i++) {
+            uint32_t callback;
+            uint64_t slot_va = (uint64_t)td.callbacks + (uint64_t)i * 4;
+            if (slot_va + 4 > (uint64_t)image_base + image_size ||
+                wow_read_user(cr3, slot_va, &callback, sizeof callback)) return -1;
+            if (!callback) { terminated = 1; break; }
+            if (callback < image_base || callback >= (uint64_t)image_base + image_size)
+                return -1;
+            wow_tls_callbacks[module_slot][wow_tls_callback_count[module_slot]++] = callback;
+        }
+        if (!terminated) return -1;
+    }
     uint32_t raw_size = td.end - td.start;
     uint64_t total64 = (uint64_t)raw_size + td.zero_fill;
     if (total64 > WOW_TLS_BLOCK_MAX) return -1;
@@ -469,14 +493,57 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
 static int wow_tls_initialize(uint64_t cr3, uint32_t exe_base, uint32_t exe_size,
                               const wow64_image_info_t *exe_info) {
     wow_tls_next_index = 0;
+    memset(wow_tls_callbacks, 0, sizeof wow_tls_callbacks);
+    memset(wow_tls_callback_count, 0, sizeof wow_tls_callback_count);
     if (!wow_base_free(cr3, WOW_TLS_VECTOR, WOW_PAGE) ||
         wow_map_pages(cr3, WOW_TLS_VECTOR, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) return -1;
-    if (wow_tls_add(cr3, exe_base, exe_size, exe_info->tls_rva, exe_info->tls_size)) return -1;
+    if (wow_tls_add(cr3, exe_base, exe_size, exe_info->tls_rva, exe_info->tls_size, 0)) return -1;
     for (int i = 0; i < wow_dll_count; i++)
         if (wow_tls_add(cr3, wow_dlls[i].base, wow_dlls[i].size,
-                        wow_dlls[i].tls_rva, wow_dlls[i].tls_size)) return -1;
+                        wow_dlls[i].tls_rva, wow_dlls[i].tls_size, (uint32_t)i + 1)) return -1;
     return 0;
 }
+/* Build a tiny PE32 startup thunk. TLS callbacks use the x86 stdcall ABI:
+   (DllHandle, DLL_PROCESS_ATTACH, Reserved). The thunk runs in user mode,
+   after first_entry has installed the process's FS/TEB base. */
+static int wow_tls_build_startup(uint64_t cr3, uint32_t exe_base, uint32_t real_entry,
+                                 uint32_t *startup_entry) {
+    uint8_t code[WOW_PAGE];
+    uint32_t n = 0;
+    uint32_t callbacks = 0;
+    for (uint32_t i = 0; i <= (uint32_t)wow_dll_count; i++)
+        callbacks += wow_tls_callback_count[i];
+    if (!callbacks) { *startup_entry = real_entry; return 0; }
+    if (!wow_base_free(cr3, 0x7FFA0000u, WOW_PAGE) ||
+        wow_map_pages(cr3, 0x7FFA0000u, WOW_PAGE, PTE_U | PTE_W)) return -1;
+
+    /* ntdll is loaded first. For the remaining DLLs, reverse discovery order
+       so dependencies are initialized before the DLLs that import them. */
+    for (uint32_t pass = 0; pass <= (uint32_t)wow_dll_count; pass++) {
+        uint32_t slot;
+        if (pass == 0) slot = 1; /* ntdll.dll */
+        else if (pass < (uint32_t)wow_dll_count) slot = (uint32_t)wow_dll_count - pass + 1;
+        else slot = 0; /* executable callbacks run after DLL callbacks */
+        if (slot > (uint32_t)wow_dll_count) continue;
+        uint32_t module_base = slot ? wow_dlls[slot - 1].base : exe_base;
+        for (uint32_t j = 0; j < wow_tls_callback_count[slot]; j++) {
+            uint32_t cb = wow_tls_callbacks[slot][j];
+            if (n + 16 > sizeof code) return -1;
+            code[n++] = 0x6A; code[n++] = 0x00;       /* push Reserved = NULL */
+            code[n++] = 0x6A; code[n++] = 0x01;       /* push DLL_PROCESS_ATTACH */
+            code[n++] = 0x68; memcpy(code + n, &module_base, 4); n += 4;
+            code[n++] = 0xB8; memcpy(code + n, &cb, 4); n += 4;
+            code[n++] = 0xFF; code[n++] = 0xD0;       /* call eax; stdcall pops args */
+        }
+    }
+    if (n + 7 > sizeof code) return -1;
+    code[n++] = 0xB8; memcpy(code + n, &real_entry, 4); n += 4;
+    code[n++] = 0xFF; code[n++] = 0xE0;               /* jmp eax */
+    if (wow_write_user(cr3, 0x7FFA0000u, code, n)) return -1;
+    *startup_entry = 0x7FFA0000u;
+    return 0;
+}
+
 int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
                      const wow64_image_info_t *info, uint64_t *entry,
                      const char *image_path, const char *command_line,
@@ -557,5 +624,11 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
        wow_write_user(cr3,teb,&t,sizeof t)||
        wow_write_user(cr3,params,&pp,sizeof pp))return -4;
     *peb_out=peb; *teb_out=teb;
+    uint32_t startup_entry;
+    if (wow_tls_build_startup(cr3, exe_base, (uint32_t)*entry, &startup_entry)) {
+        DbgPrint("SysWOW64: TLS callback startup thunk creation failed\\n");
+        return -4;
+    }
+    *entry = startup_entry;
     return 0;
 }
