@@ -51,6 +51,8 @@ void schedule(void) {
     current = next;
     if (next->cr3 != prev->cr3) __asm__ volatile("mov %0,%%cr3" :: "r"(next->cr3) : "memory");
     tss_set_rsp0(next->kstack_top);
+    uint64_t fsbase = next->wow64 ? next->wow64_teb : 0;
+    __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)fsbase), "d"((uint32_t)(fsbase >> 32)));
     switch_context(&prev->ksp, next->ksp);
 }
 
@@ -319,10 +321,9 @@ int proc_spawn(const char *cmdline, int parent) {
     if (!cr3) return -4;
     uint64_t entry;
     int rc;
+    uint64_t wow_peb = 0, wow_teb = 0;
     if (is_wow64) {
-        rc = Wow64MapImage(cr3, spawn_buf, (uint64_t)fsz, &wow_info, &entry);
-        if (rc == -5)
-            DbgPrint("SysWOW64: %s imports 32-bit Windows DLLs; WOW64 DLL/API loader is the next required layer\n", base_name(path));
+        rc = Wow64LoadProcess(cr3, spawn_buf, (uint64_t)fsz, &wow_info, &entry, &wow_peb, &wow_teb);
     } else {
         rc = pe_map_user(cr3, spawn_buf, (uint64_t)fsz, &entry);
     }
@@ -361,7 +362,7 @@ int proc_spawn(const char *cmdline, int parent) {
 
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
-    p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64;
+    p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64; p->wow64_peb = wow_peb; p->wow64_teb = wow_teb;
     const char *bn = base_name(path);
     size_t nl = strlen(bn); if (nl > 31) nl = 31;
     memcpy(p->name, bn, nl);
