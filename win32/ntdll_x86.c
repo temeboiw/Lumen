@@ -122,7 +122,7 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     DWORD frame=(DWORD)(uintptr_t)__builtin_frame_address(0);
     ctx.ebp=*(volatile DWORD *)(uintptr_t)frame;
     ctx.eip=*(volatile DWORD *)(uintptr_t)(frame+4u);
-    ctx.esp=frame+8u; /* RtlRaiseException has one stdcall argument */
+    ctx.esp=frame+12u; /* return address plus one stdcall argument */
     __asm__ volatile("pushfl; popl %0":"=m"(ctx.eflags));
     uint16_t cs,ss,ds,es,fs,gs;
     __asm__ volatile("movw %%cs,%0":"=r"(cs));
