@@ -21,9 +21,38 @@ typedef struct { uint32_t characteristics, timestamp; uint16_t major, minor; uin
 typedef struct { uint32_t characteristics, timestamp, forwarder, name, first_thunk; } wow_import_t;
 typedef struct { uint32_t page_rva, block_size; } wow_reloc_t;
 typedef struct { uint16_t hint; char name[1]; } wow_import_name_t;
-typedef struct { uint32_t length, max_length, buffer; } wow_unicode_t;
-typedef struct { uint8_t reserved[16]; uint32_t image_base, image_size; uint8_t pad[32]; uint32_t process_heap; } wow_peb_min_t;
-typedef struct { uint8_t pad0[0x18]; uint32_t self; uint8_t pad1[0x24]; uint32_t process_environment_block; uint8_t pad2[0x100]; } wow_teb_min_t;
+typedef struct { uint16_t length, max_length; uint32_t buffer; } wow_unicode_t;
+typedef struct {
+    uint8_t flags[4];
+    uint32_t mutant, image_base, ldr, process_parameters, subsystem_data, process_heap;
+    uint8_t pad[0x100 - 0x1C];
+} wow_peb_min_t;
+typedef struct {
+    uint32_t exception_list, stack_base, stack_limit, subsystem_tib;
+    uint32_t fiber_data, arbitrary_user, self, environment;
+    uint32_t client_unique, client_pid, rpc_handle, tls_pointer, process_environment_block;
+    uint8_t pad[0x100 - 0x34];
+} wow_teb_min_t;
+typedef struct { uint32_t flink, blink; } wow_list_t;
+typedef struct {
+    uint32_t length; uint8_t initialized, pad[3]; uint32_t ss_handle;
+    wow_list_t load_order, memory_order, init_order;
+} wow_ldr_data_t;
+typedef struct {
+    wow_list_t load_order, memory_order, init_order;
+    uint32_t dll_base, entry_point, image_size;
+    wow_unicode_t full_name, base_name;
+    uint8_t pad[0x80 - 52];
+} wow_ldr_entry_t;
+typedef struct {
+    uint32_t maximum_length, length, flags, debug_flags;
+    uint32_t console_handle, console_flags, stdin_handle, stdout_handle, stderr_handle;
+    wow_unicode_t current_directory; uint32_t current_directory_handle;
+    wow_unicode_t dll_path, image_path, command_line;
+    uint32_t environment;
+    uint32_t starting_x, starting_y, count_x, count_y, count_chars_x, count_chars_y;
+    uint32_t fill_attribute, window_flags, show_window;
+} wow_process_parameters_t;
 #pragma pack(pop)
 
 static int wow_range(uint64_t o, uint64_t n, uint64_t total) { return o <= total && n <= total - o; }
@@ -348,18 +377,94 @@ int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
 
 /* Build minimal x86 PEB/TEB and RTL_USER_PROCESS_PARAMETERS-compatible blocks.
  * These are intentionally minimal, not a complete Windows loader environment. */
+static uint32_t wow_ascii_to_utf16(uint32_t dst, const char *s, uint32_t max_chars) {
+    uint32_t n=0;
+    while(s && s[n] && n+1<max_chars){uint16_t ch=(uint8_t)s[n];if(wow_write_user(wow_cr3,dst+n*2,&ch,2))return 0;n++;}
+    uint16_t z=0; if(wow_write_user(wow_cr3,dst+n*2,&z,2))return 0;
+    return n;
+}
+static void wow_link_lists(uint32_t base, uint32_t count, uint32_t offset, uint32_t head) {
+    uint32_t first = count ? base + offset : head;
+    uint32_t last = count ? base + (count-1)*sizeof(wow_ldr_entry_t) + offset : head;
+    wow_list_t h={first,last}; wow_write_user(wow_cr3,head,&h,sizeof h);
+    for(uint32_t i=0;i<count;i++){
+        uint32_t node=base+i*sizeof(wow_ldr_entry_t)+offset;
+        wow_list_t l={i+1<count?node+sizeof(wow_ldr_entry_t):head,
+                      i?node-sizeof(wow_ldr_entry_t):head};
+        wow_write_user(wow_cr3,node,&l,sizeof l);
+    }
+}
 int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
                      const wow64_image_info_t *info, uint64_t *entry,
+                     const char *image_path, const char *command_line,
                      uint64_t *peb_out, uint64_t *teb_out) {
     int rc=Wow64MapImage(cr3,image,file_size,info,entry);
     if(rc)return rc;
-    uint32_t peb=0x7FFE0000u, teb=0x7FFD0000u;
-    if(!wow_base_free(cr3,peb,0x10000) || !wow_base_free(cr3,teb,0x10000)) return -4;
-    if(wow_map_pages(cr3,peb,0x1000,PTE_U|PTE_W|PTE_NX) ||
-       wow_map_pages(cr3,teb,0x1000,PTE_U|PTE_W|PTE_NX)) return -4;
-    wow_peb_min_t p; memset(&p,0,sizeof p); p.image_base=(uint32_t)(*entry-info->entry_rva); p.image_size=info->image_size;
-    wow_teb_min_t t; memset(&t,0,sizeof t); t.self=teb; t.process_environment_block=peb;
-    if(wow_write_user(cr3,peb,&p,sizeof p)||wow_write_user(cr3,teb,&t,sizeof t))return -4;
+    uint32_t peb=0x7FFE0000u, teb=0x7FFD0000u, params=0x7FFC0000u;
+    uint32_t strings=0x7FFB0000u, ldr=0x7FF90000u, entries=0x7FF91000u, heap=0x7FF80000u;
+    if(!wow_base_free(cr3,peb,0x1000)||!wow_base_free(cr3,teb,0x1000)||
+       !wow_base_free(cr3,params,0x1000)||!wow_base_free(cr3,strings,0x4000)||
+       !wow_base_free(cr3,ldr,0x1000)||!wow_base_free(cr3,entries,0x1000)||
+       !wow_base_free(cr3,heap,0x10000)) return -4;
+    if(wow_map_pages(cr3,peb,0x1000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,teb,0x1000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,params,0x1000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,strings,0x4000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,ldr,0x1000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,entries,0x1000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,heap,0x10000,PTE_U|PTE_W|PTE_NX)) return -4;
+
+    wow_peb_min_t p; memset(&p,0,sizeof p);
+    p.image_base=(uint32_t)(*entry-info->entry_rva); p.ldr=ldr;
+    p.process_parameters=params; p.process_heap=heap;
+    wow_teb_min_t t; memset(&t,0,sizeof t);
+    t.stack_base=(uint32_t)USER_STACK_TOP;
+    t.stack_limit=(uint32_t)(USER_STACK_TOP-USER_STACK_PAGES*WOW_PAGE);
+    t.self=teb; t.process_environment_block=peb;
+
+    wow_process_parameters_t pp; memset(&pp,0,sizeof pp);
+    pp.maximum_length=sizeof pp; pp.length=sizeof pp;
+    uint32_t image_string=strings, cmd_string=strings+0x800;
+    uint32_t image_chars=wow_ascii_to_utf16(image_string,image_path,512);
+    uint32_t cmd_chars=wow_ascii_to_utf16(cmd_string,command_line,1024);
+    if(!image_chars||!cmd_chars)return -4;
+    pp.image_path.length=(uint16_t)(image_chars*2); pp.image_path.max_length=(uint16_t)((image_chars+1)*2); pp.image_path.buffer=image_string;
+    pp.command_line.length=(uint16_t)(cmd_chars*2); pp.command_line.max_length=(uint16_t)((cmd_chars+1)*2); pp.command_line.buffer=cmd_string;
+    pp.environment=strings+0x3000; /* empty double-NUL environment */
+    uint32_t env[2]={0,0}; if(wow_write_user(cr3,pp.environment,env,sizeof env))return -4;
+
+    /* PEB loader lists expose the EXE and every recursively mapped x86 DLL. */
+    wow_ldr_data_t ld; memset(&ld,0,sizeof ld); ld.length=sizeof ld; ld.initialized=1;
+    uint32_t modules=1+(uint32_t)wow_dll_count;
+    if(modules>WOW_DLL_MAX+1) return -4;
+    uint32_t name_cursor=strings+0x1000;
+    const char *exe_name=image_path?image_path:"C:\\Windows\\System32\\program.exe";
+    for(uint32_t i=0;i<modules;i++){
+        wow_ldr_entry_t e; memset(&e,0,sizeof e);
+        uint32_t base, ep, size; const char *modname;
+        if(i==0){base=p.image_base;ep=(uint32_t)*entry;size=info->image_size;modname=exe_name;}
+        else {base=wow_dlls[i-1].base;ep=wow_dlls[i-1].entry;size=wow_dlls[i-1].size;modname=wow_dlls[i-1].name;}
+        e.dll_base=base; e.entry_point=ep; e.image_size=size;
+        uint32_t full_chars=wow_ascii_to_utf16(name_cursor,modname,256);
+        if(!full_chars)return -4;
+        e.full_name.length=(uint16_t)(full_chars*2); e.full_name.max_length=(uint16_t)((full_chars+1)*2); e.full_name.buffer=name_cursor;
+        name_cursor+=(full_chars+1)*2;
+        const char *bn=modname; for(const char *q=modname;*q;q++)if(*q=='/'||*q=='\\')bn=q+1;
+        uint32_t base_chars=wow_ascii_to_utf16(name_cursor,bn,128);
+        if(!base_chars)return -4;
+        e.base_name.length=(uint16_t)(base_chars*2); e.base_name.max_length=(uint16_t)((base_chars+1)*2); e.base_name.buffer=name_cursor;
+        name_cursor+=(base_chars+1)*2;
+        if(wow_write_user(cr3,entries+i*sizeof e,&e,sizeof e))return -4;
+    }
+    wow_link_lists(entries,modules,0,ldr+0x0C);
+    wow_link_lists(entries,modules,8,ldr+0x14);
+    wow_link_lists(entries,modules,16,ldr+0x1C);
+    ld.load_order.flink=entries; ld.load_order.blink=entries+(modules-1)*sizeof(wow_ldr_entry_t);
+    ld.memory_order=ld.load_order; ld.init_order=ld.load_order;
+    if(wow_write_user(cr3,ldr,&ld,sizeof ld)||
+       wow_write_user(cr3,peb,&p,sizeof p)||
+       wow_write_user(cr3,teb,&t,sizeof t)||
+       wow_write_user(cr3,params,&pp,sizeof pp))return -4;
     *peb_out=peb; *teb_out=teb;
     return 0;
 }
