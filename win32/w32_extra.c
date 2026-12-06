@@ -433,6 +433,13 @@ EXPORT void *SafeArrayCreate(uint16_t vt, DWORD dims, const LUMEN_SAFEARRAYBOUND
     if (bytes && !sa->pvData) return 0;
     return sa;
 }
+EXPORT HRESULT SafeArrayUnlock(void *array) { /* ordinal 22 */
+    if (!array) return (HRESULT)0x80070057;
+    LUMEN_SAFEARRAY *sa = (LUMEN_SAFEARRAY *)array;
+    if (sa->cLocks == 0) return (HRESULT)0x8000FFFF;
+    sa->cLocks--;
+    return 0;
+}
 EXPORT HRESULT SafeArrayCopy(void *source, void **out) { /* ordinal 27 */
     if (!source || !out) return (HRESULT)0x80070057;
     LUMEN_SAFEARRAY *src = (LUMEN_SAFEARRAY *)source;
