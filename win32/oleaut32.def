@@ -1,6 +1,7 @@
 LIBRARY oleaut32.dll
 EXPORTS
     SafeArrayCreate @15
+    SafeArrayUnlock @22
     SafeArrayCopy @27
     SafeArrayDestroy @16
     VarR4FromBool @76
