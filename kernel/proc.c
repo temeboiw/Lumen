@@ -95,7 +95,7 @@ static void copy_to_space(uint64_t pml4, uint64_t va, const void *src, uint64_t 
     }
 }
 
-static uint8_t spawn_buf[1 << 20];   /* scratch for reading an executable (syscalls are not preemptible) */
+static uint8_t spawn_buf[8 << 20];   /* scratch for reading an executable (syscalls are not preemptible) */
 
 /* Map a PE32+ executable into a fresh address space. Returns 0 and the entry point, or <0. */
 static int pe_map_image(uint64_t cr3, const uint8_t *img, uint64_t fsz, uint64_t *entry, int want_dll) {

@@ -80,6 +80,40 @@ def parse_pe(data):
             o += 32
     return is64, out
 
+
+def parse_exports(data):
+    """-> [(ordinal, name_or_None, rva_or_forwarder)] for a PE32/PE32+ file"""
+    if data[:2] != b'MZ': raise ValueError('not a PE (no MZ)')
+    lfanew = struct.unpack_from('<I', data, 0x3C)[0]
+    if data[lfanew:lfanew + 4] != b'PE\0\0': raise ValueError('not a PE (no PE signature)')
+    nsec, = struct.unpack_from('<H', data, lfanew + 6); optsz, = struct.unpack_from('<H', data, lfanew + 20)
+    opt = lfanew + 24; magic, = struct.unpack_from('<H', data, opt)
+    ddoff = opt + (112 if magic == 0x20B else 96)
+    erva, esz = struct.unpack_from('<II', data, ddoff)
+    if not erva: return []
+    secs = []
+    for i in range(nsec):
+        n, vsz, va, rsz, rptr = struct.unpack_from('<8sIIII', data, opt + optsz + 40 * i)
+        secs.append((va, max(vsz, rsz), rptr))
+    def off(rva):
+        for va, sz, rptr in secs:
+            if va <= rva < va + sz: return rva - va + rptr
+        raise ValueError('bad RVA 0x%x' % rva)
+    def cstr(o): return data[o:data.index(b'\0', o)].decode('latin-1')
+    e = off(erva)
+    base, nfun, nnam, afun, anam, aord = struct.unpack_from('<IIIIII', data, e + 16)
+    names = {}
+    for i in range(nnam):
+        nrva, = struct.unpack_from('<I', data, off(anam) + 4 * i); o, = struct.unpack_from('<H', data, off(aord) + 2 * i)
+        names[o] = cstr(off(nrva))
+    out = []
+    for i in range(nfun):
+        rva, = struct.unpack_from('<I', data, off(afun) + 4 * i)
+        if not rva: continue
+        fwd = cstr(off(rva)) if erva <= rva < erva + esz else None
+        out.append((base + i, names.get(i), fwd or rva))
+    return out
+
 def load_provided(def_paths):
     prov = collections.defaultdict(set)
     for p in def_paths:
@@ -99,7 +133,16 @@ def main():
     ap.add_argument('--defs', nargs='*', default=None, help='.def files describing what Lumen provides (default: win32/*.def next to this tool)')
     ap.add_argument('--top', type=int, default=40, help='rows in the "most needed missing functions" list')
     ap.add_argument('--json', help='also write the full result as JSON')
+    ap.add_argument('--exports', action='store_true', help='instead of imports, list the EXPORTS of each given DLL as ordinal<TAB>name')
     a = ap.parse_args()
+    if a.exports:
+        for f in a.paths:
+            try:
+                for o, n, r in parse_exports(open(f, 'rb').read()):
+                    print('%d\t%s%s' % (o, n or '(no name)', '' if isinstance(r, int) else '  -> forwarded to ' + r))
+            except (ValueError, struct.error, OSError) as ex:
+                print('error: %s: %s' % (f, ex), file=sys.stderr); sys.exit(1)
+        return
 
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.join(here, '..')

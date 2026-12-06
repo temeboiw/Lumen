@@ -34,11 +34,22 @@ mkdir -p $B/win32
 $CLANG $UF -c win32/kernel32.c -o $B/win32/kernel32.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180000000 /fixed /dynamicbase:no /def:win32/kernel32.def /out:$B/win32/kernel32.dll /implib:$B/win32/kernel32.lib $B/win32/kernel32.o
 $LLD_LINK /lib /machine:x64 /def:win32/badk32.def /out:$B/win32/badk32.lib >/dev/null
-for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32bad:badk32; do
+for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32; do
   src=${t%%:*}; lib=${t##*:}
   $CLANG $UF -c user/$src.c -o $B/win32/$src.o
   $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$src.exe $B/win32/$src.o $B/win32/$lib.lib
 done
+
+# 3c. advapi32 / ole32 / oleaut32 / user32 (one source, four DLLs, each at its own fixed base) + the milestone-3 self-test
+echo "== [3c] win32: advapi32 ole32 oleaut32 user32"
+for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x180400000; do
+  n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
+  $CLANG $UF -DBUILD_$up -c win32/w32_extra.c -o $B/win32/$n.o
+  $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /def:win32/$n.def /out:$B/win32/$n.dll /implib:$B/win32/$n.lib $B/win32/$n.o
+done
+$LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_ord.lib >/dev/null
+$CLANG $UF -c user/w32adv.c -o $B/win32/w32adv.o
+$LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w32adv.exe $B/win32/w32adv.o $B/win32/kernel32.lib $B/win32/advapi32.lib $B/win32/ole32.lib $B/win32/user32.lib $B/win32/oleaut32_ord.lib
 
 # 4. boot configuration files
 echo "== [4/5] boot configuration"
@@ -72,12 +83,26 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\lspci.exe
 \Windows\System32\dxdiag.exe
 \Windows\System32\kernel32.dll
+\Windows\System32\advapi32.dll
+\Windows\System32\ole32.dll
+\Windows\System32\oleaut32.dll
+\Windows\System32\user32.dll
+\Windows\System32\w32adv.exe
 \Windows\System32\w32hello.exe
 \Windows\System32\w32crt.exe
 \Windows\System32\w32fs.exe
+\Windows\System32\w32res.exe
 \Windows\System32\w32bad.exe
 \readme.txt
 EOT
+
+# files dropped into extras/ (e.g. a program to try on Lumen) are copied to \Windows\System32 and preloaded like everything else
+for f in extras/*; do
+  if [ -f "$f" ]; then
+    printf '%s\n' "\\Windows\\System32\\$(basename "$f")" >> $B/config/bootfiles.txt
+    sz=$(wc -c < "$f"); if [ "$sz" -gt 8388608 ]; then echo "WARNING: extras/$(basename "$f") is $sz bytes; Lumen keeps at most 8388608 bytes per file"; fi
+  fi
+done
 
 # 5. boot volume image + ISO
 echo "== [5/5] boot volume + ISO"

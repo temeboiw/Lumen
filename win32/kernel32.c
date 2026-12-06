@@ -560,3 +560,4 @@ EXPORT __attribute__((noreturn)) void RtlUnwind(void *frame, void *target, void 
 }
 
 #include "k32_file.inc"
+#include "k32_obj.inc"

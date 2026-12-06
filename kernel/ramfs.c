@@ -3,7 +3,7 @@
 #include "kernel.h"
 
 #define RF_MAX 128
-#define RF_PAGES 256
+#define RF_PAGES 2048                       /* 8 MiB per file (was 1 MiB: larger boot files were silently cut) */
 typedef struct { char path[96]; int type; uint64_t size; uint64_t pages[RF_PAGES]; } rnode_t;
 static rnode_t nodes[RF_MAX];
 
@@ -121,8 +121,9 @@ void vfs_init_boot(const BootInfo *bi) {
         if (ls > 0) { memcpy(par, p, (size_t)ls); par[ls] = 0; mkdir_p(par); }
         int n = find(p);
         if (n < 0) n = new_node(p, 1);
-        if (n < 0) continue;
-        node_write(n, 0, (const uint8_t *)P2V(f[i].data_phys), f[i].size);
+        if (n < 0) { DbgPrint("ramfs: no room for %s (the filesystem is full)\n", p); continue; }
+        uint64_t kept = node_write(n, 0, (const uint8_t *)P2V(f[i].data_phys), f[i].size);
+        if (kept < f[i].size) DbgPrint("ramfs: %s was cut: kept %u of %u KiB (per-file limit)\n", p, (unsigned)(kept >> 10), (unsigned)(f[i].size >> 10));
     }
 }
 long long vfs_read_all(const char *path, void *buf, uint64_t max) {

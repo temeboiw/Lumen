@@ -5,7 +5,9 @@ EXPORTS
     AreFileApisANSI
     CloseHandle
     CreateDirectoryW
+    CreateEventW
     CreateFileW
+    CreateMutexW
     DebugBreak
     DecodePointer
     DeleteCriticalSection
@@ -18,11 +20,15 @@ EXPORTS
     FindFirstFileExW
     FindFirstFileW
     FindNextFileW
+    FindResourceExW
+    FindResourceW
     FlsAlloc
     FlsFree
     FlsGetValue
     FlsSetValue
     FlushFileBuffers
+    FormatMessageA
+    FormatMessageW
     FreeEnvironmentStringsW
     FreeLibrary
     GetACP
@@ -80,8 +86,10 @@ EXPORTS
     LeaveCriticalSection
     LoadLibraryExW
     LoadLibraryW
+    LoadResource
     LocalAlloc
     LocalFree
+    LockResource
     MoveFileExW
     MultiByteToWideChar
     OutputDebugStringW
@@ -90,17 +98,21 @@ EXPORTS
     QueryPerformanceFrequency
     RaiseException
     ReadFile
+    ReleaseMutex
     ReleaseSRWLockExclusive
     ReleaseSRWLockShared
     RemoveDirectoryW
+    ResetEvent
     RtlUnwind
     SetCurrentDirectoryW
     SetDefaultDllDirectories
     SetErrorMode
+    SetEvent
     SetFilePointerEx
     SetLastError
     SetStdHandle
     SetUnhandledExceptionFilter
+    SizeofResource
     Sleep
     SleepConditionVariableSRW
     TerminateProcess
@@ -115,6 +127,7 @@ EXPORTS
     VirtualAlloc
     VirtualFree
     VirtualProtect
+    WaitForSingleObject
     WakeAllConditionVariable
     WideCharToMultiByte
     WriteConsoleW

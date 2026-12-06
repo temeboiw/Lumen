@@ -38,7 +38,7 @@ static FH *fh_get(HANDLE h, int kind) {
     if (!f->kind || (kind && f->kind != kind)) return 0;
     return f;
 }
-static int fh_kind_is_open(HANDLE h) { return fh_get(h, 0) != 0 && fh_get(h, FK_FIND) == 0; }      /* files and directories are 'disk' */
+static int fh_kind_is_open(HANDLE h) { FH *f = fh_get(h, 0); return f && (f->kind == FK_FILE || f->kind == FK_DIR); }      /* files and directories are 'disk'; events etc. are not */
 static FH *fh_alloc(HANDLE *out) {
     for (int i = 0; i < MAXH; i++) if (!fh[i].kind) { memset(&fh[i], 0, sizeof fh[i]); *out = (HANDLE)(uintptr_t)(FH_BASE + 4 * i); return &fh[i]; }
     g_last_error = ERROR_TOO_MANY_OPEN_FILES;

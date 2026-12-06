@@ -98,6 +98,7 @@ static int pe_resolve_imports(uint64_t cr3, const uint8_t *img, uint64_t fsz, in
     if (!dir.Size) return 0;
     uint64_t base = nt->OptionalHeader.ImageBase;
     uint32_t off;
+    int bad = 0;                                           /* unresolved imports are all reported before the program is refused */
     if (rva2off(nt, fsz, dir.VirtualAddress, &off)) return -2;
     for (;; off += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
         if ((uint64_t)off + sizeof(IMAGE_IMPORT_DESCRIPTOR) > fsz) return -2;
@@ -119,16 +120,17 @@ static int pe_resolve_imports(uint64_t cr3, const uint8_t *img, uint64_t fsz, in
             uint64_t addr;
             if (ent >> 63) {
                 addr = export_lookup(cr3, dbase, 0, (uint16_t)(ent & 0xFFFF), 1);
-                if (!addr) { DbgPrint("loader: unresolved import %s!#%u\n", lower, (unsigned)(ent & 0xFFFF)); return -2; }
+                if (!addr) { DbgPrint("loader: unresolved import %s!#%u\n", lower, (unsigned)(ent & 0xFFFF)); bad++; continue; }
             } else {
                 uint32_t sno; const char *fn;
                 if (rva2off(nt, fsz, (uint32_t)(ent & 0x7FFFFFFF), &sno) || !(fn = img_str(img, fsz, sno + 2))) return -2;
                 addr = export_lookup(cr3, dbase, fn, 0, 0);
-                if (!addr) { DbgPrint("loader: unresolved import %s!%s\n", lower, fn); return -2; }
+                if (!addr) { DbgPrint("loader: unresolved import %s!%s\n", lower, fn); bad++; continue; }
             }
             copy_to_space(cr3, base + d.FirstThunk + 8ULL * i, &addr, 8);
         }
     }
+    if (bad) { DbgPrint("loader: %d unresolved import(s), refusing to start\n", bad); return -2; }
     return 0;
 }
 

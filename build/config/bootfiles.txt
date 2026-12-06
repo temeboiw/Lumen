@@ -18,8 +18,15 @@
 \Windows\System32\lspci.exe
 \Windows\System32\dxdiag.exe
 \Windows\System32\kernel32.dll
+\Windows\System32\advapi32.dll
+\Windows\System32\ole32.dll
+\Windows\System32\oleaut32.dll
+\Windows\System32\user32.dll
+\Windows\System32\w32adv.exe
 \Windows\System32\w32hello.exe
 \Windows\System32\w32crt.exe
 \Windows\System32\w32fs.exe
+\Windows\System32\w32res.exe
 \Windows\System32\w32bad.exe
 \readme.txt
+\Windows\System32\setup.exe
