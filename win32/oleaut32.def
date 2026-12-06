@@ -6,3 +6,4 @@ EXPORTS
     SysStringLen @7
     VariantInit @8
     VariantClear @9
+    VarR4FromBool @77 NONAME
