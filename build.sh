@@ -59,7 +59,7 @@ for d in advapi32:0x61000000 user32:0x62000000; do
   $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:win32/$n.def /out:$B/syswow/$n.dll $B/syswow/$n.o
 done
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
-$LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib /out:$B/syswow/advapi32.lib >/dev/null
+$LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
 
 $LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_ord.lib >/dev/null
