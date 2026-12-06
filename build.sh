@@ -61,7 +61,7 @@ for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000 user32:0x62000
   $CLANG $WF -DBUILD_$up -c win32/w32_extra.c -o $B/syswow/$n.o
   DEF=win32/$n.def
   if [ "$n" = oleaut32 ]; then DEF=win32/oleaut32_x86.def; fi
-  $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:$DEF /out:$B/syswow/$n.dll $B/syswow/$n.o
+  $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:$DEF /out:$B/syswow/$n.dll $B/syswow/$n.o $B/syswow/compiler_rt.o
 done
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
