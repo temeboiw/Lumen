@@ -8,7 +8,7 @@ typedef struct __attribute__((packed)) {
     uint16_t off0, sel; uint8_t ist, type; uint16_t off1; uint32_t off2, zero;
 } idt_gate_t;
 
-static uint64_t gdt[7];
+static uint64_t gdt[9];
 static tss_t tss;
 static idt_gate_t idt[256];
 static uint8_t df_stack[8192] __attribute__((aligned(16)));
@@ -34,6 +34,8 @@ void arch_init(void) {
     uint64_t tb = (uint64_t)&tss, tl = sizeof(tss) - 1;
     gdt[5] = (tl & 0xFFFF) | ((tb & 0xFFFFFF) << 16) | (0x89ULL << 40) | (((tl >> 16) & 0xF) << 48) | (((tb >> 24) & 0xFF) << 56);
     gdt[6] = tb >> 32;
+    gdt[7] = 0x00CFF2000000FFFFULL;  /* 0x38 32-bit user data (compatibility mode) */
+    gdt[8] = 0x00CFFA000000FFFFULL;  /* 0x40 32-bit user code (compatibility mode) */
     tss.iomap = sizeof(tss);
     tss.ist[0] = (uint64_t)df_stack + sizeof df_stack;
     dtr_t g = { sizeof gdt - 1, (uint64_t)gdt };
@@ -48,6 +50,11 @@ void arch_init(void) {
         idt[i].off0 = a & 0xFFFF; idt[i].sel = 0x08; idt[i].ist = (i == 8) ? 1 : 0;
         idt[i].type = 0x8E; idt[i].off1 = (a >> 16) & 0xFFFF; idt[i].off2 = a >> 32;
     }
+    extern void isr128(void);
+    uint64_t a128 = (uint64_t)isr128;
+    idt[128].off0 = a128 & 0xFFFF; idt[128].sel = 0x08; idt[128].ist = 0;
+    idt[128].type = 0xEE; /* present, DPL3, 64-bit interrupt gate */
+    idt[128].off1 = (a128 >> 16) & 0xFFFF; idt[128].off2 = a128 >> 32;
     dtr_t d = { sizeof idt - 1, (uint64_t)idt };
     __asm__ volatile("lidt %0" :: "m"(d));
 
