@@ -1,7 +1,9 @@
 #pragma once
 /* LUMEN OS system call ABI (shared by kernel and userland).
  * SYSCALL instruction: rax = number, args in rdi, rsi, rdx, r10, r8, r9.
- * Return value in rax. rcx and r11 are clobbered by the CPU. */
+ * Return value in rax. rcx and r11 are clobbered by the CPU.
+ * x86 compatibility processes use int 0x80: eax = number, ebx/ecx/edx = args,
+ * eax = result. The kernel zero-extends all 32-bit user pointers. */
 #include <stdint.h>
 #include "pci.h"
 
