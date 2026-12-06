@@ -295,7 +295,7 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
                 if (!j || j == sizeof fn-1 || (uint64_t)no+j>=fsz) return -1;
                 fn[j]=0; addr = wow_export(dll_base, fn, 0, 0, depth + 1);
             }
-            if (!addr) { DbgPrint("SysWOW64: unresolved x86 import %s!%s\\n",dll,(t & WOW_IMPORT_ORDINAL) ? "#ordinal" : "name"); return -1; }
+            if (!addr) { if (t & WOW_IMPORT_ORDINAL) DbgPrint("SysWOW64: unresolved x86 import %s!ordinal %u\\n",dll,(unsigned)(t & 0xFFFFu)); else DbgPrint("SysWOW64: unresolved x86 import %s!name\\n",dll); return -1; }
             if ((uint64_t)d.first_thunk + (uint64_t)i*4 + 4 > info->image_size ||
                 wow_write_user(wow_cr3, (uint64_t)image_base + d.first_thunk + i*4, &addr, 4)) return -1;
             if (i == 65535) return -1;
