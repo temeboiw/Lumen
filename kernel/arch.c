@@ -75,6 +75,7 @@ void arch_init(void) {
 }
 
 void isr_handler(regs_t *r) {
+    if (r->int_no == 128) { syscall_dispatch(r); return; }
     if (r->int_no >= 32) {
         uint32_t irq = (uint32_t)r->int_no - 32;
         HalEndOfInterrupt(irq);
