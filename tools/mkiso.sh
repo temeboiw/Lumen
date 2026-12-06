@@ -12,7 +12,7 @@ IMG=$B/efiboot.img
 rm -f $IMG
 dd if=/dev/zero of=$IMG bs=1048576 count=16 2>/dev/null
 mformat -i $IMG -v LUMENESP ::
-for d in EFI EFI/BOOT EFI/LUMEN Windows Windows/System32 Windows/System32/drivers Windows/System32/config; do mmd -i $IMG ::/$d; done
+for d in EFI EFI/BOOT EFI/LUMEN Windows Windows/System32 Windows/System32/drivers Windows/System32/config Windows/SysWOW64; do mmd -i $IMG ::/$d; done
 mc() { mcopy -i $IMG "$@" </dev/null; }      # stdin closed: mtools can never block on an overwrite prompt
 mc $B/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mc $B/BOOTX64.EFI ::/EFI/LUMEN/bootmgfw.efi
@@ -22,6 +22,7 @@ mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpu
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
 for e in smss cmd explorer systeminfo hello plasma stars lspci dxdiag w32hello w32crt w32fs w32res w32adv w32bad; do mc $B/user/$e.exe $S/; done
 mc $B/win32/kernel32.dll $B/win32/advapi32.dll $B/win32/ole32.dll $B/win32/oleaut32.dll $B/win32/user32.dll $S/
+mc $B/syswow/kernel32.dll $B/syswow/advapi32.dll $B/syswow/user32.dll ::/Windows/SysWOW64/
 mc user/readme.txt ::/readme.txt
 for f in extras/*; do
   if [ -f "$f" ]; then mc "$f" $S/; fi
