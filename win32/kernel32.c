@@ -783,9 +783,19 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
             say(" key="); say_hex(cookie_key);
             say(" decoded-cookie="); say_hex(cookie_value);
             say(" check-routine="); say_hex(cookie_check);
+            DWORD global_cookie=*(volatile DWORD *)(uintptr_t)0x00452040u;
+            say(" global-cookie="); say_hex(global_cookie);
+            say(" match="); say(cookie_value==global_cookie ? "yes" : "no");
             say(" code=");
             const volatile uint8_t *cb=(const volatile uint8_t *)(uintptr_t)cookie_check;
             for (DWORD ci=0; ci<24; ci++) { say_hex(cb[ci]); say(" "); }
+            if (cb[9]==0xE9) {
+                int32_t fail_disp=*(const volatile int32_t *)(uintptr_t)(cookie_check+10u);
+                DWORD fail_target=(DWORD)(cookie_check+14u+(DWORD)fail_disp);
+                say("\\nSEH: GS failure target="); say_hex(fail_target); say(" code=");
+                const volatile uint8_t *fb=(const volatile uint8_t *)(uintptr_t)fail_target;
+                for (DWORD fi=0; fi<24; fi++) { say_hex(fb[fi]); say(" "); }
+            }
             say("\\n");
         }
         int disposition=fn(rec,f,ctx,0);
