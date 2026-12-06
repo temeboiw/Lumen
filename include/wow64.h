@@ -87,6 +87,7 @@ typedef struct {
     uint32_t export_rva, export_size;
     uint32_t import_rva, import_size;
     uint32_t reloc_rva, reloc_size;
+    uint32_t tls_rva, tls_size;
 } wow64_image_info_t;
 
 /* Returns PE32/PE32+ classification and fills info only for a valid PE32.
