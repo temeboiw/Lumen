@@ -41,10 +41,25 @@ EXPORT NTSTATUS RtlGetVersion(void *v){
 EXPORT NTSTATUS NtTerminateProcess(HANDLE process,NTSTATUS status){
     (void)process;sc(SYS_EXIT,(uint32_t)status,0,0);for(;;){}
 }
+/* Convert Windows 100-ns timeouts without 64-bit division: the
+ * freestanding I386 link intentionally has no compiler-rt __aulldiv. */
+static uint32_t nt_timeout_ms(int64_t value) {
+    uint64_t n = value < 0 ? (uint64_t)(-(value + 1)) + 1u : (uint64_t)value;
+    uint32_t remainder = 0, quotient = 0;
+    int overflow = 0;
+    for (int bit = 63; bit >= 0; --bit) {
+        remainder = (remainder << 1) | (uint32_t)((n >> bit) & 1u);
+        if (remainder >= 10000u) {
+            remainder -= 10000u;
+            if (bit >= 32) overflow = 1;
+            else quotient |= (uint32_t)1u << bit;
+        }
+    }
+    return overflow ? 0xFFFFFFFFu : quotient;
+}
 EXPORT NTSTATUS NtDelayExecution(BOOL alertable,const int64_t *interval){
     (void)alertable;if(!interval)return STATUS_INVALID_PARAMETER;
-    int64_t v=*interval;if(v<0)v=-v;
-    uint32_t ms=(uint32_t)(v/10000);sc(SYS_SLEEP,ms,0,0);return STATUS_SUCCESS;
+    sc(SYS_SLEEP,nt_timeout_ms(*interval),0,0);return STATUS_SUCCESS;
 }
 EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULONG len,ULONG *retlen){
     (void)process;
@@ -58,7 +73,7 @@ EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULO
 }
 EXPORT NTSTATUS NtClose(HANDLE h){(void)h;return STATUS_SUCCESS;}
 EXPORT NTSTATUS NtWaitForSingleObject(HANDLE h,BOOL alertable,const int64_t *timeout){
-    (void)h;(void)alertable;if(timeout){int64_t v=*timeout;if(v<0)v=-v;sc(SYS_SLEEP,(uint32_t)(v/10000),0,0);return STATUS_TIMEOUT;}return STATUS_NOT_IMPLEMENTED;
+    (void)h;(void)alertable;if(timeout){sc(SYS_SLEEP,nt_timeout_ms(*timeout),0,0);return STATUS_TIMEOUT;}return STATUS_NOT_IMPLEMENTED;
 }
 static uintptr_t heap_cursor,heap_end;
 EXPORT void *RtlAllocateHeap(HANDLE heap,ULONG flags,SIZE_T size){
