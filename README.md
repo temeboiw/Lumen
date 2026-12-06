@@ -222,7 +222,7 @@ Lumen is an early-stage operating system. The repository provides a bootable-sys
 Known scope limitations visible in the current source include:
 
 - The filesystem is RAM-backed, not persistent disk storage.
-- The user-mode PE loader currently rejects executables that require DLL imports.
+- The user-mode PE32+ loader supports only its documented import subset; the separate SysWOW64 PE32 inspector currently identifies x86 images but does not execute them.
 - The driver set is small; the repository currently contains the i8042 PS/2 driver.
 - Hardware support is limited to the devices and platform services implemented in the source.
 - The process model is present, but a full multi-threading and mature synchronization subsystem is not established by the current source.
@@ -236,7 +236,7 @@ The most valuable next engineering milestones are foundational:
 
 1. Strengthen virtual-memory permission enforcement and process isolation.
 2. Add a persistent storage path and a clearly defined filesystem/VFS layer.
-3. Extend PE32+ loading with safe import resolution and DLL dependency handling.
+3. Complete the SysWOW64 execution bridge and PE32 loader, then extend PE32+ loading with safe import resolution and DLL dependency handling.
 4. Expand PCI/ACPI hardware discovery and the driver framework.
 5. Mature process/thread management, synchronization, and lifecycle handling.
 
