@@ -332,15 +332,32 @@ int proc_spawn(const char *cmdline, int parent) {
         if (!f || vmm_map(cr3, USER_STACK_TOP - i * 4096ULL, f, PTE_U | PTE_W | PTE_NX)) { vmm_destroy(cr3); return -4; }
     }
     /* argv on the user stack: [argc][argv...][NULL], strings above */
-    uint64_t sp = USER_STACK_TOP - 16, av[9];
-    for (int i = argc - 1; i >= 0; i--) {
-        size_t l = strlen(argv[i]) + 1; sp -= l;
-        copy_to_space(cr3, sp, argv[i], l); av[i] = sp;
+    uint64_t sp = USER_STACK_TOP - 16;
+    if (is_wow64) {
+        uint32_t av32[9];
+        for (int i = argc - 1; i >= 0; i--) {
+            size_t l = strlen(argv[i]) + 1; sp -= l;
+            copy_to_space(cr3, sp, argv[i], l); av32[i] = (uint32_t)sp;
+        }
+        av32[argc] = 0;
+        sp &= ~15ULL;
+        sp -= 4 * (uint64_t)(argc + 1);
+        copy_to_space(cr3, sp, av32, 4 * (uint64_t)(argc + 1));
+        sp -= 4; uint32_t ac32 = (uint32_t)argc;
+        copy_to_space(cr3, sp, &ac32, 4);
+    } else {
+        uint64_t av[9];
+        for (int i = argc - 1; i >= 0; i--) {
+            size_t l = strlen(argv[i]) + 1; sp -= l;
+            copy_to_space(cr3, sp, argv[i], l); av[i] = sp;
+        }
+        av[argc] = 0;
+        sp &= ~15ULL;
+        sp -= 8 * (uint64_t)(argc + 1);
+        copy_to_space(cr3, sp, av, 8 * (uint64_t)(argc + 1));
+        sp -= 8; uint64_t ac = (uint64_t)argc;
+        copy_to_space(cr3, sp, &ac, 8);
     }
-    av[argc] = 0;
-    sp &= ~15ULL;
-    sp -= 8 * (uint64_t)(argc + 1); copy_to_space(cr3, sp, av, 8 * (uint64_t)(argc + 1));
-    sp -= 8; uint64_t ac = (uint64_t)argc; copy_to_space(cr3, sp, &ac, 8);
 
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
