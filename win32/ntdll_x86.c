@@ -90,6 +90,70 @@ EXPORT NTSTATUS RtlEnterCriticalSection(void *cs){(void)cs;return STATUS_SUCCESS
 EXPORT NTSTATUS RtlLeaveCriticalSection(void *cs){(void)cs;return STATUS_SUCCESS;}
 EXPORT NTSTATUS RtlInitializeCriticalSection(void *cs){if(cs)zero(cs,24);return STATUS_SUCCESS;}
 EXPORT void RtlRaiseStatus(NTSTATUS status){sc(SYS_EXIT,(uint32_t)status,0,0);for(;;){}}
+/* x86 NT exception ABI: the TEB's first field is the linked SEH chain. */
+typedef struct { DWORD code,flags,nested_record,address,parameter_count,information[15]; } X86_EXCEPTION_RECORD;
+typedef struct {
+    DWORD flags,debug[6]; uint8_t float_save[112];
+    DWORD seg_gs,seg_fs,seg_es,seg_ds;
+    DWORD edi,esi,ebx,edx,ecx,eax,ebp,eip,seg_cs,eflags,esp,seg_ss;
+    uint8_t extended[512];
+} X86_CONTEXT;
+typedef struct { DWORD previous,handler; } X86_SEH_FRAME;
+typedef int (__attribute__((stdcall)) *X86_SEH_HANDLER)(X86_EXCEPTION_RECORD *,X86_SEH_FRAME *,X86_CONTEXT *,void *);
+static DWORD x86_fs_read(DWORD off){DWORD v;__asm__ volatile("movl %%fs:(%1),%0":"=r"(v):"r"(off));return v;}
+EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
+    if(!rec||!ctx)return 0;
+    DWORD frame=x86_fs_read(0),limit=x86_fs_read(8),base=x86_fs_read(4),last=0;
+    for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
+        if((frame&3u)||frame<limit||base<8u||frame>base-8u||frame<=last)return 0;
+        X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
+        DWORD next=f->previous,handler=f->handler;
+        if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))return 0;
+        int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,ctx,0);
+        if(d==-1)return (rec->flags&1u)?0:1;
+        if(d!=0&&d!=1&&d!=2)return 0;
+        last=frame;frame=next;
+    }
+    return 0;
+}
+EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
+    if(!rec)sc(SYS_EXIT,STATUS_INVALID_PARAMETER,0,0);
+    X86_CONTEXT ctx;zero(&ctx,sizeof ctx);ctx.flags=0x00010007u;
+    __asm__ volatile("movl %%esp,%0":"=m"(ctx.esp));
+    __asm__ volatile("movl %%ebp,%0":"=m"(ctx.ebp));
+    ctx.eip=(DWORD)(uintptr_t)__builtin_return_address(0);
+    __asm__ volatile("pushfl; popl %0":"=m"(ctx.eflags));
+    __asm__ volatile("movw %%cs,%0":"=r"(ctx.seg_cs));
+    __asm__ volatile("movw %%ss,%0":"=r"(ctx.seg_ss));
+    if(RtlDispatchException(rec,&ctx))return;
+    sc(SYS_EXIT,rec->code,0,0);for(;;){}
+}
+EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame,void *target_ip,
+                                                X86_EXCEPTION_RECORD *rec,void *return_value){
+    DWORD frame=x86_fs_read(0),target=(DWORD)(uintptr_t)target_frame;
+    DWORD limit=x86_fs_read(8),base=x86_fs_read(4);
+    X86_EXCEPTION_RECORD local;X86_CONTEXT ctx;zero(&ctx,sizeof ctx);
+    if(!rec){zero(&local,sizeof local);local.code=0xC0000026u;rec=&local;}
+    rec->flags|=2u;
+    __asm__ volatile("movl %%esp,%0":"=m"(ctx.esp));
+    __asm__ volatile("movl %%ebp,%0":"=m"(ctx.ebp));
+    ctx.eip=(DWORD)(uintptr_t)__builtin_return_address(0);
+    for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
+        if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
+        X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
+        DWORD next=f->previous,handler=f->handler;
+        if(handler)((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
+        if(frame==target){
+            __asm__ volatile("movl %0,%%fs:0"::"r"(next):"memory");
+            __asm__ volatile("movl %0,%%esp; movl %1,%%eax; jmp *%2"
+                ::"r"(target),"r"((DWORD)(uintptr_t)return_value),"r"(target_ip):"eax","memory");
+            __builtin_unreachable();
+        }
+        if(next==0xFFFFFFFFu||next<=frame)break;
+        frame=next;
+    }
+    sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}
+}
 static int wlower(WCHAR c){return c>='A'&&c<='Z'?c+32:c;}
 static int weq(const WCHAR *a,const WCHAR *b){if(!a||!b)return 0;while(*a&&*b&&wlower(*a)==wlower(*b)){a++;b++;}return !*a&&!*b;}
 EXPORT NTSTATUS LdrGetDllHandle(const WCHAR *path,ULONG *flags,const UNICODE_STRING *name,HANDLE *out){
