@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the NT-style kernel-mode images: ntoskrnl.exe, hal.dll, bootvid.dll, drivers\*.sys
+# Builds the NT-style kernel-mode images: ntoskrnl.exe, hal.dll, bootvid.dll, drivers\\*.sys
 # Works in proot / proot-distro / Termux (userspace tools only).
 set -e
 cd "$(dirname "$0")"
@@ -23,9 +23,9 @@ $LLD_LINK /dll /noentry /subsystem:native $LF /def:hal/hal.def /out:$B/hal.dll /
 $CLANG $CF -c bootvid/bootvid.c -o $B/bootvid.o
 $LLD_LINK /dll /noentry /subsystem:native $LF /def:bootvid/bootvid.def /out:$B/bootvid.dll /implib:$B/bootvid_self.lib $B/bootvid.o $B/hal.lib $B/ntoskrnl.lib
 
-# ntoskrnl.exe
+# ntoskrnl.exe (wow64.c provides the width-correct PE32 inspection boundary)
 OBJS=""
-for f in lib arch mem input proc syscall ramfs pool pci dxgkrnl kmain; do $CLANG $CF -c kernel/$f.c -o $B/k_$f.o; OBJS="$OBJS $B/k_$f.o"; done
+for f in lib arch mem input proc syscall ramfs pool pci dxgkrnl wow64 kmain; do $CLANG $CF -c kernel/$f.c -o $B/k_$f.o; OBJS="$OBJS $B/k_$f.o"; done
 $CLANG $CF -c kernel/entry.S -o $B/k_entry.o
 $LLD_LINK /subsystem:native /entry:KiSystemStartup $LF /def:kernel/ntoskrnl.def /out:$B/ntoskrnl.exe /implib:$B/ntoskrnl_self.lib $B/k_entry.o $OBJS $B/hal.lib $B/bootvid.lib
 
