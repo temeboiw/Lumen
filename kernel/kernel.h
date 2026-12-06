@@ -104,7 +104,7 @@ enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP };
 typedef struct { int kind; int node; uint64_t size, pos; int flags; } fd_t;
 #define MAX_FD 8
 typedef struct proc {
-    int pid, parent, state, wait_kind, exit_code;
+    int pid, parent, state, wait_kind, exit_code, wow64;
     uint64_t wait_arg, cr3, ksp, kstack_top, cpu_ticks;
     uint64_t brk;
     fd_t fds[MAX_FD];
