@@ -322,7 +322,7 @@ int proc_spawn(const char *cmdline, int parent) {
     if (is_wow64) {
         rc = Wow64MapImage(cr3, spawn_buf, (uint64_t)fsz, &wow_info, &entry);
         if (rc == -5)
-            DbgPrint("SysWOW64: %s imports 32-bit Windows DLLs; WOW64 DLL/API loader is the next required layer\\n", base_name(path));
+            DbgPrint("SysWOW64: %s imports 32-bit Windows DLLs; WOW64 DLL/API loader is the next required layer\n", base_name(path));
     } else {
         rc = pe_map_user(cr3, spawn_buf, (uint64_t)fsz, &entry);
     }
