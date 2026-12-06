@@ -447,7 +447,11 @@ EXPORT DWORD ExpandEnvironmentStringsW(const WCHAR *src, WCHAR *dst, DWORD size)
     if (dst && size >= n) memcpy(dst, src, (SIZE_T)n * 2);
     return n;
 }
-typedef struct { DWORD cb; BYTE rest[100]; } STARTUPINFOW;                                 /* 104 bytes on x64 */
+#if defined(__i386__)
+typedef struct { DWORD cb; BYTE rest[64]; } STARTUPINFOW;
+#else
+typedef struct { DWORD cb; BYTE rest[100]; } STARTUPINFOW;
+#endif
 EXPORT void GetStartupInfoW(STARTUPINFOW *si) { memset(si, 0, sizeof *si); si->cb = sizeof *si; }
 
 typedef struct { WORD arch, reserved; DWORD page; uintptr_t min_addr, max_addr, mask; DWORD nproc, type, gran; WORD level, rev; } SYSINFO;
