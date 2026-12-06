@@ -22,7 +22,7 @@ mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpu
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
 for e in smss cmd explorer systeminfo hello plasma stars lspci dxdiag w32hello w32crt w32fs w32res w32adv w32bad; do mc $B/user/$e.exe $S/; done
 mc $B/win32/kernel32.dll $B/win32/advapi32.dll $B/win32/ole32.dll $B/win32/oleaut32.dll $B/win32/user32.dll $S/
-mc $B/syswow/kernel32.dll $B/syswow/advapi32.dll $B/syswow/user32.dll ::/Windows/SysWOW64/
+mc $B/syswow/ntdll.dll $B/syswow/kernel32.dll $B/syswow/advapi32.dll $B/syswow/user32.dll ::/Windows/SysWOW64/
 mc user/readme.txt ::/readme.txt
 for f in extras/*; do
   if [ -f "$f" ]; then mc "$f" $S/; fi
