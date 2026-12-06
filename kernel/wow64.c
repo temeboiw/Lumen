@@ -367,6 +367,9 @@ int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
                   const wow64_image_info_t *info, uint64_t *entry) {
     if (!image || !info || !entry || !cr3 || (info->characteristics & WOW_IMAGE_DLL)) return -2;
     wow_dll_count=0; wow_cr3=cr3;
+    /* Every Windows process has an ntdll layer; this minimal I386 runtime
+       supplies the PEB/TEB and core Nt*/Rtl* entrypoints used by the loader. */
+    if(!wow_load_dll("ntdll.dll",0)) return -5;
     uint32_t base;
     int rc=wow_map_raw(cr3,image,file_size,info,&base);
     if(rc)return rc;
