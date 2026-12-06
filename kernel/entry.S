@@ -72,6 +72,7 @@ isr_return:
     iretq
 
 /* SYSCALL entry: build an interrupt-style frame on the process kernel stack. */
+.global isr128
 .global syscall_entry
 ISR_NOERR 128
 syscall_entry:
