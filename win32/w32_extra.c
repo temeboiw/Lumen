@@ -5,7 +5,7 @@
  * Scope is exactly what NVIDIA's setup.exe imports from these four DLLs, no more:
  *   advapi32: the registry (in memory), OpenProcessToken/GetTokenInformation (a fixed administrator token), LsaNtStatusToWinError
  *   ole32:    CoInitializeEx / CoUninitialize / CoInitializeSecurity as counters (there is no COM)
- *   oleaut32: BSTR and VARIANT basics, exported by the ordinals the installer uses (2 4 6 7 8 9)
+ *   oleaut32: BSTR and VARIANT basics, exported by the ordinals the installer uses (2 4 6 7 8 9 12 15 16 19 20 21 22 27 77)
  *   user32:   MessageBoxW as console text (there is no window system)
  *
  * Honest limits:
@@ -13,7 +13,7 @@
  *     deleted keys and replaced values leak (bump arena); security descriptors, notifications and last-write times do not exist;
  *     key enumeration is sorted case-insensitively, value enumeration is in creation order
  *   - the token is always "elevated administrator, session 0"; only a handful of information classes are answered
- *   - BSTRs are never freed individually; VariantClear does not destroy SAFEARRAYs
+ *   - BSTRs are never freed individually; VariantClear does not destroy SAFEARRAYs; VariantChangeType covers scalar/BSTR conversions only (no dates, currency, decimals, arrays; floats via integer bit maths)
  *   - MessageBoxW cannot ask anything: it prints and returns the id of the default (first) button */
 #include <stdint.h>
 #include <stddef.h>
@@ -101,7 +101,7 @@ static void init_roots(void) {
 /* HKEY -> Key. Predefined handles arrive sign-extended (0xFFFFFFFF80000002) on 64-bit Windows, so accept both forms. */
 static Key *hk(void *h) {
     init_roots();
-    uintptr_t v = (uintptr_t)h; uint64_t hi = v >> 32; uint32_t lo = (uint32_t)v;
+    uintptr_t v = (uintptr_t)h; uint64_t hi = (uint64_t)v >> 32; uint32_t lo = (uint32_t)v;     /* hi is 0 on x86, where a handle is only 32 bits wide */
     if ((hi == 0 || hi == 0xFFFFFFFFu) && lo >= 0x80000000u && lo <= 0x80000005u) {
         switch (lo - 0x80000000u) { case 0: return &roots[0]; case 1: return &roots[1]; case 2: return &roots[2]; case 3: return &roots[3]; case 5: return &roots[4]; }
         return 0;
@@ -489,13 +489,14 @@ EXPORT HRESULT SafeArrayGetVartype(void *array, uint16_t *vt) { /* ordinal 77 */
     *vt = *(uint16_t *)(mem + 4);
     return 0;
 }
-EXPORT void VariantInit(void *v) { memset(v, 0, 24); }                          /* ordinal 8: a VARIANT is 24 bytes on x64 */
+#define LUMEN_VARIANT_SIZE (sizeof(void *) == 4 ? 16 : 24)                      /* a VARIANT is 16 bytes on x86, 24 on x64 */
+EXPORT void VariantInit(void *v) { memset(v, 0, LUMEN_VARIANT_SIZE); }          /* ordinal 8 */
 EXPORT HRESULT VariantClear(void *v) {                                          /* ordinal 9 */
     if (!v) return (HRESULT)0x80070057;                                         /* E_INVALIDARG */
     uint16_t vt = *(uint16_t *)v, base = vt & 0x0FFF;
     int valid = base <= 14 || (base >= 16 && base <= 31) || base == 36 || (base >= 64 && base <= 72);     /* VT_EMPTY..VT_LPWSTR, VT_RECORD, VT_FILETIME..VT_CF-ish */
     if ((vt & 0x8000) || !valid) return (HRESULT)0x80020008;                    /* DISP_E_BADVARTYPE: validated before anything is touched */
-    if (vt & 0x6000) { memset(v, 0, 24); return 0; }                            /* VT_BYREF: nothing is owned; VT_ARRAY: SAFEARRAY destruction is not available, the array leaks */
+    if (vt & 0x6000) { memset(v, 0, LUMEN_VARIANT_SIZE); return 0; }                            /* VT_BYREF: nothing is owned; VT_ARRAY: SAFEARRAY destruction is not available, the array leaks */
     switch (vt) {
     case 8: SysFreeString(*(BSTR *)((uint8_t *)v + 8)); break;                  /* VT_BSTR */
     case 9: case 13: {                                                          /* VT_DISPATCH / VT_UNKNOWN: Release() is vtable slot 2 */
@@ -504,7 +505,297 @@ EXPORT HRESULT VariantClear(void *v) {                                          
         break; }
     default: break;
     }
-    memset(v, 0, 24);
+    memset(v, 0, LUMEN_VARIANT_SIZE);
+    return 0;
+}
+/* ---- SAFEARRAY: SafeArrayLock / GetUBound / GetLBound ---- */
+static LUMEN_SAFEARRAY *sa_valid(void *array) {
+    if (!array) return 0;
+    LUMEN_SAFEARRAY *sa = (LUMEN_SAFEARRAY *)array;
+    if (sa->cDims == 0 || sa->cDims > 8 || !sa->cbElements) return 0;
+    if (*(DWORD *)((uint8_t *)array - 8) != LUMEN_SA_MAGIC) return 0;
+    return sa;
+}
+EXPORT HRESULT SafeArrayLock(void *array) {                                      /* ordinal 21 */
+    LUMEN_SAFEARRAY *sa = sa_valid(array);
+    if (!sa) return (HRESULT)0x80070057;                                         /* E_INVALIDARG */
+    if (sa->cLocks >= 0xFFFF) return (HRESULT)0x8000FFFF;                        /* E_UNEXPECTED: lock count overflow */
+    sa->cLocks++;
+    return 0;
+}
+/* rgsabound is stored rightmost-dimension-first (as SafeArrayCreate fills it), so 1-based dimension n lives at cDims - n */
+EXPORT HRESULT SafeArrayGetLBound(void *array, DWORD dim, LONG *out) {           /* ordinal 20 */
+    LUMEN_SAFEARRAY *sa = sa_valid(array);
+    if (!sa || !out) return (HRESULT)0x80070057;
+    if (dim < 1 || dim > sa->cDims) return (HRESULT)0x8002000B;                  /* DISP_E_BADINDEX */
+    *out = sa->rgsabound[sa->cDims - dim].lLbound;
+    return 0;
+}
+EXPORT HRESULT SafeArrayGetUBound(void *array, DWORD dim, LONG *out) {           /* ordinal 19 */
+    LUMEN_SAFEARRAY *sa = sa_valid(array);
+    if (!sa || !out) return (HRESULT)0x80070057;
+    if (dim < 1 || dim > sa->cDims) return (HRESULT)0x8002000B;
+    LUMEN_SAFEARRAYBOUND *b = &sa->rgsabound[sa->cDims - dim];
+    *out = (LONG)((DWORD)b->lLbound + b->cElements - 1u);
+    return 0;
+}
+
+/* ---- VariantChangeType (ordinal 12): scalar <-> scalar <-> BSTR for EMPTY, I1/I2/I4/I8/INT, UI1/UI2/UI4/UI8/UINT, R4, R8, BOOL, BSTR.
+ * No floating-point instructions are used (user mode is built -mgeneral-regs-only, so FP maths would become soft-float library calls
+ * that Lumen does not have): integers are int64 plus a flag for "unsigned and above INT64_MAX", and R4/R8 values are handled as IEEE-754
+ * bit patterns with integer maths. Limits: no denormals; text <-> float handles plain decimal text between 1e-5 and 1e15 (15 digits for
+ * R8, 7 for R4) when printing, and decimal text without a fractional part when parsing into a float (no exponent notation). */
+#define VC_E_INVALIDARG ((HRESULT)0x80070057)
+#define VC_E_OVERFLOW   ((HRESULT)0x8002000A)
+#define VC_E_MISMATCH   ((HRESULT)0x80020005)
+#define VC_E_BADVT      ((HRESULT)0x80020008)
+#define VC_E_OOM        ((HRESULT)0x8007000E)
+enum { VC_INT = 1, VC_FLT = 2, VC_STR = 3 };
+#define FP_SIGN 0x8000000000000000ULL
+#define FP_MANT 0x000FFFFFFFFFFFFFULL
+
+static int vc_supported(uint16_t t) {
+    switch (t) { case 0: case 2: case 3: case 4: case 5: case 8: case 11: case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23: return 1; }
+    return 0;
+}
+/* double bits -> int64, round half to even; 0 on NaN/Inf/out of range */
+static int fp_to_i64(uint64_t b, int64_t *out) {
+    int neg = (int)(b >> 63), e = (int)((b >> 52) & 0x7FF);
+    uint64_t m = b & FP_MANT, r;
+    if (e == 0x7FF) return 0;
+    if (e == 0) { *out = 0; return 1; }
+    m |= 1ULL << 52;
+    int sh = e - 1075;
+    if (sh >= 0) { if (sh > 10) return 0; r = m << sh; }
+    else {
+        int rs = -sh;
+        if (rs > 54) r = 0;
+        else {
+            r = m >> rs;
+            uint64_t rem = m & ((1ULL << rs) - 1), half = 1ULL << (rs - 1);
+            if (rem > half || (rem == half && (r & 1))) r++;
+        }
+    }
+    if (neg) { if (r > 0x8000000000000000ULL) return 0; *out = (int64_t)(0 - r); }
+    else { if (r > 0x7FFFFFFFFFFFFFFFULL) return 0; *out = (int64_t)r; }
+    return 1;
+}
+/* magnitude (+ sign) -> double bits, round half to even */
+static uint64_t i64_to_fp(uint64_t mag, int neg) {
+    if (!mag) return 0;
+    int msb = 63; while (!(mag >> msb)) msb--;
+    int e = msb + 1023; uint64_t m;
+    if (msb <= 52) m = mag << (52 - msb);
+    else {
+        int rs = msb - 52;
+        m = mag >> rs;
+        uint64_t rem = mag & ((1ULL << rs) - 1), half = 1ULL << (rs - 1);
+        if (rem > half || (rem == half && (m & 1))) { m++; if (m >> 53) { m >>= 1; e++; } }
+    }
+    return (neg ? FP_SIGN : 0) | ((uint64_t)e << 52) | (m & FP_MANT);
+}
+static uint64_t f32_to_f64(uint32_t f) {
+    uint64_t sign = (uint64_t)(f >> 31) << 63; uint32_t e = (f >> 23) & 0xFF, m = f & 0x7FFFFF;
+    if (e == 0) return sign;                                                     /* zero (denormals flush to zero) */
+    if (e == 0xFF) return sign | (0x7FFULL << 52) | ((uint64_t)m << 29);
+    return sign | ((uint64_t)(e - 127 + 1023) << 52) | ((uint64_t)m << 29);
+}
+static int f64_to_f32(uint64_t b, uint32_t *out) {                               /* 0 when the value does not fit a float */
+    uint32_t sign = (uint32_t)(b >> 63) << 31; int e = (int)((b >> 52) & 0x7FF);
+    uint64_t m = b & FP_MANT;
+    if (e == 0x7FF) return 0;
+    if (e == 0) { *out = sign; return 1; }
+    int de = e - 1023;
+    if (de < -126) { *out = sign; return 1; }
+    uint32_t m23 = (uint32_t)(m >> 29); uint64_t rem = m & ((1ULL << 29) - 1);
+    if (rem > (1ULL << 28) || (rem == (1ULL << 28) && (m23 & 1))) { m23++; if (m23 >> 23) { m23 = 0; de++; } }
+    if (de > 127) return 0;
+    *out = sign | ((uint32_t)(de + 127) << 23) | m23;
+    return 1;
+}
+static int vc_ieq(const WCHAR *s, const char *lit) {                             /* case-insensitive ASCII compare, surrounding blanks ignored */
+    while (*s == ' ' || *s == '\t') s++;
+    while (*lit) { WCHAR c = *s++; if (c >= 'A' && c <= 'Z') c += 32; if (c != (WCHAR)*lit++) return 0; }
+    while (*s == ' ' || *s == '\t') s++;
+    return *s == 0;
+}
+/* decimal text -> integer (a fraction is rounded half to even); 1 ok, 0 not a number, -1 overflow. *fracnz says a non-zero fraction was dropped */
+static int vc_parse(const WCHAR *s, int64_t *iv, int *uns, int *fracnz) {
+    int neg = 0, digits = 0, frac = 0, ovf = 0, f1 = 0, nfr = 0, restnz = 0;
+    uint64_t u = 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;
+    for (;; s++) {
+        if (*s >= '0' && *s <= '9') {
+            unsigned dg = (unsigned)(*s - '0'); digits++;
+            if (frac) { if (nfr++ == 0) f1 = (int)dg; else if (dg) restnz = 1; continue; }
+            if (!ovf) { if (u > 0x1999999999999999ULL) ovf = 1; else { uint64_t n = u * 10; if (n + dg < n) ovf = 1; else u = n + dg; } }
+        } else if (*s == '.' && !frac) frac = 1;
+        else break;
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s || !digits) return 0;
+    if (ovf) return -1;
+    *fracnz = (f1 != 0 || restnz);
+    if (f1 > 5 || (f1 == 5 && (restnz || (u & 1)))) { if (u == 0xFFFFFFFFFFFFFFFFULL) return -1; u++; }
+    *uns = 0;
+    if (neg) { if (u > 0x8000000000000000ULL) return -1; *iv = (int64_t)(0 - u); }
+    else { *iv = (int64_t)u; *uns = u > 0x7FFFFFFFFFFFFFFFULL; }
+    return 1;
+}
+static int u64_digits(uint64_t v, WCHAR *rev) {                                  /* decimal digits, least significant first; 16-bit limb division */
+    uint16_t l[4]; l[0] = (uint16_t)v; l[1] = (uint16_t)(v >> 16); l[2] = (uint16_t)(v >> 32); l[3] = (uint16_t)(v >> 48);
+    int n = 0;
+    do {
+        uint32_t rem = 0;
+        for (int i = 3; i >= 0; i--) { uint32_t cur = (rem << 16) | l[i]; l[i] = (uint16_t)(cur / 10u); rem = cur % 10u; }
+        rev[n++] = (WCHAR)('0' + rem);
+    } while (l[0] | l[1] | l[2] | l[3]);
+    return n;
+}
+static BSTR vc_fmt_int(uint64_t v, int neg) {
+    WCHAR rev[24], out[24]; int n = u64_digits(v, rev), k = 0;
+    if (neg) out[k++] = '-';
+    while (n) out[k++] = rev[--n];
+    return SysAllocStringLen(out, (unsigned)k);
+}
+/* double bits -> text with `sig` significant digits (round half up on the next digit), trailing zeros trimmed; 0 when out of the supported range */
+static BSTR vc_fmt_fp(uint64_t b, int sig) {
+    int neg = (int)(b >> 63), e = (int)((b >> 52) & 0x7FF);
+    uint64_t m = b & FP_MANT, ip, rem = 0; int rs = 0;
+    if (e == 0x7FF) return 0;
+    if (e == 0) return SysAllocString(u"0");
+    m |= 1ULL << 52;
+    int sh = e - 1075;
+    if (sh >= 0) { if (sh > 10) return 0; ip = m << sh; }
+    else {
+        rs = -sh;
+        if (rs > 70) return 0;                                                   /* below 1e-5 */
+        if (rs > 60) { m >>= (rs - 60); rs = 60; }
+        ip = m >> rs; rem = m & ((1ULL << rs) - 1);
+    }
+    if (ip >= 1000000000000000ULL) return 0;
+    WCHAR rev[24]; int in0 = u64_digits(ip, rev);
+    uint8_t fr[28]; memset(fr, 0, sizeof fr);
+    if (rs) {                                                                    /* exact fraction digits: rem < 2^rs <= 2^60, so rem * 10 never overflows */
+        uint64_t mask = (1ULL << rs) - 1;
+        for (int i = 0; i < 26; i++) { rem *= 10; fr[i] = (uint8_t)(rem >> rs); rem &= mask; }
+    }
+    int z = 0; if (!ip) { while (z < 26 && fr[z] == 0) z++; }                    /* below 1: leading zeros are not significant digits */
+    int maxf = ip ? sig - in0 : z + sig; if (maxf < 0) maxf = 0; if (maxf > 24) maxf = 24;
+    if (rs && fr[maxf] >= 5) {                                                   /* round half up on the next digit; a carry can reach the integer part */
+        int i = maxf - 1;
+        for (; i >= 0; i--) { if (++fr[i] < 10) break; fr[i] = 0; }
+        if (i < 0) { ip++; in0 = u64_digits(ip, rev); }
+    }
+    for (int i = maxf; i < 26; i++) fr[i] = 0;
+    WCHAR out[64]; int k = 0, n = in0, nz = 0;
+    for (int i = 0; i < 26; i++) if (fr[i]) nz = 1;
+    if (neg && (ip || nz)) out[k++] = '-';
+    while (n) out[k++] = rev[--n];
+    int last = 26; while (last > 0 && fr[last - 1] == 0) last--;
+    if (last) { out[k++] = '.'; for (int i = 0; i < last; i++) out[k++] = (WCHAR)('0' + fr[i]); }
+    return SysAllocStringLen(out, (unsigned)k);
+}
+
+EXPORT HRESULT VariantChangeType(void *dest, const void *src, uint16_t flags, uint16_t vt) {   /* ordinal 12 */
+    (void)flags;
+    if (!dest || !src) return VC_E_INVALIDARG;
+    uint16_t st = *(const uint16_t *)src, sb = st & 0xFFF;
+    if ((st & 0x8000) || (vt & 0xF000)) return VC_E_BADVT;
+    int same = (sb == vt);                                                       /* a BYREF source of the same base type is dereferenced and copied */
+    if ((st & 0x3000) || (!same && !vc_supported(vt))) return VC_E_MISMATCH;      /* arrays/vectors, or a destination type we cannot build */
+    if (same && !vc_supported(vt) && vt != 1 && vt != 6 && vt != 7 && vt != 9 && vt != 13) return VC_E_MISMATCH;
+    uint8_t tmp[24]; memset(tmp, 0, sizeof tmp);
+    *(uint16_t *)tmp = vt;
+    uint8_t *dd = tmp + 8;
+    const uint8_t *sd = (const uint8_t *)src + 8;
+    if (st & 0x4000) { sd = *(const uint8_t *const *)sd; if (!sd) return VC_E_INVALIDARG; }
+
+    if (same) {                                                                  /* same type: duplicate the value */
+        switch (vt) {
+        case 8: { BSTR bs = *(BSTR const *)sd; if (bs) { bs = SysAllocStringLen(bs, SysStringLen(bs)); if (!bs) return VC_E_OOM; } *(BSTR *)dd = bs; break; }
+        case 9: case 13: { void *o = *(void *const *)sd; if (o) ((uint32_t (*)(void *))(*(void ***)o)[1])(o); *(void **)dd = o; break; }   /* AddRef */
+        case 0: case 1: break;
+        case 16: case 17: *dd = *sd; break;
+        case 2: case 11: case 18: *(uint16_t *)dd = *(const uint16_t *)sd; break;
+        case 3: case 4: case 19: case 22: case 23: *(uint32_t *)dd = *(const uint32_t *)sd; break;
+        default: *(uint64_t *)dd = *(const uint64_t *)sd; break;
+        }
+        goto commit;
+    }
+
+    int kind = VC_INT, uns = 0, fracnz = 0; int64_t iv = 0; uint64_t fb = 0; const WCHAR *str = 0;
+    static const WCHAR empty[1] = { 0 };
+    switch (sb) {                                                                /* load the source */
+    case 0: break;
+    case 2: iv = *(const int16_t *)sd; break;
+    case 11: iv = *(const int16_t *)sd ? -1 : 0; break;
+    case 16: iv = *(const int8_t *)sd; break;
+    case 17: iv = *sd; break;
+    case 18: iv = *(const uint16_t *)sd; break;
+    case 3: case 22: iv = *(const int32_t *)sd; break;
+    case 19: case 23: iv = (int64_t)*(const uint32_t *)sd; break;
+    case 20: iv = *(const int64_t *)sd; break;
+    case 21: iv = (int64_t)*(const uint64_t *)sd; uns = 1; break;
+    case 4: kind = VC_FLT; fb = f32_to_f64(*(const uint32_t *)sd); break;
+    case 5: kind = VC_FLT; fb = *(const uint64_t *)sd; break;
+    case 8: kind = VC_STR; str = *(BSTR const *)sd; if (!str) str = empty; break;
+    default: return VC_E_MISMATCH;
+    }
+    int big = uns && iv < 0;                                                     /* an unsigned 64-bit value above INT64_MAX */
+
+    if (vt == 8) {                                                               /* to BSTR */
+        BSTR out = 0;
+        if (sb == 0) out = SysAllocStringLen(0, 0);
+        else if (sb == 11) out = SysAllocString(iv ? u"True" : u"False");
+        else if (kind == VC_INT) out = vc_fmt_int(big ? (uint64_t)iv : (iv < 0 ? (uint64_t)0 - (uint64_t)iv : (uint64_t)iv), !big && iv < 0);
+        else { out = vc_fmt_fp(fb, sb == 4 ? 7 : 15); if (!out) return VC_E_MISMATCH; }
+        if (!out) return VC_E_OOM;
+        *(BSTR *)dd = out; goto commit;
+    }
+    if (kind == VC_STR) {                                                        /* parse the text; a bool target also takes True/False */
+        if (vt == 11 && vc_ieq(str, "true")) { iv = -1; kind = VC_INT; }
+        else if (vt == 11 && vc_ieq(str, "false")) { iv = 0; kind = VC_INT; }
+        else {
+            int pr = vc_parse(str, &iv, &uns, &fracnz);
+            if (pr < 0) return VC_E_OVERFLOW;
+            if (!pr || ((vt == 4 || vt == 5) && fracnz)) return VC_E_MISMATCH;   /* fractions into a float need decimal->binary rounding: not supported */
+            kind = VC_INT; big = uns && iv < 0;
+        }
+    }
+    if (vt == 4 || vt == 5) {                                                    /* to float */
+        if (kind == VC_INT) fb = i64_to_fp(big ? (uint64_t)iv : (iv < 0 ? (uint64_t)0 - (uint64_t)iv : (uint64_t)iv), !big && iv < 0);
+        if (vt == 4) { uint32_t f; if (!f64_to_f32(fb, &f)) return VC_E_OVERFLOW; *(uint32_t *)dd = f; }
+        else *(uint64_t *)dd = fb;
+        goto commit;
+    }
+    if (kind == VC_FLT) { if (!fp_to_i64(fb, &iv)) return VC_E_OVERFLOW; big = 0; }
+    int64_t lo, hi;
+    switch (vt) {                                                                /* to an integer type */
+    case 0: return VC_E_MISMATCH;
+    case 11: *(int16_t *)dd = (iv != 0 || big) ? -1 : 0; goto commit;
+    case 2: lo = -32768; hi = 32767; break;
+    case 16: lo = -128; hi = 127; break;
+    case 17: lo = 0; hi = 255; break;
+    case 18: lo = 0; hi = 65535; break;
+    case 3: case 22: lo = -2147483647LL - 1; hi = 2147483647LL; break;
+    case 19: case 23: lo = 0; hi = 4294967295LL; break;
+    case 20: lo = (-9223372036854775807LL - 1); hi = 9223372036854775807LL; break;
+    case 21: lo = 0; hi = 9223372036854775807LL; break;
+    default: return VC_E_MISMATCH;
+    }
+    if (vt == 21 && big) { *(uint64_t *)dd = (uint64_t)iv; goto commit; }
+    if (big || iv < lo || iv > hi) return VC_E_OVERFLOW;
+    switch (vt) {
+    case 16: case 17: *dd = (uint8_t)iv; break;
+    case 2: case 18: *(uint16_t *)dd = (uint16_t)iv; break;
+    case 3: case 22: case 19: case 23: *(uint32_t *)dd = (uint32_t)iv; break;
+    default: *(uint64_t *)dd = (uint64_t)iv; break;
+    }
+commit:
+    VariantClear(dest);                                                          /* the result is complete: now release what dest held (a bad vt in dest is ignored) */
+    memcpy(dest, tmp, LUMEN_VARIANT_SIZE);
     return 0;
 }
 #endif /* BUILD_OLEAUT32 */

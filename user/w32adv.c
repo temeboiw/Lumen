@@ -11,6 +11,7 @@ IMP LONG RegEnumValueW(void *, DWORD, WCHAR *, DWORD *, DWORD *, DWORD *, BYTE *
 IMP LONG RegOpenCurrentUser(DWORD, void **); IMP int OpenProcessToken(HANDLE, DWORD, HANDLE *); IMP int GetTokenInformation(HANDLE, DWORD, void *, DWORD, DWORD *); IMP DWORD LsaNtStatusToWinError(LONG);
 IMP LONG CoInitializeEx(void *, DWORD); IMP void CoUninitialize(void); IMP LONG CoInitializeSecurity(void *, LONG, void *, void *, DWORD, DWORD, void *, DWORD, void *);
 IMP WCHAR *SysAllocString(const WCHAR *); IMP WCHAR *SysAllocStringLen(const WCHAR *, unsigned); IMP void SysFreeString(WCHAR *); IMP unsigned SysStringLen(WCHAR *); IMP void VariantInit(void *); IMP LONG VariantClear(void *);
+IMP void *SafeArrayCreate(uint16_t, DWORD, const void *); IMP LONG SafeArrayLock(void *); IMP LONG SafeArrayUnlock(void *); IMP LONG SafeArrayGetLBound(void *, DWORD, LONG *); IMP LONG SafeArrayGetUBound(void *, DWORD, LONG *); IMP LONG VariantChangeType(void *, const void *, uint16_t, uint16_t);
 IMP int MessageBoxW(HANDLE, const WCHAR *, const WCHAR *, unsigned);
 IMP HANDLE GetCurrentProcess(void);
 
@@ -90,6 +91,17 @@ void w32main(void) {
     var[0] = 0x7777; check(VariantClear(var) == (LONG)0x80020008, "VariantClear rejects a bad variant type");
     var[0] = 0x4003; var[1] = 5; check(VariantClear(var) == 0 && var[0] == 0, "VariantClear accepts a valid by-reference variant (VT_BYREF|VT_I4)");
     var[0] = 0x8003; check(VariantClear(var) == (LONG)0x80020008, "VariantClear rejects the reserved flag bit");
+    struct { DWORD c; LONG l; } bnd[2] = { { 5, 1 }, { 3, -2 } }; void *sa = SafeArrayCreate(3, 2, bnd); LONG lb = 99, ub = 99;
+    check(sa && SafeArrayGetLBound(sa, 1, &lb) == 0 && lb == 1 && SafeArrayGetUBound(sa, 1, &ub) == 0 && ub == 5, "SafeArrayGetLBound/GetUBound (ordinals 20, 19): dimension 1");
+    check(SafeArrayGetLBound(sa, 2, &lb) == 0 && lb == -2 && SafeArrayGetUBound(sa, 2, &ub) == 0 && ub == 0, "SafeArrayGetLBound/GetUBound: dimension 2");
+    check(SafeArrayGetUBound(sa, 3, &ub) == (LONG)0x8002000B, "SafeArrayGetUBound: a dimension out of range is DISP_E_BADINDEX");
+    check(SafeArrayLock(sa) == 0 && SafeArrayUnlock(sa) == 0 && SafeArrayUnlock(sa) == (LONG)0x8000FFFF, "SafeArrayLock (ordinal 21) pairs with SafeArrayUnlock");
+    uint64_t vs[3], vd[3]; VariantInit(vs); VariantInit(vd); vs[0] = 8; vs[1] = (uint64_t)(uintptr_t)SysAllocString(u"123");
+    check(VariantChangeType(vd, vs, 0, 3) == 0 && (uint16_t)vd[0] == 3 && (int32_t)vd[1] == 123, "VariantChangeType (ordinal 12): BSTR \"123\" -> VT_I4");
+    check(VariantChangeType(vd, vs, 0, 17) == 0 && (uint16_t)vd[0] == 17 && (uint8_t)vd[1] == 123, "VariantChangeType: BSTR -> VT_UI1");
+    vs[1] = (uint64_t)(uintptr_t)SysAllocString(u"abc"); check(VariantChangeType(vd, vs, 0, 3) == (LONG)0x80020005, "VariantChangeType: non-numeric text is a type mismatch");
+    vs[0] = 3; vs[1] = 70000; check(VariantChangeType(vd, vs, 0, 2) == (LONG)0x8002000A, "VariantChangeType: VT_I4 70000 -> VT_I2 overflows");
+    vs[0] = 3; vs[1] = (uint64_t)(uint32_t)-42; check(VariantChangeType(vd, vs, 0, 8) == 0 && (uint16_t)vd[0] == 8 && SysStringLen((WCHAR *)(uintptr_t)vd[1]) == 3 && ((WCHAR *)(uintptr_t)vd[1])[0] == '-', "VariantChangeType: VT_I4 -42 -> BSTR \"-42\"");
     SysFreeString(z); SysFreeString(part);
 
     check(MessageBoxW(0, u"text", u"caption", 0) == 1 && MessageBoxW(0, u"?", u"q", 4) == 6, "MessageBoxW prints and answers with the default button");

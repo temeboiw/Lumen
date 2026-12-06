@@ -12,3 +12,7 @@ EXPORTS
     SysStringLen @7
     VariantInit @8
     VariantClear @9
+    VariantChangeType @12
+    SafeArrayGetUBound @19
+    SafeArrayGetLBound @20
+    SafeArrayLock @21

@@ -40,7 +40,9 @@ compatibility implementation, not Microsoft's WOW64 binaries.
 
 The x86 `kernel32.dll` exports are built from the existing Lumen Win32
 implementation. The x86 `advapi32.dll` includes the existing in-memory
-registry and token API subset. The x86 `user32.dll` currently implements
+registry and token API subset. The x86 `oleaut32.dll` exports, by ordinal, everything NVIDIA's `setup.exe` imports
+(2 4 6 7 8 9 12 15 16 19 20 21 22 27 77): BSTR, VARIANT (including `VariantChangeType` for scalar/BSTR conversions)
+and a minimal SAFEARRAY. The x86 `user32.dll` currently implements
 `MessageBoxW` as console output; Lumen does not yet have a general window
 manager.
 
@@ -65,7 +67,7 @@ Windows installers run. Still missing or incomplete:
 6. Broad `kernel32`, `user32` and `advapi32` API coverage.
 7. Other common installer dependencies such as `kernelbase`,
    `shell32`, `shlwapi`, `gdi32`, `ole32`,
-   `oleaut32` and `version` in the x86 SysWOW64 directory.
+   `oleaut32` (beyond the subset above) and `version` in the x86 SysWOW64 directory.
 8. A full Win32 GUI/windowing implementation; current `MessageBoxW` is
    console-backed.
 
