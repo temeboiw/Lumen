@@ -752,6 +752,20 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
         if (!handler || (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u))) break;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
         say("SEH: frame="); say_hex(frame); say(" handler="); say_hex(handler);
+        say(" bytes=");
+        const volatile uint8_t *hb=(const volatile uint8_t *)(uintptr_t)handler;
+        for (DWORD bi=0; bi<16; bi++) {
+            static const char hx[]="0123456789ABCDEF";
+            char pair[2]={hx[hb[bi]>>4],hx[hb[bi]&15]};
+            out_bytes(pair,2);
+        }
+        say("\nSEH: record flags="); say_hex(rec->flags);
+        say(" params="); say_hex(rec->parameter_count);
+        say(" address="); say_hex(rec->address);
+        if (rec->parameter_count) { say(" p0="); say_hex((DWORD)rec->information[0]); }
+        if (rec->parameter_count>1) { say(" p1="); say_hex((DWORD)rec->information[1]); }
+        if (rec->parameter_count>2) { say(" p2="); say_hex((DWORD)rec->information[2]); }
+        say("\n");
         int disposition=fn(rec,f,ctx,0);
         say(" disposition="); say_hex((DWORD)disposition); say("\\n");
         if (disposition==LUMEN_EXCEPTION_CONTINUE_EXECUTION) {
