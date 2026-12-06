@@ -92,3 +92,8 @@ typedef struct {
  * This is a bounded structural inspection API, not an executable mapper. */
 wow64_image_kind_t Wow64InspectImage(const void *image, uint64_t file_size,
                                      wow64_image_info_t *info);
+
+/* Map a PE32 image at its preferred base into a fresh user address space.
+ * Returns 0 and the entry VA; -5 means imports need the 32-bit DLL loader. */
+int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
+                  const wow64_image_info_t *info, uint64_t *entry);
