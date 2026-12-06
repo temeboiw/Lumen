@@ -714,7 +714,7 @@ static DWORD x86_fs_dword(DWORD off) {
     return v;
 }
 
-static void x86_capture_context(LUMEN_X86_CONTEXT *c) {
+static __attribute__((always_inline)) inline void x86_capture_context(LUMEN_X86_CONTEXT *c) {
     DWORD flags;
     uint16_t cs,ss,ds,es,fs,gs;
     DWORD frame=(DWORD)(uintptr_t)__builtin_frame_address(0);
