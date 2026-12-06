@@ -609,7 +609,9 @@ EXPORT BOOL GetModuleHandleExW(DWORD flags, const WCHAR *name, HANDLE *out) {
     *out = h;
     return h != 0;
 }
+#if !defined(__i386__)
 static const char exe_path[] = "C:\\lumen\\program.exe";
+#endif
 #if defined(__i386__)
 static const WCHAR *wow_image_path(void) { return wow_unicode_buffer(0x38); }
 #endif
