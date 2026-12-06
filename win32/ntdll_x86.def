@@ -1,0 +1,18 @@
+LIBRARY ntdll.dll
+EXPORTS
+    NtClose
+    NtDelayExecution
+    NtQueryInformationProcess
+    NtQuerySystemInformation
+    NtTerminateProcess
+    NtWaitForSingleObject
+    RtlAllocateHeap
+    RtlEnterCriticalSection
+    RtlFreeHeap
+    RtlGetCurrentPeb
+    RtlGetCurrentTeb
+    RtlGetVersion
+    RtlInitializeCriticalSection
+    RtlInitUnicodeString
+    RtlLeaveCriticalSection
+    RtlRaiseStatus
