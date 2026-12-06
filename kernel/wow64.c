@@ -20,6 +20,7 @@
 typedef struct { uint32_t characteristics, timestamp; uint16_t major, minor; uint32_t name, base, nfunc, nname, funcs, names, ords; } wow_export_dir_t;
 typedef struct { uint32_t characteristics, timestamp, forwarder, name, first_thunk; } wow_import_t;
 typedef struct { uint32_t page_rva, block_size; } wow_reloc_t;
+typedef struct { uint32_t start, end, index, callbacks, zero_fill, characteristics; } wow_tls_directory_t;
 typedef struct { uint16_t hint; char name[1]; } wow_import_name_t;
 typedef struct { uint16_t length, max_length; uint32_t buffer; } wow_unicode_t;
 typedef struct {
@@ -143,6 +144,7 @@ wow64_image_kind_t Wow64InspectImage(const void *image, uint64_t file_size, wow6
         if (oh.directory_count > WOW_DIR_EXPORT) { info->export_rva = oh.directories[WOW_DIR_EXPORT].rva; info->export_size = oh.directories[WOW_DIR_EXPORT].size; }
         if (oh.directory_count > WOW_DIR_IMPORT) { info->import_rva = oh.directories[WOW_DIR_IMPORT].rva; info->import_size = oh.directories[WOW_DIR_IMPORT].size; }
         if (oh.directory_count > WOW_DIR_RELOC) { info->reloc_rva = oh.directories[WOW_DIR_RELOC].rva; info->reloc_size = oh.directories[WOW_DIR_RELOC].size; }
+        if (oh.directory_count > 9) { info->tls_rva = oh.directories[9].rva; info->tls_size = oh.directories[9].size; }
     }
     return WOW64_IMAGE_PE32;
 }
@@ -252,7 +254,7 @@ static int wow_map_raw(uint64_t cr3, const uint8_t *img, uint64_t fsz,
 
 /* Per-process loader state; all DLL bytes are retained until import resolution completes. */
 static uint8_t wow_dll_files[WOW_DLL_MAX][WOW_DLL_BYTES];
-static struct { char name[64]; uint32_t base, size, entry; uint8_t state; } wow_dlls[WOW_DLL_MAX];
+static struct { char name[64]; uint32_t base, size, entry, tls_rva, tls_size; uint64_t file_size; uint8_t state; } wow_dlls[WOW_DLL_MAX];
 static int wow_dll_count;
 static uint64_t wow_cr3;
 
@@ -322,7 +324,8 @@ static uint32_t wow_load_dll(const char *name, int depth) {
     uint32_t base;
     if (wow_map_raw(wow_cr3,wow_dll_files[slot],(uint64_t)fsz,&info,&base)) return 0;
     wow_dlls[slot].base=base; wow_dlls[slot].size=info.image_size;
-    wow_dlls[slot].entry=base+info.entry_rva; wow_dlls[slot].state=1;
+    wow_dlls[slot].entry=base+info.entry_rva; wow_dlls[slot].tls_rva=info.tls_rva;
+    wow_dlls[slot].tls_size=info.tls_size; wow_dlls[slot].file_size=(uint64_t)fsz; wow_dlls[slot].state=1;
     if (wow_resolve_imports(base,wow_dll_files[slot],(uint64_t)fsz,&info,depth)) return 0;
     wow_dlls[slot].state=2;
     return base;
@@ -424,12 +427,64 @@ static void wow_link_lists(uint32_t base, uint32_t count, uint32_t offset, uint3
         wow_write_user(wow_cr3,node,&l,sizeof l);
     }
 }
+#define WOW_TLS_VECTOR 0x7FF70000u
+#define WOW_TLS_SLOTS 64u
+#define WOW_TLS_BLOCK_MAX (1u << 20)
+static uint32_t wow_tls_next_index;
+
+static int wow_tls_copy(uint64_t cr3, uint32_t dst, uint32_t src, uint32_t size) {
+    uint8_t tmp[256];
+    while (size) {
+        uint32_t n = size > sizeof tmp ? sizeof tmp : size;
+        if (wow_read_user(cr3, src, tmp, n) || wow_write_user(cr3, dst, tmp, n)) return -1;
+        src += n; dst += n; size -= n;
+    }
+    return 0;
+}
+
+/* Materialize one module's PE32 static TLS template and publish its TLS index. */
+static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
+                       uint32_t tls_rva, uint32_t tls_size) {
+    if (!tls_rva || !tls_size) return 0;
+    if (tls_size < sizeof(wow_tls_directory_t) || wow_tls_next_index >= WOW_TLS_SLOTS) return -1;
+    wow_tls_directory_t td;
+    if (wow_read_user(cr3, (uint64_t)image_base + tls_rva, &td, sizeof td)) return -1;
+    if (td.start < image_base || td.end < td.start ||
+        (uint64_t)td.end > (uint64_t)image_base + image_size ||
+        !td.index || td.index >= (uint64_t)image_base + image_size) return -1;
+    uint32_t raw_size = td.end - td.start;
+    uint64_t total64 = (uint64_t)raw_size + td.zero_fill;
+    if (total64 > WOW_TLS_BLOCK_MAX) return -1;
+    uint32_t total = total64 ? (uint32_t)total64 : 1;
+    uint32_t alloc_size = (total + 4095u) & ~4095u;
+    uint32_t block = wow_choose_base(cr3, 0x10000000u, alloc_size);
+    if (!block || wow_map_pages(cr3, block, total, PTE_U | PTE_W | PTE_NX)) return -1;
+    if (raw_size && wow_tls_copy(cr3, block, td.start, raw_size)) return -1;
+    uint32_t index = wow_tls_next_index++;
+    if (wow_write_user(cr3, td.index, &index, sizeof index) ||
+        wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &block, sizeof block)) return -1;
+    return 0;
+}
+
+static int wow_tls_initialize(uint64_t cr3, uint32_t exe_base, uint32_t exe_size,
+                              const wow64_image_info_t *exe_info) {
+    wow_tls_next_index = 0;
+    if (!wow_base_free(cr3, WOW_TLS_VECTOR, WOW_PAGE) ||
+        wow_map_pages(cr3, WOW_TLS_VECTOR, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) return -1;
+    if (wow_tls_add(cr3, exe_base, exe_size, exe_info->tls_rva, exe_info->tls_size)) return -1;
+    for (int i = 0; i < wow_dll_count; i++)
+        if (wow_tls_add(cr3, wow_dlls[i].base, wow_dlls[i].size,
+                        wow_dlls[i].tls_rva, wow_dlls[i].tls_size)) return -1;
+    return 0;
+}
 int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
                      const wow64_image_info_t *info, uint64_t *entry,
                      const char *image_path, const char *command_line,
                      uint64_t *peb_out, uint64_t *teb_out) {
     int rc=Wow64MapImage(cr3,image,file_size,info,entry);
     if(rc)return rc;
+    uint32_t exe_base=(uint32_t)(*entry-info->entry_rva);
+    if(wow_tls_initialize(cr3,exe_base,info->image_size,info)) { DbgPrint("SysWOW64: PE32 TLS initialization failed\\n"); return -4; }
     uint32_t peb=0x7FFE0000u, teb=0x7FFD0000u, params=0x7FFC0000u;
     uint32_t strings=0x7FFB0000u, ldr=0x7FF90000u, entries=0x7FF91000u, heap=0x7FF80000u;
     if(!wow_base_free(cr3,peb,0x1000)||!wow_base_free(cr3,teb,0x1000)||
@@ -450,7 +505,7 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     wow_teb_min_t t; memset(&t,0,sizeof t);
     t.stack_base=(uint32_t)USER_STACK_TOP;
     t.stack_limit=(uint32_t)(USER_STACK_TOP-USER_STACK_PAGES*WOW_PAGE);
-    t.self=teb; t.process_environment_block=peb;
+    t.self=teb; t.tls_pointer=WOW_TLS_VECTOR; t.process_environment_block=peb;
 
     wow_process_parameters_t pp; memset(&pp,0,sizeof pp);
     pp.maximum_length=sizeof pp; pp.length=sizeof pp;
