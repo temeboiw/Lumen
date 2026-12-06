@@ -433,7 +433,26 @@ static void wow_link_lists(uint32_t base, uint32_t count, uint32_t offset, uint3
 #define WOW_TLS_VECTOR 0x7FF70000u
 #define WOW_TLS_SLOTS 64u
 #define WOW_TLS_BLOCK_MAX (1u << 20)
+#define WOW_TLS_ALLOC_BASE 0x70000000u
+#define WOW_TLS_ALLOC_LIMIT 0x78000000u
+#define WOW_TLS_ALLOC_STRIDE 0x01000000u
 static uint32_t wow_tls_next_index;
+static uint32_t wow_tls_next_base;
+
+/* Keep static TLS away from the process heap: proc_spawn initializes brk at
+   0x10000000, so allocating TLS there lets the first sbrk overwrite it. */
+static uint32_t wow_tls_choose_base(uint64_t cr3, uint32_t size) {
+    uint32_t base = wow_tls_next_base;
+    while (base && (uint64_t)base + size < WOW_TLS_ALLOC_LIMIT) {
+        if (wow_base_free(cr3, base, size)) {
+            wow_tls_next_base = base + WOW_TLS_ALLOC_STRIDE;
+            return base;
+        }
+        if (base > WOW_TLS_ALLOC_LIMIT - WOW_TLS_ALLOC_STRIDE) break;
+        base += WOW_TLS_ALLOC_STRIDE;
+    }
+    return 0;
+}
 
 static int wow_tls_copy(uint64_t cr3, uint32_t dst, uint32_t src, uint32_t size) {
     uint8_t tmp[256];
@@ -484,7 +503,7 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
     if (total64 > WOW_TLS_BLOCK_MAX) return -1;
     uint32_t total = total64 ? (uint32_t)total64 : 1;
     uint32_t alloc_size = (total + 4095u) & ~4095u;
-    uint32_t block = wow_choose_base(cr3, 0x10000000u, alloc_size);
+    uint32_t block = wow_tls_choose_base(cr3, alloc_size);
     if (!block || wow_map_pages(cr3, block, total, PTE_U | PTE_W | PTE_NX)) return -1;
     if (raw_size && wow_tls_copy(cr3, block, td.start, raw_size)) return -1;
     uint32_t src0 = 0, src1 = 0, dst0 = 0, dst1 = 0;
@@ -505,6 +524,7 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
 static int wow_tls_initialize(uint64_t cr3, uint32_t exe_base, uint32_t exe_size,
                               const wow64_image_info_t *exe_info) {
     wow_tls_next_index = 0;
+    wow_tls_next_base = WOW_TLS_ALLOC_BASE;
     memset(wow_tls_callbacks, 0, sizeof wow_tls_callbacks);
     memset(wow_tls_callback_count, 0, sizeof wow_tls_callback_count);
     if (!wow_base_free(cr3, WOW_TLS_VECTOR, WOW_PAGE) ||
