@@ -12,9 +12,13 @@ static int user_str(char *dst, uint64_t uva, size_t max) {
 }
 
 void syscall_dispatch(regs_t *r) {
-    uint64_t a = r->rdi, b = r->rsi, c = r->rdx;
+    int compat32 = current && current->wow64;
+    uint64_t a = compat32 ? (uint32_t)r->rbx : r->rdi;
+    uint64_t b = compat32 ? (uint32_t)r->rcx : r->rsi;
+    uint64_t c = compat32 ? (uint32_t)r->rdx : r->rdx;
+    uint64_t number = compat32 ? (uint32_t)r->rax : r->rax;
     int64_t ret = -1;
-    switch (r->rax) {
+    switch (number) {
     case SYS_EXIT: proc_exit((int)a);
     case SYS_WRITE:
         if (b > 65536) b = 65536;
