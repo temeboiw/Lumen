@@ -94,8 +94,8 @@ typedef struct {
 wow64_image_kind_t Wow64InspectImage(const void *image, uint64_t file_size,
                                      wow64_image_info_t *info);
 
-/* Map a PE32 image at its preferred base into a fresh user address space.
- * Returns 0 and the entry VA; -5 means imports need the 32-bit DLL loader. */
+/* Map a PE32 image, apply HIGHLOW relocations, load static imports and patch
+ * 32-bit IAT entries. Returns 0 and the mapped entry VA on success. */
 int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
                   const wow64_image_info_t *info, uint64_t *entry);
 int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
