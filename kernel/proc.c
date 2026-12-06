@@ -4,6 +4,7 @@
 
 proc_t procs[MAX_PROC];
 proc_t *current;
+uint64_t user_fs_base;
 static uint8_t kstacks[MAX_PROC][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
 
@@ -52,6 +53,7 @@ void schedule(void) {
     if (next->cr3 != prev->cr3) __asm__ volatile("mov %0,%%cr3" :: "r"(next->cr3) : "memory");
     tss_set_rsp0(next->kstack_top);
     uint64_t fsbase = next->wow64 ? next->wow64_teb : 0;
+    user_fs_base = fsbase;
     __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)fsbase), "d"((uint32_t)(fsbase >> 32)));
     switch_context(&prev->ksp, next->ksp);
 }
