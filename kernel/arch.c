@@ -97,7 +97,24 @@ void isr_handler(regs_t *r) {
             kprintf("\n  RSI=%lx RDI=%lx RBP=%lx RSP=%lx", r->rsi, r->rdi, r->rbp, r->rsp);
             kprintf("\n  R8=%lx R9=%lx R10=%lx R11=%lx", r->r8, r->r9, r->r10, r->r11);
             kprintf("\n  R12=%lx R13=%lx R14=%lx R15=%lx", r->r12, r->r13, r->r14, r->r15);
-            kprintf("\n  CS=%lx SS=%lx TEB=%lx\n  CODE:", r->cs, r->ss, current && current->wow64 ? current->wow64_teb : 0);
+            kprintf("\\n  CS=%lx SS=%lx TEB=%lx\\n  CODE:", r->cs, r->ss, current && current->wow64 ? current->wow64_teb : 0);
+            if (current && current->wow64) {
+                uint32_t teb = (uint32_t)current->wow64_teb, tls = 0, block = 0;
+                uint32_t tls_epoch = 0, global_epoch = 0, object_vtable = 0;
+                uint64_t pa = vmm_virt_to_phys(current->cr3, (uint64_t)teb + 0x2C);
+                if (pa) memcpy(&tls, P2V(pa), 4);
+                pa = tls ? vmm_virt_to_phys(current->cr3, tls) : 0;
+                if (pa) memcpy(&block, P2V(pa), 4);
+                pa = block ? vmm_virt_to_phys(current->cr3, (uint64_t)block + 4) : 0;
+                if (pa) memcpy(&tls_epoch, P2V(pa), 4);
+                pa = vmm_virt_to_phys(current->cr3, 0x454184);
+                if (pa) memcpy(&global_epoch, P2V(pa), 4);
+                pa = vmm_virt_to_phys(current->cr3, 0x45418C);
+                if (pa) memcpy(&object_vtable, P2V(pa), 4);
+                kprintf("\\n  WOWTLS teb.vector=%lx slot0=%lx epoch=%lx global=%lx object.vtbl=%lx",
+                        (uint64_t)tls, (uint64_t)block, (uint64_t)tls_epoch,
+                        (uint64_t)global_epoch, (uint64_t)object_vtable);
+            }
             for (uint32_t i = 0; i < 16; i++) {
                 uint64_t pa = current ? vmm_virt_to_phys(current->cr3, r->rip + i) : 0;
                 if (!pa) { kprintf(" ??"); break; }
