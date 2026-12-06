@@ -453,9 +453,12 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
     if (tls_size < sizeof(wow_tls_directory_t) || wow_tls_next_index >= WOW_TLS_SLOTS) return -1;
     wow_tls_directory_t td;
     if (wow_read_user(cr3, (uint64_t)image_base + tls_rva, &td, sizeof td)) return -1;
-    if (td.start < image_base || td.end < td.start ||
-        (uint64_t)td.end > (uint64_t)image_base + image_size ||
-        !td.index || td.index >= (uint64_t)image_base + image_size) return -1;
+    if ((td.start == 0) != (td.end == 0) ||
+        (td.start && (td.start < image_base || td.end < td.start ||
+         (uint64_t)td.end > (uint64_t)image_base + image_size)) ||
+        !td.index || td.index < image_base ||
+        (uint64_t)td.index + sizeof(uint32_t) > (uint64_t)image_base + image_size)
+        return -1;
     /* AddressOfCallbacks is a VA in the mapped PE32 image. Capture the
        terminated callback list now; it will run from a user-mode thunk only
        after the TEB and process environment have been installed. */
