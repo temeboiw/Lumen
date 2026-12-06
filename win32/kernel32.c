@@ -741,6 +741,9 @@ static __attribute__((always_inline)) inline void x86_capture_context(LUMEN_X86_
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT *ctx) {
     DWORD frame=x86_fs_dword(0), stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
     DWORD previous=0;
+    say("SEH: dispatch code="); say_hex(rec->code);
+    say(" frame="); say_hex(frame); say(" limit="); say_hex(stack_limit);
+    say(" base="); say_hex(stack_base); say("\\n");
     for (DWORD depth=0; depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
         if (frame==0xFFFFFFFFu) break;
         if ((frame & 3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u || frame<=previous) break;
@@ -748,7 +751,9 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
         DWORD next=f->record, handler=f->handler;
         if (!handler || (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u))) break;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
+        say("SEH: frame="); say_hex(frame); say(" handler="); say_hex(handler);
         int disposition=fn(rec,f,ctx,0);
+        say(" disposition="); say_hex((DWORD)disposition); say("\\n");
         if (disposition==LUMEN_EXCEPTION_CONTINUE_EXECUTION) {
             if (rec->flags & LUMEN_EXCEPTION_NONCONTINUABLE) return 0;
             return 1;
@@ -782,7 +787,11 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
     for (DWORD i=0;i<nargs;i++) rec.information[i]=args?args[i]:0;
     x86_capture_context(&ctx);
     pointers.record=&rec; pointers.context=&ctx;
-    if (x86_dispatch_exception(&rec,&ctx)) return;
+    if (x86_dispatch_exception(&rec,&ctx)) {
+        say("SEH: handler requested continuation\\n");
+        return;
+    }
+    say("SEH: no handler accepted exception\\n");
     LONG result=UnhandledExceptionFilter(&pointers);
     if (result==LUMEN_EXCEPTION_CONTINUE_EXECUTION && !(flags&LUMEN_EXCEPTION_NONCONTINUABLE)) return;
     say("RaiseException: unhandled exception "); say_hex(code); say("; terminating process\n");
