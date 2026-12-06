@@ -18,4 +18,7 @@ EXPORTS
     RtlInitializeCriticalSection
     RtlInitUnicodeString
     RtlLeaveCriticalSection
+    RtlDispatchException
+    RtlRaiseException
+    RtlUnwind
     RtlRaiseStatus
