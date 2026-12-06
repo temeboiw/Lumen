@@ -6,6 +6,9 @@ EXPORTS
     NtQuerySystemInformation
     NtTerminateProcess
     NtWaitForSingleObject
+    LdrGetDllHandle
+    LdrGetProcedureAddress
+    LdrLoadDll
     RtlAllocateHeap
     RtlEnterCriticalSection
     RtlFreeHeap
