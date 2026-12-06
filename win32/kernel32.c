@@ -797,7 +797,29 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
                 for (DWORD fi=0; fi<24; fi++) { say_hex(fb[fi]); say(" "); }
             }
             say("\\n");
+            /* The thunk tail loads FuncInfo into EAX and tail-jumps to the
+               image's C++ frame handler. Dump both targets before entering
+               that runtime so a non-returning handler can be diagnosed. */
+            if (hb[20]==0xB8 && hb[25]==0xE9) {
+                DWORD func_info=*(const volatile DWORD *)(uintptr_t)(handler+21u);
+                int32_t eh_disp=*(const volatile int32_t *)(uintptr_t)(handler+26u);
+                DWORD eh_entry=(DWORD)(handler+30u+(DWORD)eh_disp);
+                say("SEH: C++ runtime entry="); say_hex(eh_entry);
+                say(" func-info="); say_hex(func_info);
+                say(" handler-code=");
+                const volatile uint8_t *eh=(const volatile uint8_t *)(uintptr_t)eh_entry;
+                for (DWORD i=0;i<48;i++) { say_hex(eh[i]); say(" "); }
+                say("\\nSEH: FuncInfo bytes=");
+                const volatile uint8_t *fi=(const volatile uint8_t *)(uintptr_t)func_info;
+                for (DWORD i=0;i<64;i++) { say_hex(fi[i]); say(" "); }
+                say("\\nSEH: C++ call args=");
+                for (DWORD i=0;i<8;i++) {
+                    say_hex(*(volatile DWORD *)(uintptr_t)(frame-16u+i*4u)); say(" ");
+                }
+                say("\\n");
+            }
         }
+        say("SEH: entering frame handler\\n");
         int disposition=fn(rec,f,ctx,0);
         say(" disposition="); say_hex((DWORD)disposition); say("\\n");
         if (disposition==LUMEN_EXCEPTION_CONTINUE_EXECUTION) {
