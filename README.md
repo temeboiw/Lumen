@@ -65,7 +65,10 @@ The system-information program uses ANSI true-colour escape sequences to render 
 | `kernel/arch.c` | x86-64 architecture and interrupt/context-switch support. |
 | `kernel/mem.c` | Physical page allocation and virtual-memory management. |
 | `kernel/proc.c` | Process creation, scheduling, blocking, waiting, and cleanup paths. |
-| `kernel/syscall.c` | User-to-kernel system-call dispatch. |
+| `kernel/syscall.c` | Native x64 and x86 compatibility-mode system-call dispatch. |
+| `kernel/wow64.c` | PE32 inspection and preferred-base mapping for x86 compatibility processes. |
+| `include/wow64.h` | Width-correct PE32 image structures and SysWOW64 mapper interface. |
+| `syswow/` | SysWOW64 execution architecture, implemented scope, and remaining Win32 runtime work. |
 | `kernel/ramfs.c` | Writable RAM-backed filesystem implementation. |
 | `kernel/kmain.c` | Kernel system initialization and initial system-process startup. |
 | `hal/` | Hardware abstraction layer implementation and exports. |
@@ -103,6 +106,7 @@ The kernel is built as `ntoskrnl.exe`. The current initialization path includes:
 
 - GDT, TSS, and IDT setup.
 - x86-64 `SYSCALL/SYSRET` entry support.
+- A 32-bit compatibility-mode GDT pair and DPL3 `int 0x80` entry for x86 processes.
 - NX enablement and ring 0/ring 3 execution separation.
 - Four-level paging and higher-half kernel mappings.
 - Physical page allocation using a memory bitmap.
@@ -222,7 +226,7 @@ Lumen is an early-stage operating system. The repository provides a bootable-sys
 Known scope limitations visible in the current source include:
 
 - The filesystem is RAM-backed, not persistent disk storage.
-- The user-mode PE32+ loader supports only its documented import subset; the separate SysWOW64 PE32 inspector currently identifies x86 images but does not execute them.
+- The SysWOW64 path can map import-free PE32 images at their preferred base and start them in x86 compatibility mode with Lumen's `int 0x80` syscall ABI. It does not yet load 32-bit Windows DLLs or provide Win32 APIs, so ordinary Windows installers such as `setup.exe` remain unsupported.
 - The driver set is small; the repository currently contains the i8042 PS/2 driver.
 - Hardware support is limited to the devices and platform services implemented in the source.
 - The process model is present, but a full multi-threading and mature synchronization subsystem is not established by the current source.
@@ -236,7 +240,7 @@ The most valuable next engineering milestones are foundational:
 
 1. Strengthen virtual-memory permission enforcement and process isolation.
 2. Add a persistent storage path and a clearly defined filesystem/VFS layer.
-3. Complete the SysWOW64 execution bridge and PE32 loader, then extend PE32+ loading with safe import resolution and DLL dependency handling.
+3. Complete the SysWOW64 PE32 relocation engine, 32-bit DLL loader, WOW64 runtime, and required Win32 API exports; then extend PE32+ loading with safe import resolution and DLL dependency handling.
 4. Expand PCI/ACPI hardware discovery and the driver framework.
 5. Mature process/thread management, synchronization, and lifecycle handling.
 
