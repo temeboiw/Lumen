@@ -671,18 +671,159 @@ EXPORT BOOL FreeLibrary(HANDLE mod) {
     g_last_error = ERROR_INVALID_HANDLE; return 0;
 }
 
-/* ---- exceptions: not supported; fail loudly instead of continuing in an undefined state ---- */
+/* ---- x86 structured exception handling ----
+ * The PE32 TEB begins with the NT_TIB.ExceptionList pointer. Frames are the
+ * classic { Previous, Handler } records and handlers use the x86 stdcall ABI.
+ * This implements synchronous RaiseException dispatch and frame unwinding;
+ * hardware faults still enter through the kernel trap path. */
+typedef struct {
+    DWORD code, flags, nested_record, address, parameter_count;
+    uintptr_t information[15];
+} LUMEN_EXCEPTION_RECORD;
+
+typedef struct {
+    DWORD flags;
+    DWORD debug[6];
+    uint8_t float_save[112];
+    DWORD seg_gs, seg_fs, seg_es, seg_ds;
+    DWORD edi, esi, ebx, edx, ecx, eax, ebp, eip, seg_cs, eflags, esp, seg_ss;
+    uint8_t extended[512];
+} LUMEN_X86_CONTEXT;
+
+typedef struct { DWORD record, handler; } LUMEN_SEH_FRAME;
+typedef int (__attribute__((stdcall)) *LUMEN_SEH_HANDLER)(
+    LUMEN_EXCEPTION_RECORD *, LUMEN_SEH_FRAME *, LUMEN_X86_CONTEXT *, void *);
+typedef LONG (__attribute__((stdcall)) *LUMEN_FILTER)(void *);
+
+#define LUMEN_EXCEPTION_NONCONTINUABLE 0x1u
+#define LUMEN_EXCEPTION_UNWINDING      0x2u
+#define LUMEN_EXCEPTION_EXIT_UNWIND    0x4u
+#define LUMEN_EXCEPTION_NESTED_CALL    0x10u
+#define LUMEN_EXCEPTION_TARGET_UNWIND  0x20u
+#define LUMEN_EXCEPTION_CONTINUE_EXECUTION (-1)
+#define LUMEN_EXCEPTION_CONTINUE_SEARCH 0
+#define LUMEN_EXCEPTION_EXECUTE_HANDLER 1
+#define LUMEN_EXCEPTION_MAX_FRAMES 128u
+
 static void *g_unhandled_filter;
-EXPORT void *SetUnhandledExceptionFilter(void *f) { void *old = g_unhandled_filter; g_unhandled_filter = f; return old; }
-EXPORT LONG UnhandledExceptionFilter(void *info) { (void)info; return 1; }                  /* EXCEPTION_EXECUTE_HANDLER */
-EXPORT __attribute__((noreturn)) void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t *args) {
-    (void)flags; (void)nargs; (void)args;
-    say("RaiseException: exception "); say_hex(code); say(" raised; structured exception handling is not supported, terminating\n");
-    ExitProcess(code);
+
+#if defined(__i386__)
+static DWORD x86_fs_dword(DWORD off) {
+    DWORD v;
+    __asm__ volatile("movl %%fs:(%1),%0" : "=r"(v) : "r"(off));
+    return v;
 }
-EXPORT __attribute__((noreturn)) void RtlUnwind(void *frame, void *target, void *rec, void *ret) {
-    (void)frame; (void)target; (void)rec; (void)ret;
-    say("RtlUnwind: stack unwinding is not supported, terminating\n");
+
+static void x86_capture_context(LUMEN_X86_CONTEXT *c) {
+    DWORD sp, flags, cs, ss, ds, es, fs, gs;
+    memset(c, 0, sizeof *c);
+    c->flags = 0x00010007u; /* CONTEXT_i386 | CONTROL | INTEGER | SEGMENTS */
+    __asm__ volatile("movl %%esp,%0" : "=r"(sp));
+    __asm__ volatile("pushfl; popl %0" : "=r"(flags));
+    __asm__ volatile("movw %%cs,%0" : "=r"(cs));
+    __asm__ volatile("movw %%ss,%0" : "=r"(ss));
+    __asm__ volatile("movw %%ds,%0" : "=r"(ds));
+    __asm__ volatile("movw %%es,%0" : "=r"(es));
+    __asm__ volatile("movw %%fs,%0" : "=r"(fs));
+    __asm__ volatile("movw %%gs,%0" : "=r"(gs));
+    c->edi=(DWORD)__builtin_frame_address(0); /* preserved frame anchor; other volatile regs are sampled below */
+    __asm__ volatile("movl %%edi,%0; movl %%esi,%1; movl %%ebx,%2; movl %%edx,%3; movl %%ecx,%4; movl %%eax,%5"
+        : "=m"(c->edi), "=m"(c->esi), "=m"(c->ebx), "=m"(c->edx), "=m"(c->ecx), "=m"(c->eax) :: "memory");
+    c->ebp=(DWORD)__builtin_frame_address(0);
+    c->eip=(DWORD)(uintptr_t)__builtin_return_address(0);
+    c->esp=sp + 4u + 16u; /* return address plus RaiseException's four stdcall arguments */
+    c->seg_cs=cs; c->seg_ss=ss; c->seg_ds=ds; c->seg_es=es; c->seg_fs=fs; c->seg_gs=gs;
+    c->eflags=flags;
+}
+
+static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT *ctx) {
+    DWORD frame=x86_fs_dword(0), stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
+    DWORD previous=0;
+    for (DWORD depth=0; depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
+        if (frame==0xFFFFFFFFu) break;
+        if ((frame & 3u) || frame<stack_limit || frame>stack_base-8u || frame<=previous) break;
+        LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
+        DWORD next=f->record, handler=f->handler;
+        if (!handler || (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u))) break;
+        LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
+        int disposition=fn(rec,f,ctx,0);
+        if (disposition==LUMEN_EXCEPTION_CONTINUE_EXECUTION) {
+            if (rec->flags & LUMEN_EXCEPTION_NONCONTINUABLE) return 0;
+            return 1;
+        }
+        if (disposition!=LUMEN_EXCEPTION_CONTINUE_SEARCH &&
+            disposition!=1 && disposition!=2) break;
+        previous=frame;
+        frame=next;
+    }
+    return 0;
+}
+#endif
+
+EXPORT void *SetUnhandledExceptionFilter(void *f) {
+    void *old=g_unhandled_filter; g_unhandled_filter=f; return old;
+}
+EXPORT LONG UnhandledExceptionFilter(void *info) {
+    if (g_unhandled_filter) return ((LUMEN_FILTER)g_unhandled_filter)(info);
+    return LUMEN_EXCEPTION_EXECUTE_HANDLER;
+}
+
+EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t *args) {
+#if defined(__i386__)
+    LUMEN_EXCEPTION_RECORD rec;
+    LUMEN_X86_CONTEXT ctx;
+    struct { void *record; void *context; } pointers;
+    memset(&rec,0,sizeof rec);
+    rec.code=code; rec.flags=flags; rec.address=(DWORD)(uintptr_t)__builtin_return_address(0);
+    if (nargs>15) nargs=15;
+    rec.parameter_count=nargs;
+    for (DWORD i=0;i<nargs;i++) rec.information[i]=args?args[i]:0;
+    x86_capture_context(&ctx);
+    pointers.record=&rec; pointers.context=&ctx;
+    if (x86_dispatch_exception(&rec,&ctx)) return;
+    LONG result=UnhandledExceptionFilter(&pointers);
+    if (result==LUMEN_EXCEPTION_CONTINUE_EXECUTION && !(flags&LUMEN_EXCEPTION_NONCONTINUABLE)) return;
+    say("RaiseException: unhandled exception "); say_hex(code); say("; terminating process\n");
+    ExitProcess(code);
+#else
+    (void)flags; (void)nargs; (void)args;
+    say("RaiseException: exception "); say_hex(code); say(" raised; no x64 dispatcher is installed\n");
+    ExitProcess(code);
+#endif
+}
+
+EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame, void *target_ip,
+                                                 void *exception_record, void *return_value) {
+#if defined(__i386__)
+    DWORD frame=x86_fs_dword(0), target=(DWORD)(uintptr_t)target_frame;
+    LUMEN_EXCEPTION_RECORD local_rec;
+    LUMEN_X86_CONTEXT ctx;
+    LUMEN_EXCEPTION_RECORD *rec=(LUMEN_EXCEPTION_RECORD *)exception_record;
+    if (!rec) {
+        memset(&local_rec,0,sizeof local_rec);
+        local_rec.code=0xC0000026u;
+        rec=&local_rec;
+    }
+    rec->flags |= LUMEN_EXCEPTION_UNWINDING;
+    x86_capture_context(&ctx);
+    for (DWORD depth=0; frame!=0xFFFFFFFFu && depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
+        if ((frame&3u) || frame<ctx.esp-0x100000u || frame>0x7FFFF000u-8u) break;
+        LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
+        DWORD next=f->record, handler=f->handler;
+        if (handler) ((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
+        if (frame==target) {
+            __asm__ volatile("movl %0,%%fs:0" :: "r"(next) : "memory");
+            /* The target frame owns the landing pad. Restore its stack and
+               transfer to TargetIp with the caller-supplied return value. */
+            __asm__ volatile("movl %0,%%esp; movl %1,%%eax; jmp *%2"
+                :: "r"(target), "r"((DWORD)(uintptr_t)return_value), "r"(target_ip) : "eax","memory");
+            __builtin_unreachable();
+        }
+        if (next==0xFFFFFFFFu || next<=frame) break;
+        frame=next;
+    }
+#endif
+    say("RtlUnwind: invalid or unreachable target frame; terminating process\n");
     ExitProcess(0xC0000026u);
 }
 
