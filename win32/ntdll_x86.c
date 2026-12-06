@@ -8,12 +8,13 @@
 typedef uint32_t ULONG, DWORD, BOOL, NTSTATUS, HANDLE, SIZE_T;
 typedef uint16_t WCHAR, WORD;
 typedef struct { WORD Length, MaximumLength; uint32_t Buffer; } UNICODE_STRING;
-typedef struct { uint32_t Length; uint8_t Data[64]; } PROCESS_BASIC_INFORMATION;
+typedef struct { NTSTATUS ExitStatus; uint32_t PebBaseAddress, AffinityMask; int32_t BasePriority; uint32_t UniqueProcessId, InheritedFromUniqueProcessId; } PROCESS_BASIC_INFORMATION;
 #define EXPORT __declspec(dllexport) __attribute__((stdcall))
 #define STATUS_SUCCESS 0
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002u)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000Du)
 #define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004u)
+#define STATUS_TIMEOUT ((NTSTATUS)0x00000102u)
 
 static int32_t sc(uint32_t n, uint32_t a, uint32_t b, uint32_t c) {
     uint32_t r;
@@ -49,8 +50,9 @@ EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULO
     (void)process;
     if(cls==0){
         if(!out||len<sizeof(PROCESS_BASIC_INFORMATION))return STATUS_INFO_LENGTH_MISMATCH;
-        zero(out,sizeof(PROCESS_BASIC_INFORMATION));((PROCESS_BASIC_INFORMATION*)out)->Length=sizeof(PROCESS_BASIC_INFORMATION);
-        uint32_t p=peb();copy((uint8_t*)out+4,&p,4);if(retlen)*retlen=sizeof(PROCESS_BASIC_INFORMATION);return STATUS_SUCCESS;
+        zero(out,sizeof(PROCESS_BASIC_INFORMATION));((PROCESS_BASIC_INFORMATION*)out)->PebBaseAddress=peb();
+        ((PROCESS_BASIC_INFORMATION*)out)->UniqueProcessId=(uint32_t)sc(SYS_GETPID,0,0,0);
+        if(retlen)*retlen=sizeof(PROCESS_BASIC_INFORMATION);return STATUS_SUCCESS;
     }
     return STATUS_NOT_IMPLEMENTED;
 }
