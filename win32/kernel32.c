@@ -23,12 +23,16 @@ typedef uint32_t DWORD;
 typedef int32_t LONG;
 typedef int BOOL;
 typedef void *LPVOID;
-typedef uint64_t SIZE_T;
+typedef uintptr_t SIZE_T;
 typedef uint64_t ULONGLONG;
 typedef uint16_t WCHAR;
 typedef uint16_t WORD;
 typedef uint8_t BYTE;
+#if defined(__i386__)
+#define EXPORT __declspec(dllexport) __attribute__((stdcall))
+#else
 #define EXPORT __declspec(dllexport)
+#endif
 
 #define ERROR_INVALID_FUNCTION 1
 #define ERROR_FILE_NOT_FOUND 2
@@ -48,9 +52,15 @@ extern char __ImageBase;                                   /* this DLL's own bas
 #define SELF_BASE ((uintptr_t)&__ImageBase)
 
 static long long sc(long long n, long long a, long long b, long long c) {
+#if defined(__i386__)
+    uint32_t r;
+    __asm__ volatile("int $0x80" : "=a"(r) : "a"((uint32_t)n), "b"((uint32_t)a), "c"((uint32_t)b), "d"((uint32_t)c) : "memory", "cc");
+    return (int32_t)r;
+#else
     long long r;
     __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
     return r;
+#endif
 }
 
 /* ---- memory primitives (no C library; rep-string asm so the optimizer cannot turn them into calls to themselves) ---- */
