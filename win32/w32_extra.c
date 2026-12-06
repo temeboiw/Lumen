@@ -371,6 +371,8 @@ EXPORT HRESULT CoInitializeSecurity(void *sd, LONG nauth, void *authsvc, void *r
 
 #ifdef BUILD_OLEAUT32
 /* ======================================================================== oleaut32 ======================================================================== */
+/* Clang emits this MSVC-compatible marker when the DLL uses floating-point code. */
+int _fltused = 0;
 typedef WCHAR *BSTR;
 EXPORT BSTR SysAllocStringLen(const WCHAR *s, unsigned len) {                   /* ordinal 4 */
     if (len > 0x3FFFFFF0u) return 0;
