@@ -487,6 +487,15 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
     uint32_t block = wow_choose_base(cr3, 0x10000000u, alloc_size);
     if (!block || wow_map_pages(cr3, block, total, PTE_U | PTE_W | PTE_NX)) return -1;
     if (raw_size && wow_tls_copy(cr3, block, td.start, raw_size)) return -1;
+    uint32_t src0 = 0, src1 = 0, dst0 = 0, dst1 = 0;
+    if (raw_size >= 8) {
+        if (wow_read_user(cr3, td.start, &src0, 4) ||
+            wow_read_user(cr3, td.start + 4, &src1, 4) ||
+            wow_read_user(cr3, block, &dst0, 4) ||
+            wow_read_user(cr3, block + 4, &dst1, 4)) return -1;
+        DbgPrint("WOWTLS COPY src=%08x:%08x dst=%08x:%08x raw=%u start=%08x block=%08x\\n",
+                 src1, src0, dst1, dst0, raw_size, td.start, block);
+    }
     uint32_t index = wow_tls_next_index++;
     if (wow_write_user(cr3, td.index, &index, sizeof index) ||
         wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &block, sizeof block)) return -1;
