@@ -178,9 +178,10 @@ The main script:
 
 1. Compiles the UEFI boot manager for `x86_64-unknown-windows`.
 2. Runs `build_kernel.sh` to build kernel-mode images and the driver.
-3. Compiles the user-mode programs using the x86-64 Windows target and links them as PE executables.
-4. Generates boot configuration files under `build/config/`.
-5. Calls `tools/mkiso.sh` to construct the bootable ISO.
+3. Compiles the x64 user-mode programs and Win32 DLLs.
+4. Builds separate I386 SysWOW64 `ntdll.dll`, `kernel32.dll`, `advapi32.dll`, and `user32.dll` images.
+5. Generates boot configuration files and stages x86 DLLs under `C:\\Windows\\SysWOW64`.
+6. Calls `tools/mkiso.sh` to construct the bootable ISO.
 
 A successful build produces:
 
