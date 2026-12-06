@@ -660,7 +660,14 @@ EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
 }
 EXPORT HANDLE LoadLibraryW(const WCHAR *name) { return module_by_name(name); }
 EXPORT HANDLE LoadLibraryExW(const WCHAR *name, HANDLE file, DWORD flags) { (void)file; (void)flags; return module_by_name(name); }
-EXPORT BOOL FreeLibrary(HANDLE mod) { if (mod == (HANDLE)EXE_BASE || mod == (HANDLE)SELF_BASE) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }
+EXPORT BOOL FreeLibrary(HANDLE mod) {
+#if defined(__i386__)
+    if(wow_module_valid((uint32_t)(uintptr_t)mod,0))return 1;
+#else
+    if (mod == (HANDLE)EXE_BASE || mod == (HANDLE)SELF_BASE) return 1;
+#endif
+    g_last_error = ERROR_INVALID_HANDLE; return 0;
+}
 
 /* ---- exceptions: not supported; fail loudly instead of continuing in an undefined state ---- */
 static void *g_unhandled_filter;
