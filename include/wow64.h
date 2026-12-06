@@ -100,4 +100,5 @@ int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
                   const wow64_image_info_t *info, uint64_t *entry);
 int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
                      const wow64_image_info_t *info, uint64_t *entry,
+                     const char *image_path, const char *command_line,
                      uint64_t *peb_out, uint64_t *teb_out);
