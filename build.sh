@@ -47,6 +47,21 @@ for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x18
   $CLANG $UF -DBUILD_$up -c win32/w32_extra.c -o $B/win32/$n.o
   $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /def:win32/$n.def /out:$B/win32/$n.dll /implib:$B/win32/$n.lib $B/win32/$n.o
 done
+# 3d. SysWOW64 x86 DLLs: separate I386 PE32 images.
+echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / user32"
+mkdir -p $B/syswow
+WF="-target i686-unknown-windows -ffreestanding -fno-stack-protector -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
+$CLANG $WF -c win32/kernel32.c -o $B/syswow/kernel32.o
+$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x60000000 /fixed /dynamicbase:no /kill-at /def:win32/kernel32.def /out:$B/syswow/kernel32.dll $B/syswow/kernel32.o
+for d in advapi32:0x61000000 user32:0x62000000; do
+  n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
+  $CLANG $WF -DBUILD_$up -c win32/w32_extra.c -o $B/syswow/$n.o
+  $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:win32/$n.def /out:$B/syswow/$n.dll $B/syswow/$n.o
+done
+$LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
+$LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib /out:$B/syswow/advapi32.lib >/dev/null
+$LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
+
 $LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_ord.lib >/dev/null
 $CLANG $UF -c user/w32adv.c -o $B/win32/w32adv.o
 $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w32adv.exe $B/win32/w32adv.o $B/win32/kernel32.lib $B/win32/advapi32.lib $B/win32/ole32.lib $B/win32/user32.lib $B/win32/oleaut32_ord.lib
@@ -87,6 +102,9 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\ole32.dll
 \Windows\System32\oleaut32.dll
 \Windows\System32\user32.dll
+\Windows\SysWOW64\kernel32.dll
+\Windows\SysWOW64\advapi32.dll
+\Windows\SysWOW64\user32.dll
 \Windows\System32\w32adv.exe
 \Windows\System32\w32hello.exe
 \Windows\System32\w32crt.exe
