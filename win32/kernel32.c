@@ -754,10 +754,11 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
         say("SEH: frame="); say_hex(frame); say(" handler="); say_hex(handler);
         say(" bytes=");
         const volatile uint8_t *hb=(const volatile uint8_t *)(uintptr_t)handler;
-        for (DWORD bi=0; bi<16; bi++) {
-            static const char hx[]="0123456789ABCDEF";
-            char pair[2]={hx[hb[bi]>>4],hx[hb[bi]&15]};
-            out_bytes(pair,2);
+        for (DWORD bi=0; bi<32; bi++) { say_hex(hb[bi]); say(" "); }
+        say("\nSEH: frame words:");
+        for (int32_t off=-16; off<=32; off+=4) {
+            DWORD word=*(volatile DWORD *)(uintptr_t)(frame+(DWORD)off);
+            say(" ["); say_hex((DWORD)off); say("]="); say_hex(word);
         }
         say("\nSEH: record flags="); say_hex(rec->flags);
         say(" params="); say_hex(rec->parameter_count);
