@@ -602,6 +602,7 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     p.image_base=(uint32_t)(*entry-info->entry_rva); p.ldr=ldr;
     p.process_parameters=params; p.process_heap=heap;
     wow_teb_min_t t; memset(&t,0,sizeof t);
+    t.exception_list=0xFFFFFFFFu; /* NT_TIB.ExceptionList: end of the x86 SEH chain */
     t.stack_base=(uint32_t)USER_STACK_TOP;
     t.stack_limit=(uint32_t)(USER_STACK_TOP-USER_STACK_PAGES*WOW_PAGE);
     t.self=teb; t.tls_pointer=WOW_TLS_VECTOR; t.process_environment_block=peb;
