@@ -430,13 +430,13 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     uint32_t peb=0x7FFE0000u, teb=0x7FFD0000u, params=0x7FFC0000u;
     uint32_t strings=0x7FFB0000u, ldr=0x7FF90000u, entries=0x7FF91000u, heap=0x7FF80000u;
     if(!wow_base_free(cr3,peb,0x1000)||!wow_base_free(cr3,teb,0x1000)||
-       !wow_base_free(cr3,params,0x1000)||!wow_base_free(cr3,strings,0x4000)||
+       !wow_base_free(cr3,params,0x1000)||!wow_base_free(cr3,strings,0x8000)||
        !wow_base_free(cr3,ldr,0x1000)||!wow_base_free(cr3,entries,0x1000)||
        !wow_base_free(cr3,heap,0x10000)) return -4;
     if(wow_map_pages(cr3,peb,0x1000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,teb,0x1000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,params,0x1000,PTE_U|PTE_W|PTE_NX)||
-       wow_map_pages(cr3,strings,0x4000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,strings,0x8000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,ldr,0x1000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,entries,0x1000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,heap,0x10000,PTE_U|PTE_W|PTE_NX)) return -4;
@@ -451,20 +451,26 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
 
     wow_process_parameters_t pp; memset(&pp,0,sizeof pp);
     pp.maximum_length=sizeof pp; pp.length=sizeof pp;
+    pp.stdin_handle=3; pp.stdout_handle=7; pp.stderr_handle=11;
     uint32_t image_string=strings, cmd_string=strings+0x800;
+    uint32_t cwd_string=strings+0x1000, dllpath_string=strings+0x1400;
     uint32_t image_chars=wow_ascii_to_utf16(image_string,image_path,512);
     uint32_t cmd_chars=wow_ascii_to_utf16(cmd_string,command_line,1024);
-    if(!image_chars||!cmd_chars)return -4;
+    uint32_t cwd_chars=wow_ascii_to_utf16(cwd_string,"C:\\\\Windows\\\\System32",256);
+    uint32_t dll_chars=wow_ascii_to_utf16(dllpath_string,"C:\\\\Windows\\\\SysWOW64",256);
+    if(!image_chars||!cmd_chars||!cwd_chars||!dll_chars)return -4;
+    pp.current_directory.length=(uint16_t)(cwd_chars*2); pp.current_directory.max_length=(uint16_t)((cwd_chars+1)*2); pp.current_directory.buffer=cwd_string;
+    pp.dll_path.length=(uint16_t)(dll_chars*2); pp.dll_path.max_length=(uint16_t)((dll_chars+1)*2); pp.dll_path.buffer=dllpath_string;
     pp.image_path.length=(uint16_t)(image_chars*2); pp.image_path.max_length=(uint16_t)((image_chars+1)*2); pp.image_path.buffer=image_string;
     pp.command_line.length=(uint16_t)(cmd_chars*2); pp.command_line.max_length=(uint16_t)((cmd_chars+1)*2); pp.command_line.buffer=cmd_string;
-    pp.environment=strings+0x3000; /* empty double-NUL environment */
+    pp.environment=strings+0x7000; /* empty double-NUL environment */
     uint32_t env[2]={0,0}; if(wow_write_user(cr3,pp.environment,env,sizeof env))return -4;
 
     /* PEB loader lists expose the EXE and every recursively mapped x86 DLL. */
     wow_ldr_data_t ld; memset(&ld,0,sizeof ld); ld.length=sizeof ld; ld.initialized=1;
     uint32_t modules=1+(uint32_t)wow_dll_count;
     if(modules>WOW_DLL_MAX+1) return -4;
-    uint32_t name_cursor=strings+0x1000;
+    uint32_t name_cursor=strings+0x2000;
     const char *exe_name=image_path?image_path:"C:\\Windows\\System32\\program.exe";
     for(uint32_t i=0;i<modules;i++){
         wow_ldr_entry_t e; memset(&e,0,sizeof e);
