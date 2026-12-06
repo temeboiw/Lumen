@@ -66,9 +66,12 @@ The system-information program uses ANSI true-colour escape sequences to render 
 | `kernel/mem.c` | Physical page allocation and virtual-memory management. |
 | `kernel/proc.c` | Process creation, scheduling, blocking, waiting, and cleanup paths. |
 | `kernel/syscall.c` | Native x64 and x86 compatibility-mode system-call dispatch. |
-| `kernel/wow64.c` | PE32 inspection and preferred-base mapping for x86 compatibility processes. |
+| `kernel/wow64.c` | PE32 mapping, HIGHLOW relocations, recursive x86 DLL imports, export forwarding, and PEB/TEB initialization. |
 | `include/wow64.h` | Width-correct PE32 image structures and SysWOW64 mapper interface. |
-| `syswow/` | SysWOW64 execution architecture, implemented scope, and remaining Win32 runtime work. |
+| `syswow/` | SysWOW64 implementation scope, architecture, and compatibility limitations. |
+| `win32/ntdll_x86.c` | Minimal I386 ntdll compatibility runtime. |
+| `win32/kernel32.c` | Native x64 kernel32 source plus I386 stdcall/int 0x80 build path. |
+| `win32/w32_extra.c` | advapi32/user32 source with I386 stdcall/int 0x80 build path. |
 | `kernel/ramfs.c` | Writable RAM-backed filesystem implementation. |
 | `kernel/kmain.c` | Kernel system initialization and initial system-process startup. |
 | `hal/` | Hardware abstraction layer implementation and exports. |
@@ -226,7 +229,7 @@ Lumen is an early-stage operating system. The repository provides a bootable-sys
 Known scope limitations visible in the current source include:
 
 - The filesystem is RAM-backed, not persistent disk storage.
-- The SysWOW64 path can map import-free PE32 images at their preferred base and start them in x86 compatibility mode with Lumen's `int 0x80` syscall ABI. It does not yet load 32-bit Windows DLLs or provide Win32 APIs, so ordinary Windows installers such as `setup.exe` remain unsupported.
+- SysWOW64 now has a PE32 mapper with HIGHLOW relocation support, recursive static-import DLL loading, export forwarding, I386 `ntdll.dll` / `kernel32.dll` / `advapi32.dll` / `user32.dll` build targets, and minimal PEB/TEB/process-parameter setup. This is a limited compatibility runtime: dynamic `LdrLoadDll`, TLS callbacks, `DllMain`, structured exception handling, broad Windows API coverage, and several common installer DLLs are still missing. Do not assume arbitrary installers such as `setup.exe` will run.
 - The driver set is small; the repository currently contains the i8042 PS/2 driver.
 - Hardware support is limited to the devices and platform services implemented in the source.
 - The process model is present, but a full multi-threading and mature synchronization subsystem is not established by the current source.
@@ -240,7 +243,7 @@ The most valuable next engineering milestones are foundational:
 
 1. Strengthen virtual-memory permission enforcement and process isolation.
 2. Add a persistent storage path and a clearly defined filesystem/VFS layer.
-3. Complete the SysWOW64 PE32 relocation engine, 32-bit DLL loader, WOW64 runtime, and required Win32 API exports; then extend PE32+ loading with safe import resolution and DLL dependency handling.
+3. Complete SysWOW64 dynamic DLL loading, TLS and DLL initialization, exception handling, and the wider Win32 API surface; then extend PE32+ loading with safe import resolution and DLL dependency handling.
 4. Expand PCI/ACPI hardware discovery and the driver framework.
 5. Mature process/thread management, synchronization, and lifecycle handling.
 
