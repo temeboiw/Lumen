@@ -419,8 +419,25 @@ EXPORT BOOL IsProcessorFeaturePresent(DWORD f) {
     default: return 0;                                           /* incl. 23 (__fastfail): callers then fall back to a breakpoint */
     }
 }
+#if defined(__i386__)
+static uint32_t wow_peb(void) { uint32_t p; __asm__ volatile("movl %%fs:0x30,%0" : "=r"(p)); return p; }
+static uint32_t wow_params(void) { uint32_t p=wow_peb(), q=0; if(p) memcpy(&q,(const void *)(uintptr_t)(p+0x10),4); return q; }
+static const WCHAR *wow_unicode_buffer(uint32_t offset) {
+    uint32_t p=wow_params(), b=0;
+    if(p) memcpy(&b,(const void *)(uintptr_t)(p+offset+4),4);
+    return (const WCHAR *)(uintptr_t)b;
+}
+EXPORT const char *GetCommandLineA(void) {
+    static char out[2048]; const WCHAR *w=wow_unicode_buffer(0x40);
+    if(!w){out[0]=0;return out;}
+    int n=WideCharToMultiByte(65001,0,w,-1,out,sizeof out,0,0);
+    if(n<=0)out[0]=0; return out;
+}
+EXPORT const WCHAR *GetCommandLineW(void) { const WCHAR *w=wow_unicode_buffer(0x40); return w?w:u""; }
+#else
 EXPORT const char *GetCommandLineA(void) { return "lumen-win32-program"; }
-EXPORT const WCHAR *GetCommandLineW(void) { return u"lumen-win32-program"; }                /* the kernel does not pass a command line yet */
+EXPORT const WCHAR *GetCommandLineW(void) { return u"lumen-win32-program"; }
+#endif
 static const WCHAR empty_env[2] = {0, 0};
 EXPORT const WCHAR *GetEnvironmentStringsW(void) { return empty_env; }                      /* an empty environment block */
 EXPORT BOOL FreeEnvironmentStringsW(const WCHAR *p) { (void)p; return 1; }
@@ -433,11 +450,16 @@ EXPORT DWORD ExpandEnvironmentStringsW(const WCHAR *src, WCHAR *dst, DWORD size)
 typedef struct { DWORD cb; BYTE rest[100]; } STARTUPINFOW;                                 /* 104 bytes on x64 */
 EXPORT void GetStartupInfoW(STARTUPINFOW *si) { memset(si, 0, sizeof *si); si->cb = sizeof *si; }
 
-typedef struct { WORD arch, reserved; DWORD page; uint64_t min_addr, max_addr, mask; DWORD nproc, type, gran; WORD level, rev; } SYSINFO;
+typedef struct { WORD arch, reserved; DWORD page; uintptr_t min_addr, max_addr, mask; DWORD nproc, type, gran; WORD level, rev; } SYSINFO;
 EXPORT void GetSystemInfo(SYSINFO *si) {
     memset(si, 0, sizeof *si);
-    si->arch = 9; si->page = 4096; si->min_addr = 0x10000; si->max_addr = 0x7FFFFFFEFFFFULL; si->mask = 1;
-    si->nproc = 1; si->type = 8664; si->gran = 65536; si->level = 6;
+#if defined(__i386__)
+    si->arch = 0; si->max_addr = 0x7FFEFFFFu; si->type = 586;
+#else
+    si->arch = 9; si->max_addr = 0x7FFFFFFEFFFFULL; si->type = 8664;
+#endif
+    si->page = 4096; si->min_addr = 0x10000; si->mask = 1;
+    si->nproc = 1; si->gran = 65536; si->level = 6;
 }
 typedef struct { DWORD size, major, minor, build, platform; WCHAR csd[128]; } OSVERSIONINFOW;
 EXPORT BOOL GetVersionExW(OSVERSIONINFOW *v) {
@@ -481,7 +503,11 @@ static const uint8_t *pe_nt(uintptr_t base) {
 static void *pe_export(uintptr_t base, const char *name) {
     const uint8_t *nt = pe_nt(base), *b = (const uint8_t *)base;
     if (!nt) return 0;
+#if defined(__i386__)
+    uint32_t erva = *(const uint32_t *)(nt + 24 + 96), esz = *(const uint32_t *)(nt + 24 + 100);
+#else
     uint32_t erva = *(const uint32_t *)(nt + 24 + 112), esz = *(const uint32_t *)(nt + 24 + 116);
+#endif
     if (!erva) return 0;
     const uint8_t *e = b + erva;
     uint32_t nbase = *(const uint32_t *)(e + 16), nfun = *(const uint32_t *)(e + 20), nnam = *(const uint32_t *)(e + 24);
@@ -504,16 +530,55 @@ static int wide_eq_ascii_nocase(const WCHAR *w, const char *a) {
     for (; *a; a++, w++) { WCHAR c = *w; if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + 32); if (c != (WCHAR)*a) return 0; }
     return *w == 0;
 }
+#if defined(__i386__)
+static int wow_module_valid(uint32_t wanted, uint32_t *image_base) {
+    uint32_t peb=wow_peb(), ldr=0, head, node;
+    if(!peb) return 0;
+    memcpy(&ldr,(const void *)(uintptr_t)(peb+0x0C),4);
+    if(!ldr) return 0;
+    head=ldr+0x0C; memcpy(&node,(const void *)(uintptr_t)head,4);
+    for(uint32_t guard=0;node && node!=head && guard<32;guard++){
+        uint32_t base=0; memcpy(&base,(const void *)(uintptr_t)(node+0x18),4);
+        if(base==wanted){if(image_base)*image_base=base;return 1;}
+        memcpy(&node,(const void *)(uintptr_t)node,4);
+    }
+    return 0;
+}
+static HANDLE module_by_name(const WCHAR *n) {
+    uint32_t peb=wow_peb(), ldr=0, head, node, exe=0;
+    if(!peb)return 0;
+    if(!n){memcpy(&exe,(const void *)(uintptr_t)(peb+8),4);return (HANDLE)(uintptr_t)exe;}
+    memcpy(&ldr,(const void *)(uintptr_t)(peb+0x0C),4);
+    if(!ldr)return 0; head=ldr+0x0C; memcpy(&node,(const void *)(uintptr_t)head,4);
+    for(uint32_t guard=0;node && node!=head && guard<32;guard++){
+        uint32_t base=0, nameptr=0; uint16_t nlen=0;
+        memcpy(&base,(const void *)(uintptr_t)(node+0x18),4);
+        memcpy(&nlen,(const void *)(uintptr_t)(node+0x2C),2);
+        memcpy(&nameptr,(const void *)(uintptr_t)(node+0x30),4);
+        if(nameptr && nlen>=2 && nlen<128){
+            WCHAR tmp[64]; uint32_t chars=nlen/2; if(chars>63)chars=63;
+            memcpy(tmp,(const void *)(uintptr_t)nameptr,chars*2);tmp[chars]=0;
+            if(wide_eq_ascii_nocase(tmp,(const char *)"")){} /* keep comparison below width-safe */
+            int eq=1; const char *a=""; (void)a;
+            for(uint32_t i=0;i<chars;i++){WCHAR x=tmp[i],y=n[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y){eq=0;break;}}
+            if(eq && n[chars]==0)return (HANDLE)(uintptr_t)base;
+        }
+        memcpy(&node,(const void *)(uintptr_t)node,4);
+    }
+    g_last_error=ERROR_MOD_NOT_FOUND;return 0;
+}
+#else
 static HANDLE module_by_name(const WCHAR *n) {
     if (!n) return (HANDLE)EXE_BASE;
     if (wide_eq_ascii_nocase(n, "kernel32.dll") || wide_eq_ascii_nocase(n, "kernel32")) return (HANDLE)SELF_BASE;
     g_last_error = ERROR_MOD_NOT_FOUND;
     return 0;
 }
+#endif
 EXPORT HANDLE GetModuleHandleW(const WCHAR *name) { return module_by_name(name); }
 EXPORT HANDLE GetModuleHandleA(const char *name) {
     WCHAR w[64]; SIZE_T i;
-    if (!name) return (HANDLE)EXE_BASE;
+    if (!name) return module_by_name(0);
     for (i = 0; name[i] && i < 63; i++) w[i] = (BYTE)name[i];
     w[i] = 0;
     return module_by_name(w);
@@ -525,16 +590,35 @@ EXPORT BOOL GetModuleHandleExW(DWORD flags, const WCHAR *name, HANDLE *out) {
     *out = h;
     return h != 0;
 }
-static const char exe_path[] = "C:\\lumen\\program.exe";                                  /* fixed: the kernel does not pass the image path yet */
+static const char exe_path[] = "C:\\lumen\\program.exe";
+#if defined(__i386__)
+static const WCHAR *wow_image_path(void) { return wow_unicode_buffer(0x38); }
+#endif
 EXPORT DWORD GetModuleFileNameA(HANDLE mod, char *buf, DWORD size) {
+#if defined(__i386__)
+    if(mod && !wow_module_valid((uint32_t)(uintptr_t)mod,0)){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
+    const WCHAR *wp=wow_image_path(); if(!wp){g_last_error=ERROR_INVALID_PARAMETER;return 0;}
+    WCHAR tmp[512]; DWORD n16=0; while(wp[n16]&&n16<511){tmp[n16]=wp[n16];n16++;} tmp[n16]=0;
+    DWORD n=(DWORD)WideCharToMultiByte(65001,0,tmp,-1,0,0,0,0)-1;
+    if(!buf||!size){g_last_error=ERROR_INSUFFICIENT_BUFFER;return 0;}
+    if(size<=n){WideCharToMultiByte(65001,0,tmp,-1,buf,(int)size,0,0);g_last_error=ERROR_INSUFFICIENT_BUFFER;return size;}
+    return (DWORD)WideCharToMultiByte(65001,0,tmp,-1,buf,(int)size,0,0)-1;
+#else
     if (mod && mod != (HANDLE)EXE_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
     DWORD n = (DWORD)sizeof exe_path - 1;
     if (!buf || size == 0) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
     if (size <= n) { memcpy(buf, exe_path, size); buf[size - 1] = 0; g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
     memcpy(buf, exe_path, n + 1);
     return n;
+#endif
 }
 EXPORT DWORD GetModuleFileNameW(HANDLE mod, WCHAR *buf, DWORD size) {
+#if defined(__i386__)
+    if(mod && !wow_module_valid((uint32_t)(uintptr_t)mod,0)){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
+    const WCHAR *wp=wow_image_path(); if(!wp||!buf||!size){g_last_error=ERROR_INVALID_PARAMETER;return 0;}
+    DWORD n=0;while(wp[n]&&n<4095)n++;DWORD take=n<size-1?n:size-1;memcpy(buf,wp,take*2);buf[take]=0;
+    if(take<n)g_last_error=ERROR_INSUFFICIENT_BUFFER;return take;
+#else
     if (mod && mod != (HANDLE)EXE_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
     DWORD n = (DWORD)sizeof exe_path - 1;
     if (!buf || size == 0) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
@@ -543,14 +627,19 @@ EXPORT DWORD GetModuleFileNameW(HANDLE mod, WCHAR *buf, DWORD size) {
     buf[lim] = 0;
     if (size <= n) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
     return n;
+#endif
 }
 EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
-    if (mod != (HANDLE)EXE_BASE && mod != (HANDLE)SELF_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }    /* never walk an arbitrary pointer */
+#if defined(__i386__)
+    if(!mod || !wow_module_valid((uint32_t)(uintptr_t)mod,0)){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
+#else
+    if (mod != (HANDLE)EXE_BASE && mod != (HANDLE)SELF_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+#endif    /* never walk an arbitrary pointer */
     void *p = name ? pe_export((uintptr_t)mod, name) : 0;
     if (!p) g_last_error = ERROR_PROC_NOT_FOUND;
     return p;
 }
-EXPORT HANDLE LoadLibraryW(const WCHAR *name) { return module_by_name(name); }               /* only kernel32.dll, which is already loaded */
+EXPORT HANDLE LoadLibraryW(const WCHAR *name) { return module_by_name(name); }
 EXPORT HANDLE LoadLibraryExW(const WCHAR *name, HANDLE file, DWORD flags) { (void)file; (void)flags; return module_by_name(name); }
 EXPORT BOOL FreeLibrary(HANDLE mod) { if (mod == (HANDLE)EXE_BASE || mod == (HANDLE)SELF_BASE) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }
 
