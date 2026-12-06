@@ -119,12 +119,21 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
 EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     if(!rec)sc(SYS_EXIT,STATUS_INVALID_PARAMETER,0,0);
     X86_CONTEXT ctx;zero(&ctx,sizeof ctx);ctx.flags=0x00010007u;
-    __asm__ volatile("movl %%esp,%0":"=m"(ctx.esp));
-    __asm__ volatile("movl %%ebp,%0":"=m"(ctx.ebp));
-    ctx.eip=(DWORD)(uintptr_t)__builtin_return_address(0);
+    DWORD frame=(DWORD)(uintptr_t)__builtin_frame_address(0);
+    ctx.ebp=*(volatile DWORD *)(uintptr_t)frame;
+    ctx.eip=*(volatile DWORD *)(uintptr_t)(frame+4u);
+    ctx.esp=frame+8u; /* RtlRaiseException has one stdcall argument */
     __asm__ volatile("pushfl; popl %0":"=m"(ctx.eflags));
-    __asm__ volatile("movw %%cs,%0":"=r"(ctx.seg_cs));
-    __asm__ volatile("movw %%ss,%0":"=r"(ctx.seg_ss));
+    uint16_t cs,ss,ds,es,fs,gs;
+    __asm__ volatile("movw %%cs,%0":"=r"(cs));
+    __asm__ volatile("movw %%ss,%0":"=r"(ss));
+    __asm__ volatile("movw %%ds,%0":"=r"(ds));
+    __asm__ volatile("movw %%es,%0":"=r"(es));
+    __asm__ volatile("movw %%fs,%0":"=r"(fs));
+    __asm__ volatile("movw %%gs,%0":"=r"(gs));
+    ctx.seg_cs=cs;ctx.seg_ss=ss;ctx.seg_ds=ds;ctx.seg_es=es;ctx.seg_fs=fs;ctx.seg_gs=gs;
+    __asm__ volatile("movl %%edi,%0;movl %%esi,%1;movl %%ebx,%2;movl %%edx,%3;movl %%ecx,%4;movl %%eax,%5"
+        :"=m"(ctx.edi),"=m"(ctx.esi),"=m"(ctx.ebx),"=m"(ctx.edx),"=m"(ctx.ecx),"=m"(ctx.eax)::"memory");
     if(RtlDispatchException(rec,&ctx))return;
     sc(SYS_EXIT,rec->code,0,0);for(;;){}
 }
