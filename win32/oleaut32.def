@@ -1,9 +1,12 @@
 LIBRARY oleaut32.dll
 EXPORTS
+    SafeArrayCreate @15
+    SafeArrayDestroy @16
+    VarR4FromBool @76
+    SafeArrayGetVartype @77
     SysAllocString @2
     SysAllocStringLen @4
     SysFreeString @6
     SysStringLen @7
     VariantInit @8
     VariantClear @9
-    VarR4FromBool @77 NONAME
