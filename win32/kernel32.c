@@ -6,7 +6,7 @@
  * already mapped, and loud failure for exceptions.
  *
  * Deliberately NOT implemented yet (the import is simply absent, so a program needing it is refused by the loader):
- *   file/directory API, resources, FormatMessage, handles other than the console, threads, events, exception dispatch.
+ *   file/directory API, resources, FormatMessage, handles other than the console, threads, and events.
  *
  * Honest limitations, each one documented where it matters:
  *   - one thread only: locks never block, TLS/FLS are plain arrays, GetCurrentThreadId == process id
