@@ -385,11 +385,69 @@ EXPORT BSTR SysAllocStringLen(const WCHAR *s, unsigned len) {                   
 EXPORT BSTR SysAllocString(const WCHAR *s) { return s ? SysAllocStringLen(s, (unsigned)wlen(s)) : 0; }      /* ordinal 2 */
 EXPORT void SysFreeString(BSTR b) { (void)b; }                                  /* ordinal 6: the arena never reuses memory */
 EXPORT unsigned SysStringLen(BSTR b) { return b ? *(DWORD *)((uint8_t *)b - 4) / 2 : 0; }
-EXPORT HRESULT VarR4FromBool(int16_t value, float *out) { /* OLEAUT32 ordinal 77 */
+EXPORT HRESULT VarR4FromBool(int16_t value, float *out) { /* OLEAUT32 ordinal 76 */
     if (!out) return (HRESULT)0x80070057;
     *out = value ? -1.0f : 0.0f;
     return 0;
-}                   /* ordinal 7 */
+}
+typedef struct { DWORD cElements; LONG lLbound; } LUMEN_SAFEARRAYBOUND;
+typedef struct {
+    uint16_t cDims, fFeatures;
+    DWORD cbElements, cLocks;
+    void *pvData;
+    LUMEN_SAFEARRAYBOUND rgsabound[1];
+} LUMEN_SAFEARRAY;
+#define LUMEN_SA_MAGIC 0x53414645u
+static DWORD sa_element_size(uint16_t vt) {
+    switch (vt) {
+    case 16: case 17: case 18: return 1;                 /* I1/UI1/BOOL? */
+    case 2: case 3: case 11: return 2;                   /* I2/I4 handled below; VARIANT_BOOL */
+    case 4: return 4;                                    /* R4 */
+    case 5: case 7: case 6: case 20: case 21: return 8;  /* R8/DATE/CY/I8/UI8 */
+    case 8: return sizeof(void *);                       /* BSTR */
+    case 9: case 13: case 14: return sizeof(void *);     /* dispatch/unknown/decimal */
+    case 12: return sizeof(void *) == 4 ? 16 : 24;       /* VARIANT */
+    default: return 0;
+    }
+}
+EXPORT void *SafeArrayCreate(uint16_t vt, DWORD dims, const LUMEN_SAFEARRAYBOUND *bounds) { /* ordinal 15 */
+    if (!dims || dims > 8 || !bounds) return 0;
+    DWORD elem = sa_element_size(vt);
+    if (!elem) return 0;
+    uint64_t count = 1;
+    for (DWORD i = 0; i < dims; i++) {
+        if (bounds[i].cElements && count > 0xFFFFFFFFu / bounds[i].cElements) return 0;
+        count *= bounds[i].cElements;
+    }
+    if (count && elem > 0xFFFFFFFFu / count) return 0;
+    SIZE_T bytes = (SIZE_T)count * elem;
+    uint8_t *mem = xalloc(8 + sizeof(LUMEN_SAFEARRAY) + (SIZE_T)(dims - 1) * sizeof(LUMEN_SAFEARRAYBOUND));
+    if (!mem) return 0;
+    *(DWORD *)mem = LUMEN_SA_MAGIC;
+    *(uint16_t *)(mem + 4) = vt;
+    LUMEN_SAFEARRAY *sa = (LUMEN_SAFEARRAY *)(mem + 8);
+    sa->cDims = (uint16_t)dims;
+    sa->cbElements = elem;
+    for (DWORD i = 0; i < dims; i++) sa->rgsabound[i] = bounds[dims - 1 - i];
+    sa->pvData = bytes ? xalloc(bytes) : 0;
+    if (bytes && !sa->pvData) return 0;
+    return sa;
+}
+EXPORT HRESULT SafeArrayDestroy(void *array) { /* ordinal 16; arena-backed allocations are reclaimed with the process */
+    if (!array) return (HRESULT)0x80070057;
+    LUMEN_SAFEARRAY *sa = array;
+    if (sa->cDims == 0 || sa->cDims > 8 || !sa->cbElements) return (HRESULT)0x8007000D;
+    sa->pvData = 0;
+    sa->cDims = 0;
+    return 0;
+}
+EXPORT HRESULT SafeArrayGetVartype(void *array, uint16_t *vt) { /* ordinal 77 */
+    if (!array || !vt) return (HRESULT)0x80070057;
+    uint8_t *mem = (uint8_t *)array - 8;
+    if (*(DWORD *)mem != LUMEN_SA_MAGIC) return (HRESULT)0x8007000D;
+    *vt = *(uint16_t *)(mem + 4);
+    return 0;
+}
 EXPORT void VariantInit(void *v) { memset(v, 0, 24); }                          /* ordinal 8: a VARIANT is 24 bytes on x64 */
 EXPORT HRESULT VariantClear(void *v) {                                          /* ordinal 9 */
     if (!v) return (HRESULT)0x80070057;                                         /* E_INVALIDARG */
