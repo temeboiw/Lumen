@@ -433,6 +433,40 @@ EXPORT void *SafeArrayCreate(uint16_t vt, DWORD dims, const LUMEN_SAFEARRAYBOUND
     if (bytes && !sa->pvData) return 0;
     return sa;
 }
+EXPORT HRESULT SafeArrayCopy(void *source, void **out) { /* ordinal 27 */
+    if (!source || !out) return (HRESULT)0x80070057;
+    LUMEN_SAFEARRAY *src = (LUMEN_SAFEARRAY *)source;
+    if (src->cDims == 0 || src->cDims > 8 || !src->cbElements) return (HRESULT)0x8007000D;
+    uint8_t *srcmem = (uint8_t *)source - 8;
+    if (*(DWORD *)srcmem != LUMEN_SA_MAGIC) return (HRESULT)0x8007000D;
+    uint16_t vt = *(uint16_t *)(srcmem + 4);
+    uint64_t count = 1;
+    for (DWORD i = 0; i < src->cDims; i++) {
+        if (src->rgsabound[i].cElements && count > 0xFFFFFFFFu / src->rgsabound[i].cElements)
+            return (HRESULT)0x8007000E;
+        count *= src->rgsabound[i].cElements;
+    }
+    if (count && src->cbElements > 0xFFFFFFFFu / count) return (HRESULT)0x8007000E;
+    SIZE_T bytes = (SIZE_T)count * src->cbElements;
+    SIZE_T descsize = 8 + sizeof(LUMEN_SAFEARRAY) +
+                      (SIZE_T)(src->cDims - 1) * sizeof(LUMEN_SAFEARRAYBOUND);
+    uint8_t *mem = xalloc(descsize);
+    if (!mem) return (HRESULT)0x8007000E;
+    *(DWORD *)mem = LUMEN_SA_MAGIC;
+    *(uint16_t *)(mem + 4) = vt;
+    LUMEN_SAFEARRAY *dst = (LUMEN_SAFEARRAY *)(mem + 8);
+    dst->cDims = src->cDims;
+    dst->fFeatures = src->fFeatures;
+    dst->cbElements = src->cbElements;
+    dst->cLocks = 0;
+    for (DWORD i = 0; i < src->cDims; i++) dst->rgsabound[i] = src->rgsabound[i];
+    dst->pvData = bytes ? xalloc(bytes) : 0;
+    if (bytes && !dst->pvData) return (HRESULT)0x8007000E;
+    if (bytes && src->pvData) memcpy(dst->pvData, src->pvData, bytes);
+    else if (bytes) return (HRESULT)0x8007000D;
+    *out = dst;
+    return 0;
+}
 EXPORT HRESULT SafeArrayDestroy(void *array) { /* ordinal 16; arena-backed allocations are reclaimed with the process */
     if (!array) return (HRESULT)0x80070057;
     LUMEN_SAFEARRAY *sa = array;
