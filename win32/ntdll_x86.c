@@ -75,6 +75,47 @@ EXPORT NTSTATUS RtlEnterCriticalSection(void *cs){(void)cs;return STATUS_SUCCESS
 EXPORT NTSTATUS RtlLeaveCriticalSection(void *cs){(void)cs;return STATUS_SUCCESS;}
 EXPORT NTSTATUS RtlInitializeCriticalSection(void *cs){if(cs)zero(cs,24);return STATUS_SUCCESS;}
 EXPORT void RtlRaiseStatus(NTSTATUS status){sc(SYS_EXIT,(uint32_t)status,0,0);for(;;){}}
+static int wlower(WCHAR c){return c>='A'&&c<='Z'?c+32:c;}
+static int weq(const WCHAR *a,const WCHAR *b){if(!a||!b)return 0;while(*a&&*b&&wlower(*a)==wlower(*b)){a++;b++;}return !*a&&!*b;}
+EXPORT NTSTATUS LdrGetDllHandle(const WCHAR *path,ULONG *flags,const UNICODE_STRING *name,HANDLE *out){
+    (void)path;(void)flags;if(!name||!out||!name->Buffer)return STATUS_INVALID_PARAMETER;
+    uint32_t p=peb(),ldr=0,head,node;if(!p)return STATUS_INVALID_PARAMETER;
+    copy(&ldr,(const void *)(uintptr_t)(p+0x0C),4);if(!ldr)return STATUS_INVALID_PARAMETER;
+    head=ldr+0x0C;copy(&node,(const void *)(uintptr_t)head,4);
+    for(uint32_t guard=0;node&&node!=head&&guard<32;guard++){
+        uint32_t base=0,np=0;uint16_t len=0;
+        copy(&base,(const void *)(uintptr_t)(node+0x18),4);
+        copy(&len,(const void *)(uintptr_t)(node+0x2C),2);
+        copy(&np,(const void *)(uintptr_t)(node+0x30),4);
+        if(np&&len==name->Length&&len<256){WCHAR tmp[128];copy(tmp,(const void *)(uintptr_t)np,len);tmp[len/2]=0;
+            if(weq(tmp,(const WCHAR *)(uintptr_t)name->Buffer)){*out=base;return STATUS_SUCCESS;}}
+        copy(&node,(const void *)(uintptr_t)node,4);
+    }
+    return (NTSTATUS)0xC0000135u;
+}
+typedef struct { uint16_t Length, MaximumLength; uint32_t Buffer; } ANSI_STRING;
+typedef struct { uint32_t characteristics,timestamp;uint16_t major,minor;uint32_t name,base,nfunc,nname,funcs,names,ords; } NTDLL_EXPORTS;
+EXPORT NTSTATUS LdrGetProcedureAddress(HANDLE module,const ANSI_STRING *name,ULONG ordinal,void **out){
+    if(!module||!out)return STATUS_INVALID_PARAMETER;
+    uint32_t base=(uint32_t)module,lfanew=0,sig=0;
+    copy(&lfanew,(const void *)(uintptr_t)(base+0x3C),4);
+    if(lfanew>0x1000)return STATUS_INVALID_PARAMETER;
+    copy(&sig,(const void *)(uintptr_t)(base+lfanew),4);if(sig!=0x4550)return STATUS_INVALID_PARAMETER;
+    uint32_t erva=0;copy(&erva,(const void *)(uintptr_t)(base+lfanew+24+96),4);if(!erva)return (NTSTATUS)0xC0000139u;
+    NTDLL_EXPORTS ex;copy(&ex,(const void *)(uintptr_t)(base+erva),sizeof ex);
+    uint32_t idx=0;
+    if(name&&name->Buffer&&name->Length){uint32_t names=base+ex.names,ords=base+ex.ords,found=0;
+        for(uint32_t i=0;i<ex.nname&&i<65536;i++){uint32_t nr;uint16_t oi;copy(&nr,(const void *)(uintptr_t)(names+i*4),4);copy(&oi,(const void *)(uintptr_t)(ords+i*2),2);
+            const char *a=(const char *)(uintptr_t)(base+nr),*b=(const char *)(uintptr_t)name->Buffer;uint32_t j=0;
+            while(j<name->Length&&a[j]&&a[j]==b[j])j++;if(j==name->Length&&!a[j]){idx=oi;found=1;break;}}
+        if(!found)return (NTSTATUS)0xC0000139u;
+    }else{if(ordinal<ex.base||ordinal-ex.base>=ex.nfunc)return (NTSTATUS)0xC0000139u;idx=ordinal-ex.base;}
+    uint32_t rva;copy(&rva,(const void *)(uintptr_t)(base+ex.funcs+idx*4),4);
+    if(!rva)return (NTSTATUS)0xC0000139u;*out=(void *)(uintptr_t)(base+rva);return STATUS_SUCCESS;
+}
+EXPORT NTSTATUS LdrLoadDll(const WCHAR *path,ULONG *flags,const UNICODE_STRING *name,HANDLE *out){
+    (void)path;(void)flags;(void)name;(void)out;return STATUS_NOT_IMPLEMENTED;
+}
 EXPORT NTSTATUS NtQuerySystemInformation(ULONG cls,void *out,ULONG len,ULONG *retlen){
     (void)cls;(void)out;(void)len;if(retlen)*retlen=0;return STATUS_NOT_IMPLEMENTED;
 }
