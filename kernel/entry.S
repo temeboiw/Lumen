@@ -73,6 +73,7 @@ isr_return:
 
 /* SYSCALL entry: build an interrupt-style frame on the process kernel stack. */
 .global syscall_entry
+ISR_NOERR 128
 syscall_entry:
     mov [rip + user_rsp_save], rsp
     mov rsp, [rip + kernel_rsp0]
