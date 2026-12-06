@@ -269,11 +269,14 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
     while ((uint64_t)off + sizeof(wow_import_t) <= end) {
         wow_import_t d; memcpy(&d, img + off, sizeof d);
         if (!d.name && !d.first_thunk) return 0;
+        if (!d.name || !d.first_thunk || d.name >= info->image_size ||
+            d.first_thunk >= info->image_size) return -1;
         char dll[64];
         if (wow_string_file(img, fsz, d.name, dll, sizeof dll)) return -1;
         uint32_t dll_base = wow_load_dll(dll, depth + 1);
         if (!dll_base) return -1;
         uint32_t thunk_rva = d.characteristics ? d.characteristics : d.first_thunk;
+        if (thunk_rva >= info->image_size) return -1;
         for (uint32_t i = 0; i < 65536; i++) {
             uint32_t thunk_off;
             if ((uint64_t)thunk_rva + (uint64_t)i*4 + 4 > info->image_size ||
