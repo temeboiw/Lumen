@@ -323,7 +323,11 @@ int proc_spawn(const char *cmdline, int parent) {
     int rc;
     uint64_t wow_peb = 0, wow_teb = 0;
     if (is_wow64) {
-        rc = Wow64LoadProcess(cr3, spawn_buf, (uint64_t)fsz, &wow_info, &entry, &wow_peb, &wow_teb);
+        char win_path[160] = "C:\\Windows\\System32\\";
+        size_t wp = strlen(win_path), wn = strlen(base_name(path));
+        if (wp + wn >= sizeof win_path) { vmm_destroy(cr3); return -2; }
+        memcpy(win_path + wp, base_name(path), wn + 1);
+        rc = Wow64LoadProcess(cr3, spawn_buf, (uint64_t)fsz, &wow_info, &entry, win_path, cmdline, &wow_peb, &wow_teb);
     } else {
         rc = pe_map_user(cr3, spawn_buf, (uint64_t)fsz, &entry);
     }
