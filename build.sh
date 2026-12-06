@@ -51,6 +51,8 @@ done
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / user32"
 mkdir -p $B/syswow
 WF="-target i686-unknown-windows -ffreestanding -fno-stack-protector -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
+$CLANG $WF -c win32/ntdll_x86.c -o $B/syswow/ntdll.o
+$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x50000000 /fixed /dynamicbase:no /kill-at /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.dll $B/syswow/ntdll.o
 $CLANG $WF -c win32/kernel32.c -o $B/syswow/kernel32.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x60000000 /fixed /dynamicbase:no /kill-at /def:win32/kernel32.def /out:$B/syswow/kernel32.dll $B/syswow/kernel32.o
 for d in advapi32:0x61000000 user32:0x62000000; do
@@ -102,6 +104,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\ole32.dll
 \Windows\System32\oleaut32.dll
 \Windows\System32\user32.dll
+\Windows\SysWOW64\ntdll.dll
 \Windows\SysWOW64\kernel32.dll
 \Windows\SysWOW64\advapi32.dll
 \Windows\SysWOW64\user32.dll
