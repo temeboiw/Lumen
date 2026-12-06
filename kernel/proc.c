@@ -309,12 +309,8 @@ int proc_spawn(const char *cmdline, int parent) {
      * interpreting 32-bit headers/thunks as 64-bit structures. */
     wow64_image_info_t wow_info;
     wow64_image_kind_t image_kind = Wow64InspectImage(spawn_buf, (uint64_t)fsz, &wow_info);
-    if (image_kind == WOW64_IMAGE_PE32) {
-        DbgPrint("SysWOW64: detected x86 PE32 image %s (base=%08x size=%08x entry=%08x); x86 execution bridge is not enabled yet\n",
-                 base_name(path), wow_info.image_base, wow_info.image_size, wow_info.entry_rva);
-        return -5;
-    }
     if (image_kind == WOW64_IMAGE_INVALID) return -2;
+    int is_wow64 = (image_kind == WOW64_IMAGE_PE32);
 
     int slot = -1;
     for (int i = 1; i < MAX_PROC; i++) if (procs[i].state == P_FREE) { slot = i; break; }
@@ -322,8 +318,15 @@ int proc_spawn(const char *cmdline, int parent) {
     uint64_t cr3 = vmm_new_space();
     if (!cr3) return -4;
     uint64_t entry;
-    int rc = pe_map_user(cr3, spawn_buf, (uint64_t)fsz, &entry);
-    if (rc) { vmm_destroy(cr3); return rc == -4 ? -4 : -2; }
+    int rc;
+    if (is_wow64) {
+        rc = Wow64MapImage(cr3, spawn_buf, (uint64_t)fsz, &wow_info, &entry);
+        if (rc == -5)
+            DbgPrint("SysWOW64: %s imports 32-bit Windows DLLs; WOW64 DLL/API loader is the next required layer\\n", base_name(path));
+    } else {
+        rc = pe_map_user(cr3, spawn_buf, (uint64_t)fsz, &entry);
+    }
+    if (rc) { vmm_destroy(cr3); return rc == -4 ? -4 : (rc == -5 ? -6 : -2); }
     for (int i = 1; i <= USER_STACK_PAGES; i++) {
         uint64_t f = pmm_alloc();
         if (!f || vmm_map(cr3, USER_STACK_TOP - i * 4096ULL, f, PTE_U | PTE_W | PTE_NX)) { vmm_destroy(cr3); return -4; }
@@ -341,13 +344,13 @@ int proc_spawn(const char *cmdline, int parent) {
 
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
-    p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL;
+    p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64;
     const char *bn = base_name(path);
     size_t nl = strlen(bn); if (nl > 31) nl = 31;
     memcpy(p->name, bn, nl);
     p->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
     uint64_t *k = (uint64_t *)p->kstack_top;
-    *--k = 0x1B; *--k = sp; *--k = 0x202; *--k = 0x23; *--k = entry;
+    *--k = is_wow64 ? 0x3B : 0x1B; *--k = sp; *--k = 0x202; *--k = is_wow64 ? 0x43 : 0x23; *--k = entry;
     *--k = (uint64_t)first_entry;
     for (int i = 0; i < 8; i++) *--k = 0;      /* rbp rbx rdi rsi r12-r15 (see switch_context) */
     p->ksp = (uint64_t)k;
