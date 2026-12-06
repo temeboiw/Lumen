@@ -23,16 +23,26 @@ typedef void *HANDLE;
 typedef uint32_t DWORD;
 typedef int32_t LONG;
 typedef int BOOL;
-typedef uint64_t SIZE_T;
+typedef uintptr_t SIZE_T;
 typedef uint16_t WCHAR;
 typedef uint8_t BYTE;
 typedef int32_t HRESULT;
+#if defined(__i386__)
+#define EXPORT __declspec(dllexport) __attribute__((stdcall))
+#else
 #define EXPORT __declspec(dllexport)
+#endif
 
 static long long sc(long long n, long long a, long long b, long long c) {
+#if defined(__i386__)
+    uint32_t r;
+    __asm__ volatile("int $0x80" : "=a"(r) : "a"((uint32_t)n), "b"((uint32_t)a), "c"((uint32_t)b), "d"((uint32_t)c) : "memory", "cc");
+    return (int32_t)r;
+#else
     long long r;
     __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
     return r;
+#endif
 }
 void *memcpy(void *d, const void *s, size_t n) { void *r = d; __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); return r; }
 void *memset(void *d, int c, size_t n) { void *r = d; __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(c) : "memory"); return r; }
