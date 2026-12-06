@@ -276,14 +276,17 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
         uint32_t thunk_rva = d.characteristics ? d.characteristics : d.first_thunk;
         for (uint32_t i = 0; i < 65536; i++) {
             uint32_t thunk_off;
-            if (wow_rva_file(img, fsz, thunk_rva + i * 4, &thunk_off)) return -1;
+            if ((uint64_t)thunk_rva + (uint64_t)i*4 + 4 > info->image_size ||
+                (uint64_t)d.first_thunk + (uint64_t)i*4 + 4 > info->image_size ||
+                wow_rva_file(img, fsz, thunk_rva + i * 4, &thunk_off)) return -1;
             uint32_t t; memcpy(&t, img + thunk_off, 4);
             if (!t) break;
             uint32_t addr;
             if (t & WOW_IMPORT_ORDINAL) addr = wow_export(dll_base, 0, (uint16_t)t, 1, depth + 1);
             else {
                 uint32_t name_rva = t + 2, no;
-                if (wow_rva_file(img, fsz, name_rva, &no)) return -1;
+                if ((uint64_t)t + 3 > info->image_size ||
+                    wow_rva_file(img, fsz, name_rva, &no)) return -1;
                 char fn[128]; uint32_t j=0;
                 while (j<sizeof fn-1 && (uint64_t)no+ j<fsz && img[no+j]) { fn[j]=(char)img[no+j]; j++; }
                 if (!j || j == sizeof fn-1 || (uint64_t)no+j>=fsz) return -1;
@@ -322,6 +325,10 @@ static uint32_t wow_load_dll(const char *name, int depth) {
     return base;
 }
 
+static uint32_t wow_loaded_image_size(uint32_t base) {
+    for(int i=0;i<wow_dll_count;i++) if(wow_dlls[i].base==base) return wow_dlls[i].size;
+    return 0;
+}
 static uint32_t wow_export(uint32_t base, const char *name, uint16_t ordinal, int by_ordinal, int depth) {
     if (depth > 8) return 0;
     wow64_image_info_t *unused = 0; (void)unused;
@@ -332,9 +339,15 @@ static uint32_t wow_export(uint32_t base, const char *name, uint16_t ordinal, in
     if (wow_read_user(wow_cr3,base+lfanew+4,&fh,sizeof fh) ||
         wow_read_user(wow_cr3,base+lfanew+4+sizeof fh,&oh,sizeof oh)) return 0;
     if (oh.directory_count<=WOW_DIR_EXPORT || !oh.directories[WOW_DIR_EXPORT].rva) return 0;
+    uint32_t image_size=wow_loaded_image_size(base);
     uint32_t er=oh.directories[WOW_DIR_EXPORT].rva, es=oh.directories[WOW_DIR_EXPORT].size;
+    if(!image_size || (uint64_t)er+es>image_size) return 0;
     wow_export_dir_t ex;
-    if (wow_read_user(wow_cr3,(uint64_t)base+er,&ex,sizeof ex)) return 0;
+    if (wow_read_user(wow_cr3,(uint64_t)base+er,&ex,sizeof ex) ||
+        ex.nfunc>65536 || ex.nname>65536 ||
+        (uint64_t)ex.funcs+(uint64_t)ex.nfunc*4>image_size ||
+        (uint64_t)ex.names+(uint64_t)ex.nname*4>image_size ||
+        (uint64_t)ex.ords+(uint64_t)ex.nname*2>image_size) return 0;
     uint32_t idx=0;
     if (by_ordinal) { if (ordinal<ex.base || (uint32_t)(ordinal-ex.base)>=ex.nfunc) return 0; idx=ordinal-ex.base; }
     else {
@@ -351,9 +364,10 @@ static uint32_t wow_export(uint32_t base, const char *name, uint16_t ordinal, in
     }
     uint32_t frva;
     if(wow_read_user(wow_cr3,(uint64_t)base+ex.funcs+idx*4,&frva,4)||!frva)return 0;
+    if(frva>=image_size) return 0;
     if(frva>=er && frva-er<es) {
         char forward[128]; uint32_t j=0;
-        for(;j<sizeof forward-1;j++){if(wow_read_user(wow_cr3,(uint64_t)base+frva+j,&forward[j],1))return 0;if(!forward[j])break;}
+        for(;j<sizeof forward-1 && (uint64_t)frva+j<image_size;j++){if(wow_read_user(wow_cr3,(uint64_t)base+frva+j,&forward[j],1))return 0;if(!forward[j])break;}
         if(j==sizeof forward-1)return 0; forward[j]=0;
         char *dot=0; for(char *p=forward;*p;p++)if(*p=='.')dot=p;
         if(!dot)return 0; *dot++=0;
