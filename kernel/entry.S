@@ -137,6 +137,12 @@ first_entry:
     mov es, ax
     mov fs, ax
     mov gs, ax
+    /* Loading FS above resets its descriptor base; restore the selected WOW64 TEB base. */
+    mov ecx, 0xC0000100
+    mov rax, qword ptr [rip + user_fs_base]
+    mov rdx, rax
+    shr rdx, 32
+    wrmsr
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx
