@@ -767,6 +767,27 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec, LUMEN_X86_CONTEXT
         if (rec->parameter_count>1) { say(" p1="); say_hex((DWORD)rec->information[1]); }
         if (rec->parameter_count>2) { say(" p2="); say_hex((DWORD)rec->information[2]); }
         say("\n");
+        /* MSVC x86 EH thunks commonly verify the GS cookie before jumping
+           to __CxxFrameHandler3. Decode that call and expose the cookie pair. */
+        if (hb[0]==0x90 && hb[1]==0x90 && hb[2]==0x8B &&
+            hb[3]==0x54 && hb[4]==0x24 && hb[5]==0x08 &&
+            hb[6]==0x8D && hb[7]==0x42 && hb[8]==0x0C &&
+            hb[9]==0x8B && hb[10]==0x4A && hb[11]==0xF4 &&
+            hb[12]==0x33 && hb[13]==0xC8 && hb[14]==0xE8) {
+            DWORD cookie_slot=*(volatile DWORD *)(uintptr_t)(frame-12u);
+            DWORD cookie_key=frame+12u;
+            DWORD cookie_value=cookie_slot^cookie_key;
+            int32_t call_disp=*(volatile int32_t *)(uintptr_t)(handler+15u);
+            DWORD cookie_check=(DWORD)(handler+19u+(DWORD)call_disp);
+            say("SEH: MSVC GS slot="); say_hex(cookie_slot);
+            say(" key="); say_hex(cookie_key);
+            say(" decoded-cookie="); say_hex(cookie_value);
+            say(" check-routine="); say_hex(cookie_check);
+            say(" code=");
+            const volatile uint8_t *cb=(const volatile uint8_t *)(uintptr_t)cookie_check;
+            for (DWORD ci=0; ci<24; ci++) { say_hex(cb[ci]); say(" "); }
+            say("\\n");
+        }
         int disposition=fn(rec,f,ctx,0);
         say(" disposition="); say_hex((DWORD)disposition); say("\\n");
         if (disposition==LUMEN_EXCEPTION_CONTINUE_EXECUTION) {
