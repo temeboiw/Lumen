@@ -382,7 +382,12 @@ EXPORT BSTR SysAllocStringLen(const WCHAR *s, unsigned len) {                   
 }
 EXPORT BSTR SysAllocString(const WCHAR *s) { return s ? SysAllocStringLen(s, (unsigned)wlen(s)) : 0; }      /* ordinal 2 */
 EXPORT void SysFreeString(BSTR b) { (void)b; }                                  /* ordinal 6: the arena never reuses memory */
-EXPORT unsigned SysStringLen(BSTR b) { return b ? *(DWORD *)((uint8_t *)b - 4) / 2 : 0; }                   /* ordinal 7 */
+EXPORT unsigned SysStringLen(BSTR b) { return b ? *(DWORD *)((uint8_t *)b - 4) / 2 : 0; }
+EXPORT HRESULT VarR4FromBool(int16_t value, float *out) { /* OLEAUT32 ordinal 77 */
+    if (!out) return (HRESULT)0x80070057;
+    *out = value ? -1.0f : 0.0f;
+    return 0;
+}                   /* ordinal 7 */
 EXPORT void VariantInit(void *v) { memset(v, 0, 24); }                          /* ordinal 8: a VARIANT is 24 bytes on x64 */
 EXPORT HRESULT VariantClear(void *v) {                                          /* ordinal 9 */
     if (!v) return (HRESULT)0x80070057;                                         /* E_INVALIDARG */
