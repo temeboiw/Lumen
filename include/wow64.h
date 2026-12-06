@@ -84,6 +84,7 @@ typedef struct {
     uint32_t file_alignment;
     uint16_t section_count;
     uint16_t characteristics;
+    uint32_t export_rva, export_size;
     uint32_t import_rva, import_size;
     uint32_t reloc_rva, reloc_size;
 } wow64_image_info_t;
@@ -97,3 +98,6 @@ wow64_image_kind_t Wow64InspectImage(const void *image, uint64_t file_size,
  * Returns 0 and the entry VA; -5 means imports need the 32-bit DLL loader. */
 int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
                   const wow64_image_info_t *info, uint64_t *entry);
+int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
+                     const wow64_image_info_t *info, uint64_t *entry,
+                     uint64_t *peb_out, uint64_t *teb_out);
