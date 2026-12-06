@@ -131,6 +131,11 @@ switch_context:
 
 .global first_entry
 first_entry:
+    mov ax, 0x1B
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx
