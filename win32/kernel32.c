@@ -558,8 +558,7 @@ static HANDLE module_by_name(const WCHAR *n) {
         if(nameptr && nlen>=2 && nlen<128){
             WCHAR tmp[64]; uint32_t chars=nlen/2; if(chars>63)chars=63;
             memcpy(tmp,(const void *)(uintptr_t)nameptr,chars*2);tmp[chars]=0;
-            if(wide_eq_ascii_nocase(tmp,(const char *)"")){} /* keep comparison below width-safe */
-            int eq=1; const char *a=""; (void)a;
+            int eq=1;
             for(uint32_t i=0;i<chars;i++){WCHAR x=tmp[i],y=n[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y){eq=0;break;}}
             if(eq && n[chars]==0)return (HANDLE)(uintptr_t)base;
         }
@@ -585,7 +584,23 @@ EXPORT HANDLE GetModuleHandleA(const char *name) {
 }
 EXPORT BOOL GetModuleHandleExW(DWORD flags, const WCHAR *name, HANDLE *out) {
     if (!out) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    if (flags & 4) { uintptr_t a = (uintptr_t)name; *out = (HANDLE)((a >= SELF_BASE && a < SELF_BASE + 0x100000) ? SELF_BASE : EXE_BASE); return 1; }   /* FROM_ADDRESS */
+#if defined(__i386__)
+    if (flags & 4) {
+        uint32_t peb=wow_peb(),ldr=0,head,node; uintptr_t a=(uintptr_t)name;
+        if(!peb){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
+        memcpy(&ldr,(const void *)(uintptr_t)(peb+0x0C),4); if(!ldr){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
+        head=ldr+0x0C;memcpy(&node,(const void *)(uintptr_t)head,4);
+        for(uint32_t guard=0;node&&node!=head&&guard<32;guard++){
+            uint32_t base=0,size=0;memcpy(&base,(const void *)(uintptr_t)(node+0x18),4);
+            memcpy(&size,(const void *)(uintptr_t)(node+0x20),4);
+            if(a>=base&&a<(uintptr_t)base+size){*out=(HANDLE)(uintptr_t)base;return 1;}
+            memcpy(&node,(const void *)(uintptr_t)node,4);
+        }
+        g_last_error=ERROR_MOD_NOT_FOUND;return 0;
+    }
+#else
+    if (flags & 4) { uintptr_t a = (uintptr_t)name; *out = (HANDLE)((a >= SELF_BASE && a < SELF_BASE + 0x100000) ? SELF_BASE : EXE_BASE); return 1; }
+#endif
     HANDLE h = module_by_name(name);
     *out = h;
     return h != 0;
