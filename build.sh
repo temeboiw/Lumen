@@ -51,10 +51,11 @@ done
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / user32"
 mkdir -p $B/syswow
 WF="-target i686-unknown-windows -ffreestanding -fno-stack-protector -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
+$CLANG $WF -c win32/compiler_rt_x86.c -o $B/syswow/compiler_rt.o
 $CLANG $WF -c win32/ntdll_x86.c -o $B/syswow/ntdll.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x50000000 /fixed /dynamicbase:no /kill-at /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.dll $B/syswow/ntdll.o
 $CLANG $WF -c win32/kernel32.c -o $B/syswow/kernel32.o
-$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x60000000 /fixed /dynamicbase:no /kill-at /def:win32/kernel32.def /out:$B/syswow/kernel32.dll $B/syswow/kernel32.o
+$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x60000000 /fixed /dynamicbase:no /kill-at /def:win32/kernel32.def /out:$B/syswow/kernel32.dll $B/syswow/kernel32.o $B/syswow/compiler_rt.o
 for d in advapi32:0x61000000 user32:0x62000000; do
   n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $WF -DBUILD_$up -c win32/w32_extra.c -o $B/syswow/$n.o
