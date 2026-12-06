@@ -50,7 +50,7 @@ done
 # 3d. SysWOW64 x86 DLLs: separate I386 PE32 images.
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / ole32 / oleaut32 / user32"
 mkdir -p $B/syswow
-WF="-target i686-unknown-windows -ffreestanding -fno-stack-protector -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
+WF="-target i686-unknown-windows -ffreestanding -fno-omit-frame-pointer -fno-stack-protector -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
 $CLANG $WF -c win32/compiler_rt_x86.c -o $B/syswow/compiler_rt.o
 $CLANG $WF -c win32/ntdll_x86.c -o $B/syswow/ntdll.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x50000000 /fixed /dynamicbase:no /kill-at /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.dll $B/syswow/ntdll.o
