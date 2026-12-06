@@ -289,7 +289,9 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
                 if (!j || j == sizeof fn-1 || (uint64_t)no+j>=fsz) return -1;
                 fn[j]=0; addr = wow_export(dll_base, fn, 0, 0, depth + 1);
             }
-            if (!addr || wow_write_user(wow_cr3, (uint64_t)image_base + d.first_thunk + i*4, &addr, 4)) return -1;
+            if (!addr) { DbgPrint("SysWOW64: unresolved x86 import %s!%s\\n",dll,(t & WOW_IMPORT_ORDINAL) ? "#ordinal" : "name"); return -1; }
+            if ((uint64_t)d.first_thunk + (uint64_t)i*4 + 4 > info->image_size ||
+                wow_write_user(wow_cr3, (uint64_t)image_base + d.first_thunk + i*4, &addr, 4)) return -1;
             if (i == 65535) return -1;
         }
         off += sizeof d;
@@ -307,7 +309,7 @@ static uint32_t wow_load_dll(const char *name, int depth) {
     size_t p = strlen(path); if (p+n >= sizeof path) return 0;
     memcpy(path+p,name,n+1);
     long long fsz = vfs_read_all(path,wow_dll_files[slot],WOW_DLL_BYTES);
-    if (fsz < 0) return 0;
+    if (fsz < 0) { DbgPrint("SysWOW64: missing or oversized DLL %s\\n",path); return 0; }
     wow64_image_info_t info;
     if (Wow64InspectImage(wow_dll_files[slot],(uint64_t)fsz,&info)!=WOW64_IMAGE_PE32 ||
         !(info.characteristics & WOW_IMAGE_DLL)) return 0;
@@ -369,11 +371,11 @@ int Wow64MapImage(uint64_t cr3, const void *image, uint64_t file_size,
     wow_dll_count=0; wow_cr3=cr3;
     /* Every Windows process has an ntdll layer; this minimal I386 runtime
        supplies the PEB/TEB and core NT and RTL entrypoints used by the loader. */
-    if(!wow_load_dll("ntdll.dll",0)) return -5;
+    if(!wow_load_dll("ntdll.dll",0)) { DbgPrint("SysWOW64: required x86 ntdll.dll could not be loaded\\n"); return -5; }
     uint32_t base;
     int rc=wow_map_raw(cr3,image,file_size,info,&base);
     if(rc)return rc;
-    if(wow_resolve_imports(base,image,file_size,info,0)) return -5;
+    if(wow_resolve_imports(base,image,file_size,info,0)) { DbgPrint("SysWOW64: PE32 static import resolution failed\\n"); return -5; }
     *entry=(uint64_t)base+info->entry_rva;
     return 0;
 }
