@@ -366,9 +366,12 @@ static uint32_t wow_export(uint32_t base, const char *name, uint16_t ordinal, in
     if(wow_read_user(wow_cr3,(uint64_t)base+ex.funcs+idx*4,&frva,4)||!frva)return 0;
     if(frva>=image_size) return 0;
     if(frva>=er && frva-er<es) {
-        char forward[128]; uint32_t j=0;
-        for(;j<sizeof forward-1 && (uint64_t)frva+j<image_size;j++){if(wow_read_user(wow_cr3,(uint64_t)base+frva+j,&forward[j],1))return 0;if(!forward[j])break;}
-        if(j==sizeof forward-1)return 0; forward[j]=0;
+        char forward[128]; uint32_t j=0; int terminated=0;
+        for(;j<sizeof forward-1 && (uint64_t)frva+j<image_size;j++){
+            if(wow_read_user(wow_cr3,(uint64_t)base+frva+j,&forward[j],1))return 0;
+            if(!forward[j]){terminated=1;break;}
+        }
+        if(!terminated)return 0;
         char *dot=0; for(char *p=forward;*p;p++)if(*p=='.')dot=p;
         if(!dot)return 0; *dot++=0;
         size_t l=strlen(forward); if(l+5<sizeof forward){memcpy(forward+l,".dll",5);}
