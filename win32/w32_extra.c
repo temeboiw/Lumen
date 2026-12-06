@@ -400,9 +400,9 @@ typedef struct {
 #define LUMEN_SA_MAGIC 0x53414645u
 static DWORD sa_element_size(uint16_t vt) {
     switch (vt) {
-    case 16: case 17: case 18: return 1;                 /* I1/UI1/BOOL? */
-    case 2: case 3: case 11: return 2;                   /* I2/I4 handled below; VARIANT_BOOL */
-    case 4: return 4;                                    /* R4 */
+    case 16: case 17: return 1;                          /* I1/UI1 */
+    case 2: case 18: case 11: return 2;                  /* I2/UI2/VARIANT_BOOL */
+    case 3: case 4: case 19: return 4;                   /* I4/R4/UI4 */
     case 5: case 7: case 6: case 20: case 21: return 8;  /* R8/DATE/CY/I8/UI8 */
     case 8: return sizeof(void *);                       /* BSTR */
     case 9: case 13: case 14: return sizeof(void *);     /* dispatch/unknown/decimal */
