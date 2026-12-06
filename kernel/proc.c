@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "../include/pe.h"
+#include "../include/wow64.h"
 
 proc_t procs[MAX_PROC];
 proc_t *current;
@@ -302,6 +303,18 @@ int proc_spawn(const char *cmdline, int parent) {
         fsz = vfs_read_all(path, spawn_buf, sizeof spawn_buf);
     }
     if (fsz < 0) return -1;
+
+    /* Detect x86 PE32 explicitly before the PE32+ loader sees the file.
+     * This keeps 32-bit Windows images on the SysWOW64 path and avoids
+     * interpreting 32-bit headers/thunks as 64-bit structures. */
+    wow64_image_info_t wow_info;
+    wow64_image_kind_t image_kind = Wow64InspectImage(spawn_buf, (uint64_t)fsz, &wow_info);
+    if (image_kind == WOW64_IMAGE_PE32) {
+        DbgPrint("SysWOW64: detected x86 PE32 image %s (base=%08x size=%08x entry=%08x); x86 execution bridge is not enabled yet\n",
+                 base_name(path), wow_info.image_base, wow_info.image_size, wow_info.entry_rva);
+        return -5;
+    }
+    if (image_kind == WOW64_IMAGE_INVALID) return -2;
 
     int slot = -1;
     for (int i = 1; i < MAX_PROC; i++) if (procs[i].state == P_FREE) { slot = i; break; }
