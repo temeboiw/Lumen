@@ -4,6 +4,7 @@
 typedef struct { uint64_t seq,rip,rsp,number,a,b,c; int64_t result; } wow64_trace_entry_t;
 static wow64_trace_entry_t wow64_trace[WOW64_TRACE_CAP];
 static uint64_t wow64_trace_seq;
+static int wow64_trace_pid=-1;
 void wow64_trace_dump(const char *reason) {
     if(!current||!current->wow64)return;
     DbgPrint("\nWOW64 TRACE: %s pid=%d image=%s count=%u\n",reason?reason:"event",
@@ -37,6 +38,7 @@ void syscall_dispatch(regs_t *r) {
     int64_t ret = -1;
     uint64_t trace_id=0;
     if(compat32){
+        if(wow64_trace_pid!=current->pid){memset(wow64_trace,0,sizeof wow64_trace);wow64_trace_seq=0;wow64_trace_pid=current->pid;}
         trace_id=wow64_trace_seq++;
         wow64_trace_entry_t *e=&wow64_trace[trace_id%WOW64_TRACE_CAP];
         e->seq=trace_id;e->rip=r->rip;e->rsp=r->rsp;
