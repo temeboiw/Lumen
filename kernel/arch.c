@@ -91,8 +91,20 @@ void isr_handler(regs_t *r) {
     const char *nm = r->int_no < 20 ? exc_names[r->int_no] : "exception";
     if (r->cs & 3) {
         kprintf("\n\x1b[91m[%s pid %d] %s at rip=%lx", current->name, current->pid, nm, r->rip);
-        if (r->int_no == 14) kprintf(" addr=%lx", cr2);
-        kprintf(" -- terminated\x1b[0m\n");
+        if (r->int_no == 14) {
+            kprintf(" addr=%lx err=%lx", cr2, r->err);
+            kprintf("\n  RAX=%lx RBX=%lx RCX=%lx RDX=%lx", r->rax, r->rbx, r->rcx, r->rdx);
+            kprintf("\n  RSI=%lx RDI=%lx RBP=%lx RSP=%lx", r->rsi, r->rdi, r->rbp, r->rsp);
+            kprintf("\n  R8=%lx R9=%lx R10=%lx R11=%lx", r->r8, r->r9, r->r10, r->r11);
+            kprintf("\n  R12=%lx R13=%lx R14=%lx R15=%lx", r->r12, r->r13, r->r14, r->r15);
+            kprintf("\n  CS=%lx SS=%lx TEB=%lx\n  CODE:", r->cs, r->ss, current && current->wow64 ? current->wow64_teb : 0);
+            for (uint32_t i = 0; i < 16; i++) {
+                uint64_t pa = current ? vmm_virt_to_phys(current->cr3, r->rip + i) : 0;
+                if (!pa) { kprintf(" ??"); break; }
+                kprintf(" %02x", *(const uint8_t *)P2V(pa));
+            }
+        }
+        kprintf("\n -- terminated\x1b[0m\n");
         proc_exit(139);
     }
     kpanic("%s (#%lu) in kernel  rip=%lx err=%lx cr2=%lx rsp=%lx", nm, r->int_no, r->rip, r->err, cr2, r->rsp);
