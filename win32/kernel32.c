@@ -87,6 +87,9 @@ EXPORT void SetLastError(DWORD e) { g_last_error = e; }
 #define HANDLE_HEAP   ((HANDLE)(uintptr_t)0x100)
 #define PSEUDO_PROCESS ((HANDLE)(intptr_t)-1)
 static int is_console(HANDLE h) { return h == HANDLE_STDIN || h == HANDLE_STDOUT || h == HANDLE_STDERR; }
+#define THREAD_HANDLE_TAG 0x70000000u
+static int is_thread_handle(HANDLE h) { return ((uintptr_t)h & 0xF0000000u) == THREAD_HANDLE_TAG; }
+static DWORD thread_handle_id(HANDLE h) { return (DWORD)((uintptr_t)h & 0x0FFFFFFFu); }
 static int is_file_handle(HANDLE h);                                         /* file/dir/find handles live in k32_file.inc */
 static int fh_kind_is_open(HANDLE h);
 static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped);
@@ -130,7 +133,15 @@ EXPORT BOOL SetStdHandle(DWORD which, HANDLE h) {
     if ((which != (DWORD)-10 && which != (DWORD)-11 && which != (DWORD)-12) || !is_console(h)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     return 1;                                              /* only the console handles exist, so there is nothing to redirect to */
 }
-EXPORT BOOL CloseHandle(HANDLE h) { if (is_console(h)) return 1; if (is_file_handle(h)) return file_close(h); g_last_error = ERROR_INVALID_HANDLE; return 0; }
+EXPORT BOOL CloseHandle(HANDLE h) {
+    if (is_console(h)) return 1;
+    if (is_thread_handle(h)) {
+        if (sc(SYS_THREAD_CLOSE, thread_handle_id(h), 0, 0) == 0) return 1;
+        g_last_error = ERROR_INVALID_HANDLE; return 0;
+    }
+    if (is_file_handle(h)) return file_close(h);
+    g_last_error = ERROR_INVALID_HANDLE; return 0;
+}
 EXPORT DWORD GetFileType(HANDLE h) { if (is_console(h)) return 2; if (is_file_handle(h)) return fh_kind_is_open(h) ? 1 : 0; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* FILE_TYPE_CHAR */
 EXPORT BOOL GetConsoleMode(HANDLE h, DWORD *mode) { if (!is_console(h) || !mode) { g_last_error = ERROR_INVALID_HANDLE; return 0; } *mode = 3; return 1; }
 EXPORT DWORD GetConsoleOutputCP(void) { return 65001; }
@@ -359,42 +370,85 @@ EXPORT BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD prot, DWORD *old) {
     return 1;
 }
 
-/* ---- synchronization: one thread, so nothing ever blocks; the structures keep the Windows x64 layout ---- */
+/* ---- synchronization: process-shared atomic locks and condition variables ---- */
 typedef struct { void *DebugInfo; LONG LockCount; LONG RecursionCount; HANDLE OwningThread; HANDLE LockSemaphore; uintptr_t SpinCount; } CRITSEC;
 EXPORT void InitializeCriticalSection(CRITSEC *c) { memset(c, 0, sizeof *c); c->LockCount = -1; }
 EXPORT BOOL InitializeCriticalSectionEx(CRITSEC *c, DWORD spin, DWORD flags) { (void)spin; (void)flags; InitializeCriticalSection(c); return 1; }
 EXPORT BOOL InitializeCriticalSectionAndSpinCount(CRITSEC *c, DWORD spin) { (void)spin; InitializeCriticalSection(c); return 1; }
-EXPORT void EnterCriticalSection(CRITSEC *c) { c->LockCount++; c->RecursionCount++; }
-EXPORT BOOL TryEnterCriticalSection(CRITSEC *c) { EnterCriticalSection(c); return 1; }
-EXPORT void LeaveCriticalSection(CRITSEC *c) { if (c->RecursionCount > 0) { c->RecursionCount--; c->LockCount--; } }
-EXPORT void DeleteCriticalSection(CRITSEC *c) { memset(c, 0, sizeof *c); }
-typedef struct { uintptr_t state; } SRWLOCK;
-EXPORT void InitializeSRWLock(SRWLOCK *l) { l->state = 0; }
-EXPORT void AcquireSRWLockExclusive(SRWLOCK *l) { l->state++; }
-EXPORT void ReleaseSRWLockExclusive(SRWLOCK *l) { if (l->state) l->state--; }
-EXPORT void AcquireSRWLockShared(SRWLOCK *l) { l->state++; }
-EXPORT void ReleaseSRWLockShared(SRWLOCK *l) { if (l->state) l->state--; }
-EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flags) { (void)cv; (void)l; (void)flags; if (ms && ms != 0xFFFFFFFFu) sc(SYS_SLEEP, ms, 0, 0); g_last_error = ERROR_TIMEOUT; return 0; }   /* no second thread can ever signal */
-EXPORT void WakeAllConditionVariable(void *cv) { (void)cv; }
-
-/* ---- TLS / FLS (one thread: plain arrays; FLS destructor callbacks are accepted and never called) ---- */
-#define SLOTS 256
-static void *tls_val[SLOTS], *fls_val[SLOTS];
-static uint8_t tls_used[SLOTS], fls_used[SLOTS];
-static DWORD slot_alloc(uint8_t *used, void **val) {
-    for (DWORD i = 0; i < SLOTS; i++) if (!used[i]) { used[i] = 1; val[i] = 0; return i; }
-    g_last_error = ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu;
+EXPORT void EnterCriticalSection(CRITSEC *c) {
+    DWORD tid = GetCurrentThreadId();
+    for (;;) {
+        if ((uintptr_t)__atomic_load_n((uintptr_t *)&c->OwningThread, __ATOMIC_ACQUIRE) == tid) { c->RecursionCount++; return; }
+        LONG expected = -1;
+        if (__atomic_compare_exchange_n(&c->LockCount, &expected, 0, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            c->RecursionCount = 1;
+            __atomic_store_n((uintptr_t *)&c->OwningThread, tid, __ATOMIC_RELEASE);
+            return;
+        }
+        sc(SYS_YIELD, 0, 0, 0);
+    }
 }
-static BOOL slot_set(uint8_t *used, void **val, DWORD i, void *v) { if (i >= SLOTS || !used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } val[i] = v; return 1; }
-static void *slot_get(uint8_t *used, void **val, DWORD i) { if (i >= SLOTS || !used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } g_last_error = 0; return val[i]; }
-EXPORT DWORD TlsAlloc(void) { return slot_alloc(tls_used, tls_val); }
-EXPORT BOOL TlsFree(DWORD i) { if (i >= SLOTS || !tls_used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } tls_used[i] = 0; return 1; }
-EXPORT LPVOID TlsGetValue(DWORD i) { return slot_get(tls_used, tls_val, i); }
-EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) { return slot_set(tls_used, tls_val, i, v); }
-EXPORT DWORD FlsAlloc(void *callback) { (void)callback; return slot_alloc(fls_used, fls_val); }
-EXPORT BOOL FlsFree(DWORD i) { if (i >= SLOTS || !fls_used[i]) { g_last_error = ERROR_INVALID_PARAMETER; return 0; } fls_used[i] = 0; return 1; }
-EXPORT LPVOID FlsGetValue(DWORD i) { return slot_get(fls_used, fls_val, i); }
-EXPORT BOOL FlsSetValue(DWORD i, LPVOID v) { return slot_set(fls_used, fls_val, i, v); }
+EXPORT BOOL TryEnterCriticalSection(CRITSEC *c) {
+    DWORD tid = GetCurrentThreadId();
+    if ((uintptr_t)__atomic_load_n((uintptr_t *)&c->OwningThread, __ATOMIC_ACQUIRE) == tid) { c->RecursionCount++; return 1; }
+    LONG expected = -1;
+    if (!__atomic_compare_exchange_n(&c->LockCount, &expected, 0, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return 0;
+    c->RecursionCount = 1; __atomic_store_n((uintptr_t *)&c->OwningThread, tid, __ATOMIC_RELEASE); return 1;
+}
+EXPORT void LeaveCriticalSection(CRITSEC *c) {
+    if ((uintptr_t)__atomic_load_n((uintptr_t *)&c->OwningThread, __ATOMIC_ACQUIRE) != GetCurrentThreadId() || !c->RecursionCount) return;
+    if (--c->RecursionCount == 0) {
+        __atomic_store_n((uintptr_t *)&c->OwningThread, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&c->LockCount, -1, __ATOMIC_RELEASE);
+    }
+}
+EXPORT void DeleteCriticalSection(CRITSEC *c) { InitializeCriticalSection(c); }
+typedef struct { uintptr_t state; } SRWLOCK;
+#define SRW_WRITER ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
+EXPORT void InitializeSRWLock(SRWLOCK *l) { __atomic_store_n(&l->state, 0, __ATOMIC_RELAXED); }
+EXPORT void AcquireSRWLockExclusive(SRWLOCK *l) {
+    for (;;) { uintptr_t expected = 0; if (__atomic_compare_exchange_n(&l->state, &expected, SRW_WRITER, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return; sc(SYS_YIELD, 0, 0, 0); }
+}
+EXPORT void ReleaseSRWLockExclusive(SRWLOCK *l) { __atomic_store_n(&l->state, 0, __ATOMIC_RELEASE); }
+EXPORT void AcquireSRWLockShared(SRWLOCK *l) {
+    for (;;) { uintptr_t v = __atomic_load_n(&l->state, __ATOMIC_ACQUIRE); if (!(v & SRW_WRITER) && v != SRW_WRITER - 1 && __atomic_compare_exchange_n(&l->state, &v, v + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return; sc(SYS_YIELD, 0, 0, 0); }
+}
+EXPORT void ReleaseSRWLockShared(SRWLOCK *l) { __atomic_fetch_sub(&l->state, 1, __ATOMIC_RELEASE); }
+EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flags) {
+    if (!cv || !l) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    volatile uint64_t *seq = (volatile uint64_t *)cv;
+    uint64_t observed = __atomic_load_n(seq, __ATOMIC_ACQUIRE);
+    if (flags & 1) ReleaseSRWLockShared(l); else ReleaseSRWLockExclusive(l);
+    ULONGLONG start = (ULONGLONG)sc(SYS_TICKS, 0, 0, 0);
+    while (__atomic_load_n(seq, __ATOMIC_ACQUIRE) == observed) {
+        if (!ms || (ms != 0xFFFFFFFFu && (ULONGLONG)sc(SYS_TICKS, 0, 0, 0) - start >= ms)) {
+            if (flags & 1) AcquireSRWLockShared(l); else AcquireSRWLockExclusive(l);
+            g_last_error = ERROR_TIMEOUT; return 0;
+        }
+        sc(SYS_SLEEP, 1, 0, 0);
+    }
+    if (flags & 1) AcquireSRWLockShared(l); else AcquireSRWLockExclusive(l);
+    return 1;
+}
+EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uint64_t *)cv, 1, __ATOMIC_RELEASE); }
+
+/* ---- per-thread TLS/FLS ---- */
+#define SLOTS 256
+static void *tls_val[MAX_THREADS][SLOTS], *fls_val[MAX_THREADS][SLOTS];
+static void *fls_callback[SLOTS];
+static uint8_t tls_used[SLOTS], fls_used[SLOTS];
+static DWORD current_tls_tid(void) { DWORD t = (DWORD)sc(SYS_GETTID, 0, 0, 0); return t < MAX_THREADS ? t : 0; }
+static DWORD slot_alloc(uint8_t *used) { for (DWORD i=0;i<SLOTS;i++) if(!used[i]) { used[i]=1; return i; } g_last_error=ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu; }
+static BOOL slot_set(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i, void *v) { if(i>=SLOTS||!used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} values[current_tls_tid()][i]=v; return 1; }
+static void *slot_get(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i) { if(i>=SLOTS||!used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} g_last_error=0; return values[current_tls_tid()][i]; }
+EXPORT DWORD TlsAlloc(void) { DWORD i=slot_alloc(tls_used); if(i!=0xFFFFFFFFu) for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0; return i; }
+EXPORT BOOL TlsFree(DWORD i) { if(i>=SLOTS||!tls_used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} tls_used[i]=0; for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0; return 1; }
+EXPORT LPVOID TlsGetValue(DWORD i) { return slot_get(tls_used,tls_val,i); }
+EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) { return slot_set(tls_used,tls_val,i,v); }
+EXPORT DWORD FlsAlloc(void *callback) { DWORD i=slot_alloc(fls_used); if(i!=0xFFFFFFFFu){fls_callback[i]=callback;for(DWORD t=0;t<MAX_THREADS;t++)fls_val[t][i]=0;} return i; }
+EXPORT BOOL FlsFree(DWORD i) { if(i>=SLOTS||!fls_used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} fls_used[i]=0;fls_callback[i]=0;for(DWORD t=0;t<MAX_THREADS;t++)fls_val[t][i]=0;return 1; }
+EXPORT LPVOID FlsGetValue(DWORD i) { return slot_get(fls_used,fls_val,i); }
+EXPORT BOOL FlsSetValue(DWORD i, LPVOID v) { return slot_set(fls_used,fls_val,i,v); }
 
 /* ---- singly linked lists (layout of the header is private to this DLL) ---- */
 typedef struct SLE { struct SLE *Next; } SLE;
@@ -413,10 +467,16 @@ EXPORT LPVOID DecodePointer(LPVOID p) { return (LPVOID)((uintptr_t)p ^ PTR_COOKI
 /* ---- process, system, time ---- */
 EXPORT DWORD GetCurrentProcessId(void) { return (DWORD)sc(SYS_GETPID, 0, 0, 0); }
 EXPORT DWORD GetCurrentThreadId(void) { return (DWORD)sc(SYS_GETTID, 0, 0, 0); }
+EXPORT BOOL GetExitCodeThread(HANDLE thread, DWORD *code) {
+    if (!is_thread_handle(thread) || !code) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    long long value = sc(SYS_THREAD_QUERY, thread_handle_id(thread), 0, 0);
+    if (value < 0) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    *code = (DWORD)value; return 1;
+}
 #if !defined(__i386__)
 typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
 static __attribute__((naked, noreturn)) void k32_thread_return(void) {
-    __asm__ volatile("mov %rax, %rdi\n\tmov $35, %rax\n\tsyscall\n\tud2");
+    __asm__ volatile("mov %eax, %ecx\n\tsub $40, %rsp\n\tcall ExitThread\n\tud2");
 }
 static long long sc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack, uint64_t retstub) {
     register uint64_t r10 __asm__("r10") = retstub;
@@ -443,6 +503,20 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
     return (HANDLE)(uintptr_t)(0x70000000u | ((DWORD)tid & 0x0FFFFFFFu));
 }
 EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
+    DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);
+    for (DWORD pass = 0; pass < 4; pass++) {
+        int called = 0;
+        for (DWORD i = 0; i < SLOTS; i++) {
+            void *value = fls_val[tid][i];
+            if (value && fls_used[i] && fls_callback[i]) {
+                fls_val[tid][i] = 0;
+                ((void (*)(void *))fls_callback[i])(value);
+                called = 1;
+            }
+        }
+        if (!called) break;
+    }
+    for (DWORD i = 0; i < SLOTS; i++) { tls_val[tid][i] = 0; fls_val[tid][i] = 0; }
     sc(SYS_THREAD_EXIT, code, 0, 0);
     for (;;) __asm__ volatile("hlt");
 }

@@ -116,33 +116,50 @@ EXPORT HANDLE CreateEventW(void *sa, BOOL manual, BOOL initial, const WCHAR *nam
     f->kind = FK_EVENT; f->fd = -1; f->root = manual ? 1 : 0; f->idx = initial ? 1 : 0;
     return h;
 }
-EXPORT BOOL SetEvent(HANDLE h) { FH *f = fh_get(h, FK_EVENT); if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; } f->idx = 1; return 1; }
-EXPORT BOOL ResetEvent(HANDLE h) { FH *f = fh_get(h, FK_EVENT); if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; } f->idx = 0; return 1; }
+EXPORT BOOL SetEvent(HANDLE h) { FH *f = fh_get(h, FK_EVENT); if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; } __atomic_store_n(&f->idx,1,__ATOMIC_RELEASE); return 1; }
+EXPORT BOOL ResetEvent(HANDLE h) { FH *f = fh_get(h, FK_EVENT); if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; } __atomic_store_n(&f->idx,0,__ATOMIC_RELEASE); return 1; }
 EXPORT HANDLE CreateMutexW(void *sa, BOOL initial_owner, const WCHAR *name) {
     (void)sa; (void)name;
     HANDLE h; FH *f = fh_alloc(&h);
     if (!f) return 0;
-    f->kind = FK_MUTEX; f->fd = -1; f->idx = initial_owner ? 1 : 0;
+    f->kind = FK_MUTEX; f->fd = -1;
+    if (initial_owner) { f->owner = GetCurrentThreadId(); f->recursion = 1; }
     return h;
 }
 EXPORT BOOL ReleaseMutex(HANDLE h) {
-    FH *f = fh_get(h, FK_MUTEX);
-    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (f->idx <= 0) { g_last_error = ERROR_NOT_OWNER; return 0; }
-    f->idx--;
-    return 1;
+    FH *f=fh_get(h,FK_MUTEX); if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}
+    DWORD tid=GetCurrentThreadId(); if(f->owner!=tid||!f->recursion){g_last_error=ERROR_NOT_OWNER;return 0;}
+    if(--f->recursion==0)__atomic_store_n(&f->owner,0,__ATOMIC_RELEASE); return 1;
 }
-EXPORT DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
-    FH *f = fh_get(h, 0);
-    if (f && f->kind == FK_MUTEX) { f->idx++; return 0; }                              /* the only thread can always take it */
-    if (f && f->kind == FK_EVENT) {
-        if (f->idx) { if (!f->root) f->idx = 0; return 0; }
-        if (ms == 0xFFFFFFFFu) { g_last_error = ERROR_NOT_SUPPORTED; return 0xFFFFFFFFu; }   /* nothing could ever signal it: refuse instead of hanging */
-        if (ms) sc(SYS_SLEEP, ms, 0, 0);
-        return 0x102;                                                                       /* WAIT_TIMEOUT */
+static DWORD wait_event(FH *f,DWORD ms) {
+    ULONGLONG start=(ULONGLONG)sc(SYS_TICKS,0,0,0);
+    for(;;){
+        int ready=f->root?__atomic_load_n(&f->idx,__ATOMIC_ACQUIRE):__atomic_exchange_n(&f->idx,0,__ATOMIC_ACQ_REL);
+        if(ready)return 0;
+        ULONGLONG now=(ULONGLONG)sc(SYS_TICKS,0,0,0);
+        if(!ms||(ms!=0xFFFFFFFFu&&now-start>=ms))return 0x102;
+        sc(SYS_SLEEP,1,0,0);
     }
-    g_last_error = ERROR_INVALID_HANDLE;
-    return 0xFFFFFFFFu;                                                                     /* WAIT_FAILED */
+}
+static DWORD wait_mutex(FH *f,DWORD ms) {
+    DWORD tid=GetCurrentThreadId(); ULONGLONG start=(ULONGLONG)sc(SYS_TICKS,0,0,0);
+    for(;;){
+        if(__atomic_load_n(&f->owner,__ATOMIC_ACQUIRE)==tid){f->recursion++;return 0;}
+        uint32_t expected=0;
+        if(__atomic_compare_exchange_n(&f->owner,&expected,tid,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){f->recursion=1;return 0;}
+        ULONGLONG now=(ULONGLONG)sc(SYS_TICKS,0,0,0);
+        if(!ms||(ms!=0xFFFFFFFFu&&now-start>=ms))return 0x102;
+        sc(SYS_SLEEP,1,0,0);
+    }
+}
+EXPORT DWORD WaitForSingleObject(HANDLE h,DWORD ms) {
+    if(is_thread_handle(h)){
+        long long r=sc(SYS_THREAD_WAIT,thread_handle_id(h),ms,0);
+        if(r==0)return 0; if(r==-2)return 0x102; g_last_error=ERROR_INVALID_HANDLE;return 0xFFFFFFFFu;
+    }
+    FH *f=fh_get(h,0); if(f&&f->kind==FK_MUTEX)return wait_mutex(f,ms);
+    if(f&&f->kind==FK_EVENT)return wait_event(f,ms);
+    g_last_error=ERROR_INVALID_HANDLE;return 0xFFFFFFFFu;
 }
 
 /* ---------------- FormatMessage ---------------- */

@@ -43,6 +43,7 @@ EXPORTS
     GetCurrentProcess
     GetCurrentProcessId
     GetCurrentThreadId
+    GetExitCodeThread
     GetEnvironmentStringsW
     GetFileAttributesW
     GetFileSizeEx

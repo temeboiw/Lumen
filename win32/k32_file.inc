@@ -28,7 +28,7 @@
 #define FK_FILE 1
 #define FK_DIR 2
 #define FK_FIND 3
-typedef struct { uint8_t kind; uint8_t root; int fd; int idx; char path[96]; char pat[48]; } FH;
+typedef struct { uint8_t kind; uint8_t root; int fd; int idx; uint32_t owner, recursion; char path[96]; char pat[48]; } FH;
 static FH fh[MAXH];
 static int is_file_handle(HANDLE h) { uintptr_t v = (uintptr_t)h; return v >= FH_BASE && v < FH_BASE + 4 * MAXH; }
 static FH *fh_get(HANDLE h, int kind) {
