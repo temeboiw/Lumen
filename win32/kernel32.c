@@ -1236,7 +1236,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         if (!cpp_gs && x86_diag_ptr(handler)) {
             const volatile BYTE *hb=(const volatile BYTE *)(uintptr_t)handler;
             say(" bytes=");
-            for (DWORD bi=0;bi<8;bi++) {
+            for (DWORD bi=0;bi<32;bi++) {
                 static const char hx[]="0123456789ABCDEF";
                 char pair[2]={hx[hb[bi]>>4],hx[hb[bi]&15]};
                 out_bytes(pair,2);
