@@ -145,7 +145,9 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
         DWORD dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs&&frame>base-20u)return 0;
-        void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
+        /* Ordinary SEH handlers receive the registration node. Only the
+           recognized non-GS C++ thunk expects the EBP establisher. */
+        void *establisher=(void *)(uintptr_t)(cpp_gs==2?frame+12u:frame);
         int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,ctx,&dispatcher_frame);
         if(d==0)return (rec->flags&1u)?0:1;
         if(d==2){
@@ -235,7 +237,9 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
         if(target&&(frame==target||(cpp_gs&&frame+12u==target))){target_node=frame;target_found=1;break;}
         if(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))break;
         if(handler){
-            void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
+            /* Ordinary SEH handlers receive the registration node. Only the
+           recognized non-GS C++ thunk expects the EBP establisher. */
+        void *establisher=(void *)(uintptr_t)(cpp_gs==2?frame+12u:frame);
             int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,&ctx,&dispatcher_frame);
             if(d==3){
                 if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)break;
