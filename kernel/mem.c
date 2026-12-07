@@ -158,7 +158,7 @@ uint64_t pmm_alloc_contig(uint64_t n, uint64_t max_phys) {
     return 0;
 }
 void pmm_free_contig(uint64_t phys, uint64_t n) { for (uint64_t i = 0; i < n; i++) pmm_free(phys + i * 4096); }
-uint64_t vmm_unmap(uint64_t pml4, uint64_t va) {
+uint64_t vmm_unmap_phys(uint64_t pml4, uint64_t va) {
     uint64_t *e = walk_leaf(pml4, va);
     if (!e || !(*e & PTE_P)) return 0;
     uint64_t pa = *e & 0x000FFFFFFFFFF000ULL;
