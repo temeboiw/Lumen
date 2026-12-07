@@ -134,7 +134,7 @@ extern uint64_t user_thread_arg;
 int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub);
 int proc_thread_wait(uint32_t tid, uint64_t timeout_ms);
 int proc_thread_close(uint32_t tid);
-int proc_thread_query(uint32_t tid);
+int64_t proc_thread_query(uint32_t handle);
 void proc_thread_exit(int code) __attribute__((noreturn));
 void proc_init(void);
 int  proc_spawn(const char *cmdline, int parent);

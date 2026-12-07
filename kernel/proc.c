@@ -197,10 +197,10 @@ int proc_thread_close(uint32_t handle) {
     if (t->state == T_RUN || t->state == T_BLOCKED) { t->detached = 1; return 0; }
     return -1;
 }
-int proc_thread_query(uint32_t handle) {
+int64_t proc_thread_query(uint32_t handle) {
     thread_t *t = thread_from_handle(handle);
     if (!t) return -1;
-    return (t->state == T_ZOMBIE || t->state == T_DEAD) ? t->exit_code : 259;
+    return (t->state == T_ZOMBIE || t->state == T_DEAD) ? (uint32_t)t->exit_code : 259;
 }
 
 void proc_thread_exit(int code) {
