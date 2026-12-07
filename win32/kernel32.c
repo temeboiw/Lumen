@@ -1119,6 +1119,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record,handler=f->handler;
         int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if(cpp_gs && frame>base-20u)break;
         DWORD dispatcher_frame=frame;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
         void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
@@ -1219,6 +1220,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record, handler=f->handler, dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if(cpp_gs && frame>stack_base-20u)break;
         if (target && (frame==target || (cpp_gs && frame+12u==target))) {
             target_node=frame;
             target_found=1;
