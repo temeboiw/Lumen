@@ -94,17 +94,7 @@ static int wow_map_pages(uint64_t cr3, uint64_t va, uint64_t size, uint64_t flag
     for (uint64_t p = first; p < end; p += WOW_PAGE) {
         if (vmm_virt_to_phys(cr3, p)) continue;
         uint64_t frame = pmm_alloc();
-        if (!frame) {
-            for (uint64_t q = first; q < p; q += WOW_PAGE)
-                if (vmm_virt_to_phys(cr3, q)) vmm_unmap(cr3, q);
-            return -1;
-        }
-        if (vmm_map(cr3, p, frame, flags)) {
-            pmm_free(frame);
-            for (uint64_t q = first; q < p; q += WOW_PAGE)
-                if (vmm_virt_to_phys(cr3, q)) vmm_unmap(cr3, q);
-            return -1;
-        }
+        if (!frame || vmm_map(cr3, p, frame, flags)) return -1;
         memset(P2V(frame), 0, WOW_PAGE);
     }
     return 0;
@@ -711,8 +701,9 @@ int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
              (uint64_t)candidate + size < WOW_TLS_ALLOC_LIMIT; candidate += WOW_PAGE) {
             if (wow_base_free(cr3, candidate, size)) { base = candidate; break; }
         }
-        if (!base || wow_map_pages(cr3, base, size, PTE_U | PTE_W | PTE_NX)) goto fail;
+        if (!base) goto fail;
         cloned[i] = base;
+        if (wow_map_pages(cr3, base, size, PTE_U | PTE_W | PTE_NX)) goto fail;
         if (wow_tls_copy(cr3, base, source, size) ||
             wow_write_user(cr3, (uint64_t)tls_vector + i * 4u, &base, 4)) goto fail;
     }
