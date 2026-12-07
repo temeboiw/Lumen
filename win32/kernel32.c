@@ -1192,6 +1192,9 @@ static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD 
         "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
         "movl 4(%ebp),%edx\n"        /* EH registration subrecord */
         "movl 12(%ebp),%eax\n"       /* RtlUnwind return value */
+        "movl 16(%ebp),%ebx\n"       /* preserve caller's nonvolatile EBX */
+        "movl 20(%ebp),%esi\n"       /* preserve caller's nonvolatile ESI */
+        "movl 24(%ebp),%edi\n"       /* preserve caller's nonvolatile EDI */
         "movl -4(%edx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
         "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack */
         "leal 12(%edx),%ebp\n"       /* restore the target function's EBP */
@@ -1202,6 +1205,9 @@ static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD 
 EXPORT void RtlUnwind(void *target_frame, void *target_ip,
                             void *exception_record, void *return_value) {
 #if defined(__i386__)
+    DWORD resume_ebx,resume_esi,resume_edi;
+    __asm__ volatile("movl %%ebx,%0;movl %%esi,%1;movl %%edi,%2"
+        :"=m"(resume_ebx),"=m"(resume_esi),"=m"(resume_edi)::"memory");
     DWORD frame=x86_fs_dword(0), target=(DWORD)(uintptr_t)target_frame;
     DWORD target_node=target;
     int target_found=0;
@@ -1262,7 +1268,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
     }
     if (target_ip) {
         if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\n"); ExitProcess(0xC0000026u); }
-        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
+        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value,resume_ebx,resume_esi,resume_edi);
     }
     return;
 #else
