@@ -420,25 +420,72 @@ EXPORT void AcquireSRWLockShared(SRWLOCK *l) {
     for (;;) { uintptr_t v = __atomic_load_n(&l->state, __ATOMIC_ACQUIRE); if (!(v & SRW_WRITER) && v != SRW_WRITER - 1 && __atomic_compare_exchange_n(&l->state, &v, v + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return; sc(SYS_YIELD, 0, 0, 0); }
 }
 EXPORT void ReleaseSRWLockShared(SRWLOCK *l) { __atomic_fetch_sub(&l->state, 1, __ATOMIC_RELEASE); }
+/* CONDITION_VARIABLE packs waiter count in the low word and wake permits in the high word. */
+static uint64_t cv_remove_waiter(volatile uint64_t *state) {
+    uint64_t old = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        uint32_t waiters = (uint32_t)old, permits = (uint32_t)(old >> 32);
+        if (!waiters) return old;
+        uint32_t nw = waiters - 1, np = permits > nw ? nw : permits;
+        uint64_t next = ((uint64_t)np << 32) | nw;
+        if (__atomic_compare_exchange_n(state, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return next;
+    }
+}
 EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flags) {
     if (!cv || !l) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    volatile uintptr_t *seq = (volatile uintptr_t *)cv;
-    uintptr_t observed = __atomic_load_n(seq, __ATOMIC_ACQUIRE);
+    volatile uint64_t *state = (volatile uint64_t *)cv;
+    uint64_t old = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        uint32_t waiters = (uint32_t)old;
+        if (waiters == 0xFFFFFFFFu) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+        uint64_t next = (old & 0xFFFFFFFF00000000ULL) | (uint64_t)(waiters + 1);
+        if (__atomic_compare_exchange_n(state, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
+    }
     if (flags & 1) ReleaseSRWLockShared(l); else ReleaseSRWLockExclusive(l);
     ULONGLONG start = (ULONGLONG)sc(SYS_TICKS, 0, 0, 0);
-    while (__atomic_load_n(seq, __ATOMIC_ACQUIRE) == observed) {
-        if (!ms || (ms != 0xFFFFFFFFu && (ULONGLONG)sc(SYS_TICKS, 0, 0, 0) - start >= ms)) {
+    int awoken = 0;
+    for (;;) {
+        old = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+        uint32_t waiters = (uint32_t)old, permits = (uint32_t)(old >> 32);
+        if (permits) {
+            uint64_t next = ((uint64_t)(permits - 1) << 32) | (uint64_t)(waiters - 1);
+            if (__atomic_compare_exchange_n(state, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { awoken = 1; break; }
+            continue;
+        }
+        ULONGLONG now = (ULONGLONG)sc(SYS_TICKS, 0, 0, 0);
+        if (!ms || (ms != 0xFFFFFFFFu && now - start >= ms)) {
+            cv_remove_waiter(state);
             if (flags & 1) AcquireSRWLockShared(l); else AcquireSRWLockExclusive(l);
             g_last_error = ERROR_TIMEOUT; return 0;
         }
         sc(SYS_SLEEP, 1, 0, 0);
     }
+    (void)awoken;
     if (flags & 1) AcquireSRWLockShared(l); else AcquireSRWLockExclusive(l);
     return 1;
 }
-EXPORT void InitializeConditionVariable(void *cv) { if (cv) __atomic_store_n((uintptr_t *)cv, 0, __ATOMIC_RELAXED); }
-EXPORT void WakeConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uintptr_t *)cv, 1, __ATOMIC_RELEASE); }
-EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uintptr_t *)cv, 1, __ATOMIC_RELEASE); }
+EXPORT void InitializeConditionVariable(void *cv) { if (cv) __atomic_store_n((uint64_t *)cv, 0, __ATOMIC_RELAXED); }
+EXPORT void WakeConditionVariable(void *cv) {
+    if (!cv) return;
+    volatile uint64_t *state = (volatile uint64_t *)cv;
+    uint64_t old = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        uint32_t waiters = (uint32_t)old, permits = (uint32_t)(old >> 32);
+        if (permits >= waiters) return;
+        uint64_t next = ((uint64_t)(permits + 1) << 32) | waiters;
+        if (__atomic_compare_exchange_n(state, &old, next, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) return;
+    }
+}
+EXPORT void WakeAllConditionVariable(void *cv) {
+    if (!cv) return;
+    volatile uint64_t *state = (volatile uint64_t *)cv;
+    uint64_t old = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        uint32_t waiters = (uint32_t)old;
+        uint64_t next = ((uint64_t)waiters << 32) | waiters;
+        if (__atomic_compare_exchange_n(state, &old, next, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) return;
+    }
+}
 
 /* ---- per-thread TLS/FLS ---- */
 #define SLOTS 256

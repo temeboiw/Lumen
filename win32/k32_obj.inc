@@ -4,8 +4,7 @@
  * Honest limits:
  *   - resources: read from the program's own image or kernel32.dll (the only modules that exist); language choice for
  *     "neutral" lookups prefers language 0, then 0x0409, then the first one present
- *   - events/mutexes are process-local (names are accepted and ignored) and there is one thread: waiting on an unsignaled
- *     event with a finite timeout sleeps and times out; waiting on it with INFINITE would hang forever, so it fails instead
+ *   - events/mutexes are process-local (names are accepted and ignored); waits poll the shared atomic state with kernel sleeps
  *   - FormatMessage: system messages use Lumen's own short wording for ~30 common error codes (not Windows' text);
  *     inserts support %1..%99 with %s %S %d %u %x %X %c plus width/'-'/'0'; floats are not supported; the language and
  *     MAX_WIDTH arguments are ignored; output is limited to 4096 UTF-16 units */
