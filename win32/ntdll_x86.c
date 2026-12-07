@@ -158,6 +158,21 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     if(RtlDispatchException(rec,&ctx))return;
     sc(SYS_EXIT,rec->code,0,0);for(;;){}
 }
+#if defined(__i386__)
+/* The x86 SEH registration node is at EBP-8. Resume a target funclet with
+   its owning function's frame restored, not on the temporary unwind stack. */
+static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
+    __asm__ volatile(
+        "movl 4(%esp),%edx\n"
+        "addl $8,%edx\n"
+        "movl 8(%esp),%ecx\n"
+        "movl 12(%esp),%eax\n"
+        "movl %edx,%esp\n"
+        "movl %edx,%ebp\n"
+        "jmp *%ecx\n");
+}
+#endif
+
 EXPORT void RtlUnwind(void *target_frame,void *target_ip,
                        X86_EXCEPTION_RECORD *rec,void *return_value){
     DWORD frame=x86_fs_read(0),target=(DWORD)(uintptr_t)target_frame;
@@ -192,9 +207,8 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
     if(target)__asm__ volatile("movl %0,%%fs:0"::"r"(target):"memory");
     else {DWORD sentinel=0xFFFFFFFFu;__asm__ volatile("movl %0,%%fs:0"::"r"(sentinel):"memory");}
     if(target_ip){
-        __asm__ volatile("movl %0,%%eax; jmp *%1"
-            ::"r"((DWORD)(uintptr_t)return_value),"r"(target_ip):"eax","memory");
-        __builtin_unreachable();
+        if(!target){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
+        x86_unwind_resume(target,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
     }
 }
 static int wlower(WCHAR c){return c>='A'&&c<='Z'?c+32:c;}
