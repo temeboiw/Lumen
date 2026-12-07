@@ -432,7 +432,6 @@ EXPORT DWORD LsaNtStatusToWinError(LONG status) {
 static int g_co_init;
 static DWORD g_co_flags;
 static int g_co_security_set;
-static int g_co_security_refs;
 
 /* A small IMalloc-compatible arena allocator. Allocations are individually
  * tagged and sized; Free is accepted but storage is reclaimed with the
