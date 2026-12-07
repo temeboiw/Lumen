@@ -102,6 +102,7 @@ static int is_file_handle(HANDLE h);                                         /* 
 static int fh_kind_is_open(HANDLE h);
 static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped);
 static BOOL file_close(HANDLE h);
+EXPORT DWORD GetCurrentThreadId(void);
 
 static long out_bytes(const char *p, DWORD n) {
     DWORD done = 0;
