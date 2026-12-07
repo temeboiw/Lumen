@@ -171,8 +171,8 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     sc(SYS_EXIT,rec->code,0,0);for(;;){}
 }
 #if defined(__i386__)
-/* MSVC x86 C++ registration layout: SavedESP, {Next, Handler}, State,
-   then the saved EBP. FS:0 points at the {Next, Handler} subrecord. */
+/* MSVC x86 EH frame: SavedESP at EBP-16, FS:[0] node at EBP-12,
+   and state at EBP-4. The establisher EBP is node+12. */
 static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
     __asm__ volatile(
         "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
