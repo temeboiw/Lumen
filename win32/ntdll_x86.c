@@ -116,6 +116,15 @@ typedef struct {
 typedef struct { DWORD previous,handler; } X86_SEH_FRAME;
 typedef int (__attribute__((cdecl)) *X86_SEH_HANDLER)(X86_EXCEPTION_RECORD *,X86_SEH_FRAME *,X86_CONTEXT *,void *);
 static DWORD x86_fs_read(DWORD off){DWORD v;__asm__ volatile("movl %%fs:(%1),%0":"=r"(v):"r"(off));return v;}
+/* MSVC x86 /GS C++ thunk receives the establisher EBP, not the FS node. */
+static int x86_is_cpp_gs_handler(DWORD handler){
+    if(handler<0x10000u||handler>=0x70000000u)return 0;
+    const volatile uint8_t *h=(const volatile uint8_t *)(uintptr_t)handler;
+    return h[0]==0x90&&h[1]==0x90&&h[2]==0x8B&&h[3]==0x54&&h[4]==0x24&&
+           h[5]==0x08&&h[6]==0x8D&&h[7]==0x42&&h[8]==0x0C&&h[9]==0x8B&&
+           h[10]==0x4A&&(h[11]==0xD4||h[11]==0xF4)&&h[12]==0x33&&
+           h[13]==0xC8&&h[14]==0xE8&&h[19]==0xB8&&h[24]==0xE9;
+}
 EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
     if(!rec||!ctx)return 0;
     DWORD frame=x86_fs_read(0),limit=x86_fs_read(8),base=x86_fs_read(4),last=0,nested=0;
@@ -126,7 +135,9 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
         DWORD next=f->previous,handler=f->handler;
         if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))return 0;
         DWORD dispatcher_frame=frame;
-        int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,ctx,&dispatcher_frame);
+        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+        int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,ctx,&dispatcher_frame);
         if(d==0)return (rec->flags&1u)?0:1;
         if(d==2){
             if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)return 0;
@@ -164,11 +175,11 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
 static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
     __asm__ volatile(
         "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
-        "movl 4(%ebp),%ebx\n"        /* EH registration subrecord */
+        "movl 4(%ebp),%edx\n"        /* EH registration subrecord */
         "movl 12(%ebp),%eax\n"       /* RtlUnwind return value */
-        "movl -4(%ebx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
-        "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack without clobbering ECX/EDX */
-        "leal 12(%ebx),%ebp\n"       /* restore the target function's EBP */
+        "movl -4(%edx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
+        "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack */
+        "leal 12(%edx),%ebp\n"       /* restore the target function's EBP */
         "ret\n");
 }
 #endif
@@ -187,13 +198,17 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
     ctx.ebp=*(volatile DWORD *)(uintptr_t)unwind_frame;
     ctx.eip=*(volatile DWORD *)(uintptr_t)(unwind_frame+4u);
     ctx.esp=unwind_frame+24u;
-    for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu&&frame!=target;depth++){
+    DWORD target_node=target;int target_found=0;
+    for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
         if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
         X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->previous,handler=f->handler,dispatcher_frame=frame;
+        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if(target&&(frame==target||(cpp_gs&&frame+12u==target))){target_node=frame;target_found=1;break;}
         if(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))break;
         if(handler){
-            int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,&dispatcher_frame);
+            void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+            int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,&ctx,&dispatcher_frame);
             if(d==3){
                 if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)break;
                 frame=dispatcher_frame;f=(X86_SEH_FRAME *)(uintptr_t)frame;next=f->previous;
@@ -203,12 +218,12 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
         if(next==0xFFFFFFFFu||next<=frame){frame=next;break;}
         frame=next;
     }
-    if(target&&frame!=target){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
-    if(target)__asm__ volatile("movl %0,%%fs:0"::"r"(target):"memory");
+    if(target&&!target_found){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
+    if(target)__asm__ volatile("movl %0,%%fs:0"::"r"(target_node):"memory");
     else {DWORD sentinel=0xFFFFFFFFu;__asm__ volatile("movl %0,%%fs:0"::"r"(sentinel):"memory");}
     if(target_ip){
         if(!target){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
-        x86_unwind_resume(target,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
+        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
     }
 }
 static int wlower(WCHAR c){return c>='A'&&c<='Z'?c+32:c;}
