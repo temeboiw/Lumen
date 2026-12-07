@@ -131,7 +131,7 @@ static int x86_is_cpp_handler(DWORD handler){
              ((h[15]==0x33&&h[16]==0xC8)||(h[15]==0x31&&h[16]==0xC1))&&
              h[17]==0xE8&&h[22]==0xB8&&h[27]==0xE9;
     int plain=h[0]==0xB8&&h[5]==0xE9;
-    return gs8||gs32||plain;
+    return (gs8||gs32)?1:(plain?2:0);
 }
 EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
     if(!rec||!ctx)return 0;
@@ -145,7 +145,7 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
         DWORD dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs&&frame>base-20u)return 0;
-        void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+        void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
         int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,ctx,&dispatcher_frame);
         if(d==0)return (rec->flags&1u)?0:1;
         if(d==2){
@@ -235,7 +235,7 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
         if(target&&(frame==target||(cpp_gs&&frame+12u==target))){target_node=frame;target_found=1;break;}
         if(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))break;
         if(handler){
-            void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+            void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
             int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,&ctx,&dispatcher_frame);
             if(d==3){
                 if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)break;
