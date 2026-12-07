@@ -125,6 +125,42 @@ void isr_handler(regs_t *r) {
                 if (!pa) { kprintf(" ??"); break; }
                 kprintf(" %02x", *(const uint8_t *)P2V(pa));
             }
+            /* RIP=0 has no instruction bytes to decode. Dump the user stack
+               and nearby frame slots so a null RET/indirect CALL target can
+               be distinguished from a bad exception continuation. */
+            if (current && current->wow64) {
+                kprintf("\n  STACK:");
+                for (uint32_t i = 0; i < 16; i++) {
+                    uint64_t va = r->rsp + (uint64_t)i * 4u;
+                    uint64_t spa = vmm_virt_to_phys(current->cr3, va);
+                    uint32_t word = 0;
+                    if (!spa || va + 4u > 0x100000000ull) {
+                        kprintf(" [%lx]=??", va);
+                        continue;
+                    }
+                    memcpy(&word, P2V(spa), 4);
+                    kprintf(" [%lx]=%08x", va, word);
+                }
+                kprintf("\n  FRAME:");
+                for (int32_t i = -4; i <= 4; i++) {
+                    uint64_t va = (uint32_t)r->rbp + (int64_t)i * 4;
+                    uint64_t fpa = vmm_virt_to_phys(current->cr3, va);
+                    uint32_t word = 0;
+                    if (!fpa) { kprintf(" [%lx]=??", va); continue; }
+                    memcpy(&word, P2V(fpa), 4);
+                    kprintf(" [%lx]=%08x", va, word);
+                }
+                kprintf("\n  INDIRECT:");
+                const uint64_t regs[] = { r->rax, r->rcx, r->rdx, r->rsi, r->rdi };
+                const char *names[] = { "RAX", "RCX", "RDX", "RSI", "RDI" };
+                for (uint32_t i = 0; i < 5; i++) {
+                    uint64_t va = (uint32_t)regs[i];
+                    uint64_t ipa = va ? vmm_virt_to_phys(current->cr3, va) : 0;
+                    uint32_t word = 0;
+                    if (ipa) memcpy(&word, P2V(ipa), 4);
+                    kprintf(" %s[%08x]=%08x", names[i], (uint32_t)va, word);
+                }
+            }
         }
         kprintf("\n -- terminated\x1b[0m\n");
         proc_exit(139);
