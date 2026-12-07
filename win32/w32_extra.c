@@ -271,7 +271,12 @@ EXPORT LONG RegDeleteTreeW(void *hkey, const WCHAR *sub) {
     Key *parent = hk(hkey); DWORD err = 0;
     if (!parent) return ERROR_INVALID_HANDLE;
     LIVE(parent);
-    if (!sub || !sub[0]) { for (Key *c = parent->child; c; c = c->sibling) mark_tree_deleted(c); parent->child = 0; parent->nchild = 0; return ERROR_SUCCESS; }
+    if (!sub || !sub[0]) {
+        for (Key *c = parent->child; c; c = c->sibling) mark_tree_deleted(c);
+        parent->child = 0; parent->nchild = 0;
+        parent->vals = parent->vtail = 0; parent->nvals = 0;
+        return ERROR_SUCCESS;
+    }
     Key *t = walk(parent, sub, 0, 0, &err);
     if (!t) return (LONG)err;
     if (!t->parent) return ERROR_ACCESS_DENIED;
@@ -289,7 +294,14 @@ EXPORT LONG RegGetValueW(void *hkey, const WCHAR *sub, const WCHAR *name, DWORD 
     if (sub && sub[0]) { k = walk(k, sub, 0, 0, &err); if (!k) return (LONG)err; }
     Val *v = find_val(k, name);
     if (!v) return ERROR_FILE_NOT_FOUND;
-    if ((flags & 0xFFFF0000u) != 0) return ERROR_INVALID_PARAMETER;
+    if (flags & ~(0x0000FFFFu | 0x10000000u | 0x20000000u)) return ERROR_INVALID_PARAMETER;
+    DWORD rt = flags & 0xFFFFu;
+    if (rt && rt != 0xFFFFu) {
+        DWORD bit = v->type == 0 ? 0x0001u : v->type == 1 ? 0x0002u : v->type == 2 ? 0x0004u :
+                    v->type == 3 ? 0x0008u : v->type == 4 ? 0x0010u : v->type == 7 ? 0x0020u :
+                    v->type == 11 ? 0x0040u : 0;
+        if (!(rt & bit)) return ERROR_UNSUPPORTED_TYPE;
+    }
     if (type) *type = v->type;
     if (!size) return data ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
     DWORD cap = *size; *size = v->size;
