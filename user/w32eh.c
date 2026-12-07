@@ -173,7 +173,9 @@ void w32main(void) {
     if(unwind_calls!=1 || fs_head()!=(DWORD)(uintptr_t)&frames[1])
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     fs_set(previous);
+    DWORD checkpoint=failures;
     if(!target_unwind_test()) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    if(failures!=checkpoint) put("FAIL: target unwind register/stack restoration\\n");
 
     struct CPP_FRAME {
         DWORD saved_esp, previous, handler, state, saved_ebp;
@@ -190,12 +192,18 @@ void w32main(void) {
     cpp_frames[1].saved_ebp=0;
     expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
+    checkpoint=failures;
     RaiseException(0xE1234567u,0,0,0);
     if(cpp_gs_seen!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    if(failures!=checkpoint) put("FAIL: C++ RaiseException GS dispatch\\n");
     ntdll_record.code=0xE2345678u;
     cpp_gs_seen=0;
+    checkpoint=failures;
+    checkpoint=failures;
     if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    if(failures!=checkpoint) put("FAIL: plain C++ handler dispatch\\n");
+    if(failures!=checkpoint) put("FAIL: ntdll RtlDispatchException GS frame\\n");
     fs_set((DWORD)(uintptr_t)&cpp_frames[1].previous);
     expected_establisher=(DWORD)(uintptr_t)&cpp_frames[1].saved_ebp;
     cpp_gs_seen=0;
@@ -204,10 +212,12 @@ void w32main(void) {
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
     expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
     cpp_gs_unwind_seen=0;
+    checkpoint=failures;
     RtlUnwind(&cpp_frames[1].saved_ebp,0,0,0);
     if(cpp_gs_unwind_seen!=1 ||
        fs_head()!=(DWORD)(uintptr_t)&cpp_frames[1].previous)
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    if(failures!=checkpoint) put("FAIL: C++ RtlUnwind target traversal\\n");
     fs_set(previous);
 
     put(failures?"PHASE 2 X86 C++ EH ABI TEST FAIL\n":"PHASE 2 X86 C++ EH ABI TEST PASS\n");
