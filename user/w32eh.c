@@ -26,6 +26,7 @@ __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n 
 
 static volatile DWORD caught, unwind_calls, failures, expected_esp, expected_unwind_esp;
 static volatile DWORD cpp_gs_seen, cpp_gs_unwind_seen, expected_establisher;
+static volatile DWORD target_unwind_failure;
 static HANDLE output;
 
 static void put(const char *s) {
@@ -199,16 +200,15 @@ void w32main(void) {
     ntdll_record.code=0xE2345678u;
     cpp_gs_seen=0;
     checkpoint=failures;
-    checkpoint=failures;
     if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-    if(failures!=checkpoint) put("FAIL: plain C++ handler dispatch\\n");
-    if(failures!=checkpoint) put("FAIL: ntdll RtlDispatchException GS frame\\n");
+    if(failures!=checkpoint) put("FAIL: ntdll RtlDispatchException GS frame\n");
     fs_set((DWORD)(uintptr_t)&cpp_frames[1].previous);
     expected_establisher=(DWORD)(uintptr_t)&cpp_frames[1].saved_ebp;
     cpp_gs_seen=0;
     if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    if(cpp_gs_seen!=1) put("FAIL: plain C++ handler dispatch\n");
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
     expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
     cpp_gs_unwind_seen=0;
