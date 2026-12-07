@@ -22,7 +22,7 @@ typedef struct {
     U64 Dr0,Dr1,Dr2,Dr3,Dr6,Dr7;
     U64 Rax,Rcx,Rdx,Rbx,Rsp,Rbp,Rsi,Rdi;
     U64 R8,R9,R10,R11,R12,R13,R14,R15,Rip;
-    U8 tail[512];
+    U8 tail[976];
 } X64_CONTEXT;
 
 typedef struct {
@@ -178,18 +178,32 @@ __declspec(dllexport) void *__cdecl RtlVirtualUnwind(U32 type,U64 image,U64 pc,
     if(establisher)*establisher=e;
     return (void *)(uintptr_t)h;
 }
-__declspec(dllexport) void __cdecl RtlCaptureContext(X64_CONTEXT *ctx){
-    if(!ctx)return;
-    copy_bytes(ctx,(const void *)ctx,sizeof(*ctx));
-    ctx->ContextFlags=0x0010000fu;
+__declspec(dllexport) __attribute__((naked)) void RtlCaptureContext(X64_CONTEXT *ctx){
     __asm__ volatile(
-      "mov %%rax,0x78(%0);mov %%rcx,0x80(%0);mov %%rdx,0x88(%0);"
-      "mov %%rbx,0x90(%0);lea 8(%%rsp),%%rax;mov %%rax,0x98(%0);"
-      "mov %%rbp,0xa0(%0);mov %%rsi,0xa8(%0);mov %%rdi,0xb0(%0);"
-      "mov %%r8,0xb8(%0);mov %%r9,0xc0(%0);mov %%r10,0xc8(%0);"
-      "mov %%r11,0xd0(%0);mov %%r12,0xd8(%0);mov %%r13,0xe0(%0);"
-      "mov %%r14,0xe8(%0);mov %%r15,0xf0(%0);"
-      "mov (%%rsp),%%rax;mov %%rax,0xf8(%0)"
-      ::"r"(ctx):"rax","memory");
-    __asm__ volatile("pushfq; popq %0":"=m"(ctx->EFlags));
+      "mov %rax,0x78(%rcx)\\n"
+      "mov %rcx,0x80(%rcx)\\n"
+      "mov %rdx,0x88(%rcx)\\n"
+      "mov %rbx,0x90(%rcx)\\n"
+      "lea 8(%rsp),%rax; mov %rax,0x98(%rcx)\\n"
+      "mov %rbp,0xa0(%rcx)\\n"
+      "mov %rsi,0xa8(%rcx)\\n"
+      "mov %rdi,0xb0(%rcx)\\n"
+      "mov %r8,0xb8(%rcx)\\n"
+      "mov %r9,0xc0(%rcx)\\n"
+      "mov %r10,0xc8(%rcx)\\n"
+      "mov %r11,0xd0(%rcx)\\n"
+      "mov %r12,0xd8(%rcx)\\n"
+      "mov %r13,0xe0(%rcx)\\n"
+      "mov %r14,0xe8(%rcx)\\n"
+      "mov %r15,0xf0(%rcx)\\n"
+      "mov (%rsp),%rax; mov %rax,0xf8(%rcx)\\n"
+      "pushfq; popq 0x44(%rcx)\\n"
+      "movl $0x0010000f,0x30(%rcx)\\n"
+      "movw %cs,%ax; movw %ax,0x38(%rcx)\\n"
+      "movw %ds,%ax; movw %ax,0x3a(%rcx)\\n"
+      "movw %es,%ax; movw %ax,0x3c(%rcx)\\n"
+      "movw %fs,%ax; movw %ax,0x3e(%rcx)\\n"
+      "movw %gs,%ax; movw %ax,0x40(%rcx)\\n"
+      "movw %ss,%ax; movw %ax,0x42(%rcx)\\n"
+      "ret\\n");
 }
