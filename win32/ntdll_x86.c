@@ -163,12 +163,13 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
    then the saved EBP. FS:0 points at the {Next, Handler} subrecord. */
 static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
     __asm__ volatile(
-        "movl 4(%esp),%edx\n"       /* EH registration subrecord */
-        "movl 8(%esp),%ecx\n"       /* target funclet */
-        "movl 12(%esp),%eax\n"      /* RtlUnwind return value */
-        "movl -4(%edx),%esp\n"      /* C++ EH SavedESP precedes the SEH subrecord */
-        "leal 12(%edx),%ebp\n"      /* Saved EBP follows State, Handler and Next */
-        "jmp *%ecx\n");
+        "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
+        "movl 4(%ebp),%ebx\n"        /* EH registration subrecord */
+        "movl 12(%ebp),%eax\n"       /* RtlUnwind return value */
+        "movl -4(%ebx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
+        "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack without clobbering ECX/EDX */
+        "leal 12(%ebx),%ebp\n"       /* restore the target function's EBP */
+        "ret\n");
 }
 #endif
 
