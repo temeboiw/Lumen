@@ -132,11 +132,12 @@ void proc_exit(int code) {
 int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub) {
     if (!current || current->wow64 || current->state != P_RUN) return -1;
     if (!entry || !return_stub || entry >= USER_LIMIT || return_stub >= USER_LIMIT) return -1;
-    if ((stack_top & 15u) || stack_top < 16 || stack_top >= USER_LIMIT) return -1;
-    uint64_t user_sp = stack_top - 8;
+    if ((stack_top & 15u) || stack_top < 40 || stack_top >= USER_LIMIT) return -1;
+    /* Win64 callee entry: return address plus the required 32-byte shadow space. */
+    uint64_t user_sp = stack_top - 40;
     if (!vmm_user_ok(current->cr3, entry, 1, 0) ||
         !vmm_user_ok(current->cr3, return_stub, 1, 0) ||
-        !vmm_user_ok(current->cr3, user_sp, 8, 1)) return -1;
+        !vmm_user_ok(current->cr3, user_sp, 40, 1)) return -1;
     int slot = -1;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { slot = i; break; }

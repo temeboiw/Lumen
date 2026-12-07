@@ -536,6 +536,12 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID p
     g_last_error = ERROR_NOT_SUPPORTED; return 0;
 }
 EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) { ExitProcess(code); }
+#else
+EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID parameter, DWORD flags, DWORD *thread_id) {
+    (void)attrs; (void)stack_size; (void)start; (void)parameter; (void)flags; (void)thread_id;
+    g_last_error = ERROR_NOT_SUPPORTED; return 0;
+}
+EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) { ExitProcess(code); }
 #endif
 
 EXPORT HANDLE GetCurrentProcess(void) { return PSEUDO_PROCESS; }
