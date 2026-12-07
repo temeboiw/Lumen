@@ -15,6 +15,9 @@ typedef struct { NTSTATUS ExitStatus; uint32_t PebBaseAddress, AffinityMask; int
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000Du)
 #define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004u)
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102u)
+#define STATUS_INVALID_HANDLE ((NTSTATUS)0xC0000008u)
+#define K32_THREAD_HANDLE_TAG 0x70000000u
+#define K32_THREAD_HANDLE_MASK 0x0FFFFFFFu
 
 static int32_t sc(uint32_t n, uint32_t a, uint32_t b, uint32_t c) {
     uint32_t r;
@@ -71,9 +74,21 @@ EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULO
     }
     return STATUS_NOT_IMPLEMENTED;
 }
-EXPORT NTSTATUS NtClose(HANDLE h){(void)h;return STATUS_SUCCESS;}
+EXPORT NTSTATUS NtClose(HANDLE h){
+    if ((h & 0xF0000000u) == K32_THREAD_HANDLE_TAG) {
+        int32_t r=sc(SYS_THREAD_CLOSE,h & K32_THREAD_HANDLE_MASK,0,0);
+        return r==0?STATUS_SUCCESS:STATUS_INVALID_HANDLE;
+    }
+    return STATUS_SUCCESS;
+}
 EXPORT NTSTATUS NtWaitForSingleObject(HANDLE h,BOOL alertable,const int64_t *timeout){
-    (void)h;(void)alertable;if(timeout){sc(SYS_SLEEP,nt_timeout_ms(*timeout),0,0);return STATUS_TIMEOUT;}return STATUS_NOT_IMPLEMENTED;
+    (void)alertable;
+    if ((h & 0xF0000000u) == K32_THREAD_HANDLE_TAG) {
+        uint32_t ms=timeout?nt_timeout_ms(*timeout):0xFFFFFFFFu;
+        int32_t r=sc(SYS_THREAD_WAIT,h & K32_THREAD_HANDLE_MASK,ms,0);
+        return r==0?STATUS_SUCCESS:(r==-2?STATUS_TIMEOUT:STATUS_INVALID_HANDLE);
+    }
+    return STATUS_NOT_IMPLEMENTED;
 }
 static uintptr_t heap_cursor,heap_end;
 EXPORT void *RtlAllocateHeap(HANDLE heap,ULONG flags,SIZE_T size){
