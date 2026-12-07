@@ -13,6 +13,8 @@
 #define MAX_THREADS 64
 #define USER_THREAD_STACK_TOP 0x0000700000000000ULL
 #define USER_THREAD_STACK_STRIDE 0x01000000ULL
+#define USER_THREAD_TEB_TOP 0x00006FFF00000000ULL
+#define USER_THREAD_TEB_STRIDE 0x2000ULL
 
 typedef struct regs {
     uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
@@ -67,7 +69,7 @@ void isr_handler(regs_t *r);
 void syscall_dispatch(regs_t *r);
 void wow64_trace_dump(const char *reason);
 extern uint64_t kernel_rsp0;
-extern uint64_t user_fs_base;
+extern uint64_t user_fs_base, user_gs_base;
 void syscall_entry(void);
 void switch_context(uint64_t *old_sp, uint64_t new_sp);
 void first_entry(void);
@@ -128,7 +130,7 @@ typedef struct thread {
     int state, wait_kind;
     uint64_t wait_arg, wait_deadline, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
     uint64_t user_stack_base, user_stack_size;
-    uint64_t wow64_teb, wow64_tls_vector;
+    uint64_t wow64_teb, wow64_tls_vector, native_teb, gs_base;
     uint32_t wow_tls_count, wow_tls_blocks[64], wow_tls_sizes[64];
     int exit_code, detached;
     proc_t *process;

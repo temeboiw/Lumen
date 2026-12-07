@@ -6,7 +6,7 @@ proc_t procs[MAX_PROC];
 thread_t threads[MAX_THREADS];
 proc_t *current;
 thread_t *current_thread;
-uint64_t user_fs_base;
+uint64_t user_fs_base, user_gs_base;
 static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
@@ -18,14 +18,17 @@ static void thread_release_user_resources(thread_t *t) {
     if (t->user_stack_size)
         for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
             vmm_unmap(cr3, t->user_stack_base + off);
-    if (t->wow64_teb) vmm_unmap(cr3, t->wow64_teb);
+    if (t->wow64_teb)
+        for (uint64_t off = 0; off < 0x2000; off += 4096) vmm_unmap(cr3, t->wow64_teb + off);
     if (t->wow64_tls_vector) vmm_unmap(cr3, t->wow64_tls_vector);
+    if (t->native_teb)
+        for (uint64_t off = 0; off < 0x2000; off += 4096) vmm_unmap(cr3, t->native_teb + off);
     for (uint32_t i = 0; i < t->wow_tls_count && i < 64; i++)
         if (t->wow_tls_blocks[i])
             for (uint32_t off = 0; off < t->wow_tls_sizes[i]; off += 4096)
                 vmm_unmap(cr3, (uint64_t)t->wow_tls_blocks[i] + off);
     t->user_stack_base = t->user_stack_size = 0;
-    t->wow64_teb = t->wow64_tls_vector = 0;
+    t->wow64_teb = t->wow64_tls_vector = t->native_teb = t->gs_base = 0;
     t->wow_tls_count = 0;
     memset(t->wow_tls_blocks, 0, sizeof t->wow_tls_blocks);
     memset(t->wow_tls_sizes, 0, sizeof t->wow_tls_sizes);
@@ -91,6 +94,7 @@ void proc_init(void) {
     t->ksp = (uint64_t)ik;
     procs[0].kstack_top = t->kstack_top;
     current = &procs[0]; current_thread = t;
+    user_fs_base = user_gs_base = 0;
     tss_set_rsp0(t->kstack_top);
 }
 
@@ -116,8 +120,10 @@ void schedule(void) {
         __asm__ volatile("mov %0,%%cr3" :: "r"(next->process->cr3) : "memory");
     tss_set_rsp0(next->kstack_top);
     user_fs_base = next->fs_base;
+    user_gs_base = next->gs_base;
     user_thread_arg = next->start_arg;
     __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)next->fs_base), "d"((uint32_t)(next->fs_base >> 32)));
+    __asm__ volatile("wrmsr" :: "c"(0xC0000101u), "a"((uint32_t)next->gs_base), "d"((uint32_t)(next->gs_base >> 32)));
     switch_context(&prev->ksp, next->ksp);
     proc_thread_reap_deferred();
 }
@@ -207,7 +213,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     uint64_t teb = 0;
     uint32_t tls_vector = 0, thread_tls_blocks[64] = {0}, thread_tls_sizes[64] = {0};
     if (wow) {
-        teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * 4096;
+        teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * WOW64_THREAD_TEB_STRIDE;
         tls_vector = WOW64_THREAD_TLS_BASE - (uint32_t)slot * 4096;
         uint32_t thread_id = (generation << 6) | (uint32_t)slot;
         if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, tls_vector,

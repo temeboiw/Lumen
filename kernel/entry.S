@@ -143,6 +143,11 @@ first_entry:
     mov rdx, rax
     shr rdx, 32
     wrmsr
+    mov ecx, 0xC0000101
+    mov rax, qword ptr [rip + user_gs_base]
+    mov rdx, rax
+    shr rdx, 32
+    wrmsr
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx

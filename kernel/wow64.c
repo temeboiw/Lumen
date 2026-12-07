@@ -620,12 +620,12 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     if(wow_tls_initialize(cr3,exe_base,info->image_size,info)) { DbgPrint("SysWOW64: PE32 TLS initialization failed\n"); return -4; }
     uint32_t peb=0x7FFE0000u, teb=0x7FFD0000u, params=0x7FFC0000u;
     uint32_t strings=0x7FFB0000u, ldr=0x7FF90000u, entries=0x7FF91000u, heap=0x7FF80000u;
-    if(!wow_base_free(cr3,peb,0x1000)||!wow_base_free(cr3,teb,0x1000)||
+    if(!wow_base_free(cr3,peb,0x1000)||!wow_base_free(cr3,teb,0x2000)||
        !wow_base_free(cr3,params,0x1000)||!wow_base_free(cr3,strings,0x8000)||
        !wow_base_free(cr3,ldr,0x1000)||!wow_base_free(cr3,entries,0x1000)||
        !wow_base_free(cr3,heap,0x10000)) return -4;
     if(wow_map_pages(cr3,peb,0x1000,PTE_U|PTE_W|PTE_NX)||
-       wow_map_pages(cr3,teb,0x1000,PTE_U|PTE_W|PTE_NX)||
+       wow_map_pages(cr3,teb,0x2000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,params,0x1000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,strings,0x8000,PTE_U|PTE_W|PTE_NX)||
        wow_map_pages(cr3,ldr,0x1000,PTE_U|PTE_W|PTE_NX)||
@@ -712,14 +712,14 @@ int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
                          uint32_t thread_id, uint32_t *tls_blocks, uint32_t *tls_sizes) {
     if (!cr3 || !teb || !tls_vector || !process || !process->wow64_peb ||
         teb >= 0x80000000u || tls_vector >= 0x80000000u ||
-        !wow_base_free(cr3, teb, WOW_PAGE) ||
+        !wow_base_free(cr3, teb, 2 * WOW_PAGE) ||
         !wow_base_free(cr3, tls_vector, WOW_PAGE)) return -1;
     uint32_t cloned[WOW_TLS_SLOTS] = {0};
     if (!tls_blocks || !tls_sizes) return -1;
     memset(tls_blocks, 0, WOW_TLS_SLOTS * sizeof(uint32_t));
     memset(tls_sizes, 0, WOW_TLS_SLOTS * sizeof(uint32_t));
     if (wow_map_pages(cr3, tls_vector, WOW_PAGE, PTE_U | PTE_W | PTE_NX) ||
-        wow_map_pages(cr3, teb, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) goto fail;
+        wow_map_pages(cr3, teb, 2 * WOW_PAGE, PTE_U | PTE_W | PTE_NX)) goto fail;
     for (uint32_t i = 0; i < process->wow_tls_count && i < WOW_TLS_SLOTS; i++) {
         uint32_t size = process->wow_tls_sizes[i], source = process->wow_tls_blocks[i];
         if (!size || !source) continue;
@@ -753,7 +753,8 @@ fail:
         for (uint32_t off = 0; off < process->wow_tls_sizes[j]; off += WOW_PAGE)
             vmm_unmap(cr3, cloned[j] + off);
     if (vmm_virt_to_phys(cr3, tls_vector)) vmm_unmap(cr3, tls_vector);
-    if (vmm_virt_to_phys(cr3, teb)) vmm_unmap(cr3, teb);
+    for (uint64_t off = 0; off < 2 * WOW_PAGE; off += WOW_PAGE)
+        if (vmm_virt_to_phys(cr3, (uint64_t)teb + off)) vmm_unmap(cr3, (uint64_t)teb + off);
     return -1;
 }
 
