@@ -612,6 +612,8 @@ int proc_spawn(const char *cmdline, int parent) {
     t->state = T_RUN; t->process = p;
     t->kstack_top = (uint64_t)kstacks[ti] + sizeof kstacks[ti];
     t->fs_base = is_wow64 ? wow_teb : 0;
+    if (is_wow64) Wow64SetTebClientId(cr3, (uint32_t)wow_teb, (uint32_t)p->pid,
+                                      (generation << 6) | (uint32_t)ti);
     uint64_t *k = (uint64_t *)t->kstack_top;
     *--k = is_wow64 ? 0x3B : 0x1B; *--k = sp; *--k = 0x202; *--k = is_wow64 ? 0x43 : 0x23; *--k = entry;
     *--k = (uint64_t)first_entry;

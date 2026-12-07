@@ -758,3 +758,8 @@ fail:
 }
 
 
+
+void Wow64SetTebClientId(uint64_t cr3, uint32_t teb, uint32_t pid, uint32_t tid) {
+    uint32_t ids[2] = { tid, pid };
+    if (cr3 && teb) wow_write_user(cr3, (uint64_t)teb + 0x20, ids, sizeof ids);
+}
