@@ -35,8 +35,8 @@ static DWORD fs_head(void) {
 static void fs_set(DWORD v) {
     __asm__ volatile("movl %0,%%fs:0"::"r"(v):"memory");
 }
-static void CDECL gs_cookie_probe(void) { }
-static int CDECL cpp_gs_probe_body(EXCEPTION_RECORD *rec,void *establisher,
+__attribute__((used,noinline)) static void CDECL gs_cookie_probe(void) { }
+__attribute__((used,noinline)) static int CDECL cpp_gs_probe_body(EXCEPTION_RECORD *rec,void *establisher,
                                    CONTEXT *context,DWORD *dispatcher) {
     (void)rec;(void)context;(void)dispatcher;
     if((DWORD)(uintptr_t)establisher!=expected_establisher)
@@ -44,6 +44,7 @@ static int CDECL cpp_gs_probe_body(EXCEPTION_RECORD *rec,void *establisher,
     __atomic_add_fetch(&cpp_gs_seen,1,__ATOMIC_RELAXED);
     return 0; /* ExceptionContinueExecution */
 }
+extern void cpp_gs_probe_handler(void);
 __asm__(
 ".text\n"
 ".globl _cpp_gs_probe_handler\n"
