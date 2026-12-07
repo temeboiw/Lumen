@@ -1119,7 +1119,14 @@ static int x86_is_cpp_handler(DWORD handler) {
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
     DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0,nested_frame=0;
     say("SEH: dispatch code=");say_hex(rec->code);
-    say(" flags=");say_hex(rec->flags);say(" EIP=");say_hex(ctx->eip);say("\n");
+    say(" flags=");say_hex(rec->flags);say(" EIP=");say_hex(ctx->eip);
+    say(" ESP=");say_hex(ctx->esp);say(" EBP=");say_hex(ctx->ebp);
+    if(rec->code==0xE06D7363u){
+        say(" info=");say_hex((DWORD)rec->information[0]);say("/");
+        say_hex((DWORD)rec->information[1]);say("/");
+        say_hex((DWORD)rec->information[2]);
+    }
+    say("\n");
     for(DWORD depth=0;depth<LUMEN_EXCEPTION_MAX_FRAMES;depth++){
         if(frame==0xFFFFFFFFu){say("SEH: end sentinel\n");break;}
         if((frame&3u)||base<8u||frame<limit||frame>base-8u||frame<=last){
@@ -1131,6 +1138,10 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs && frame>base-20u)break;
         DWORD dispatcher_frame=frame;
+        if(cpp_gs){
+            say("SEH: C++ frame=");say_hex(frame);say(" kind=");say_hex((DWORD)cpp_gs);
+            say(" state=");say_hex(*(volatile DWORD *)(uintptr_t)(frame+8u));say("\n");
+        }
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
         /* Ordinary SEH handlers receive the registration node. Only the
            recognized non-GS C++ thunk expects the EBP establisher. */
@@ -1300,6 +1311,9 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
     }
     if (target_ip) {
         if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\n"); ExitProcess(0xC0000026u); }
+        say("RtlUnwind: resume ip=");say_hex((DWORD)(uintptr_t)target_ip);
+        say(" value=");say_hex((DWORD)(uintptr_t)return_value);
+        say(" ebp=");say_hex(resume_ebp);say(" esp=");say_hex(resume_esp);say("\n");
         x86_unwind_resume((DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value,resume_ebx,resume_esi,resume_edi,resume_ebp,resume_esp);
     }
     return;
