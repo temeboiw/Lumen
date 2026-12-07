@@ -187,19 +187,20 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
         return -3;
     }
+    uint32_t generation = (thread_generation[slot] + 1) & 0x003FFFFFu;
+    if (!generation) generation = 1;
     uint64_t teb = 0;
     if (wow) {
         teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * 4096;
         uint32_t tls_vector = WOW64_THREAD_TLS_BASE - (uint32_t)slot * 4096;
+        uint32_t thread_id = (generation << 6) | (uint32_t)slot;
         if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, tls_vector,
-                                 (uint32_t)stack_base, (uint32_t)stack_top, current)) {
+                                 (uint32_t)stack_base, (uint32_t)stack_top, current, thread_id)) {
             for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
             return -3;
         }
     }
     thread_t *t = &threads[slot];
-    uint32_t generation = (thread_generation[slot] + 1) & 0x003FFFFFu;
-    if (!generation) generation = 1;
     thread_generation[slot] = generation;
     memset(t, 0, sizeof *t);
     t->tid = (uint32_t)slot;
