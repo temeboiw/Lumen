@@ -1045,7 +1045,7 @@ typedef struct { DWORD record, handler; } LUMEN_SEH_FRAME;
 /* On 32-bit Windows the fourth language-handler argument is a pointer
    to the dispatcher frame pointer (used for nested/collided unwind), not
    the x64 DISPATCHER_CONTEXT structure. */
-typedef int (__attribute__((stdcall)) *LUMEN_SEH_HANDLER)(
+typedef int (__attribute__((cdecl)) *LUMEN_SEH_HANDLER)(
     LUMEN_EXCEPTION_RECORD *, LUMEN_SEH_FRAME *, LUMEN_X86_CONTEXT *, void *);
 typedef LONG (__attribute__((stdcall)) *LUMEN_FILTER)(void *);
 
