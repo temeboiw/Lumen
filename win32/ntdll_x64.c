@@ -179,7 +179,15 @@ __declspec(dllexport) void *__cdecl RtlVirtualUnwind(U32 type,U64 image,U64 pc,
     RUNTIME_FUNCTION *fn,X64_CONTEXT *ctx,U64 *handler_data,U64 *establisher,
     void *context_pointers){
     (void)type;(void)context_pointers;
-    if(!ctx||!fn||!image)return 0;
+    if(!ctx)return 0;
+    if(!fn){
+        if(handler_data)*handler_data=0;
+        if(establisher)*establisher=ctx->Rsp;
+        ctx->Rip=*(U64 *)(uintptr_t)ctx->Rsp;
+        ctx->Rsp+=8;
+        return 0;
+    }
+    if(!image)return 0;
     U64 h=0,hd=0,e=0;
     if(!unwind_one(image,fn,pc,ctx,&e,&hd,&h))return 0;
     if(handler_data)*handler_data=hd;
@@ -206,7 +214,7 @@ __declspec(dllexport) __attribute__((naked)) void RtlCaptureContext(X64_CONTEXT 
       "mov %r15,0xf0(%rcx)\\n"
       "mov (%rsp),%rax; mov %rax,0xf8(%rcx)\\n"
       "pushfq; popq 0x44(%rcx)\\n"
-      "movl $0x0010000f,0x30(%rcx)\\n"
+      "movl $0x00100007,0x30(%rcx)\\n"
       "movw %cs,%ax; movw %ax,0x38(%rcx)\\n"
       "movw %ds,%ax; movw %ax,0x3a(%rcx)\\n"
       "movw %es,%ax; movw %ax,0x3c(%rcx)\\n"
