@@ -69,7 +69,13 @@ $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/de
 
 # x86 exception-dispatch ABI and RtlUnwind regression test (runs under SysWOW64).
 $CLANG $WF -c user/w32eh.c -o $B/syswow/w32eh.o
-$LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x14000000 /fixed /out:$B/user/w32eh.exe $B/syswow/w32eh.o $B/syswow/kernel32.lib
+$LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x14000000 /fixed \
+  /alternatename:__imp__GetStdHandle@4=__imp__GetStdHandle \
+  /alternatename:__imp__WriteFile@20=__imp__WriteFile \
+  /alternatename:__imp__RaiseException@16=__imp__RaiseException \
+  /alternatename:__imp__RtlUnwind@16=__imp__RtlUnwind \
+  /alternatename:__imp__ExitProcess@4=__imp__ExitProcess \
+  /out:$B/user/w32eh.exe $B/syswow/w32eh.o $B/syswow/kernel32.lib
 
 $LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_ord.lib >/dev/null
 $CLANG $UF -c user/w32adv.c -o $B/win32/w32adv.o
