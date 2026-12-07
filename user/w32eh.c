@@ -1,4 +1,4 @@
-/* Phase 2 x86 SEH ABI and unwind regression test. Run: w32eh.exe */
+/* Phase 2 x86 C++ establisher and unwind ABI regression test. Run: w32eh.exe */
 #include <stdint.h>
 typedef uint32_t DWORD;
 typedef void *HANDLE;
@@ -172,6 +172,6 @@ void w32main(void) {
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     fs_set(previous);
 
-    put(failures?"PHASE 2 X86 SEH ABI TEST FAIL\n":"PHASE 2 X86 SEH ABI TEST PASS\n");
+    put(failures?"PHASE 2 X86 C++ EH ABI TEST FAIL\n":"PHASE 2 X86 C++ EH ABI TEST PASS\n");
     ExitProcess(failures?1:0);
 }
