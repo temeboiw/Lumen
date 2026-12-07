@@ -103,7 +103,7 @@ extern uint64_t kernel_pml4;
 
 /* ---- processes ---- */
 enum { P_FREE = 0, P_RUN, P_BLOCKED, P_ZOMBIE };
-enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP };
+enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP, W_TID };
 typedef struct { int kind; int node; uint64_t size, pos; int flags; } fd_t;
 #define MAX_FD 8
 typedef struct proc {
@@ -118,11 +118,11 @@ typedef struct proc {
 /* A schedulable execution context is separate from its owning process.
  * Threads share the owner's address space and process resources, but have
  * independent kernel stacks, saved contexts, wait state and user FS base. */
-enum { T_FREE = 0, T_RUN, T_BLOCKED, T_DEAD };
+enum { T_FREE = 0, T_RUN, T_BLOCKED, T_ZOMBIE, T_DEAD };
 typedef struct thread {
     uint32_t tid;
     int state, wait_kind;
-    uint64_t wait_arg, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
+    uint64_t wait_arg, wait_deadline, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
     int exit_code;
     proc_t *process;
 } thread_t;
@@ -132,6 +132,7 @@ extern thread_t *current_thread;
 extern thread_t threads[MAX_THREADS];
 extern uint64_t user_thread_arg;
 int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub);
+int proc_thread_wait(uint32_t tid, uint64_t timeout_ms);
 void proc_thread_exit(int code) __attribute__((noreturn));
 void proc_init(void);
 int  proc_spawn(const char *cmdline, int parent);

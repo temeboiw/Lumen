@@ -73,6 +73,9 @@ void syscall_dispatch(regs_t *r) {
     case SYS_THREAD_EXIT:
         if (!compat32) proc_thread_exit((int)a);
         break;
+    case SYS_THREAD_WAIT:
+        if (!compat32) ret = proc_thread_wait((uint32_t)a, b);
+        break;
     case SYS_MAPFB: {
         const BootInfo *bi = boot_info();
         if (!vmm_user_ok(current->cr3, a, sizeof(fbinfo_t), 1)) break;

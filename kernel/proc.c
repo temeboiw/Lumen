@@ -9,7 +9,6 @@ thread_t *current_thread;
 uint64_t user_fs_base;
 static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
-static uint32_t next_tid = 1;
 
 static void idle_thread_entry(void) {
     for (;;) {
@@ -30,6 +29,12 @@ static int thread_runnable(thread_t *t) {
                 if (procs[i].state != P_FREE && procs[i].pid == (int)t->wait_arg)
                     return procs[i].state == P_ZOMBIE;
             return 1;
+        }
+        if (t->wait_kind == W_TID) {
+            uint32_t id = (uint32_t)t->wait_arg;
+            if (id < MAX_THREADS && threads[id].process == t->process &&
+                threads[id].state == T_ZOMBIE) return 1;
+            return t->wait_deadline && ticks >= t->wait_deadline;
         }
         return 1;
     default: return 0;
@@ -68,7 +73,7 @@ void schedule(void) {
         if (thread_runnable(&threads[i])) { next = &threads[i]; break; }
     }
     if (next == prev) return;
-    if (next->state == T_BLOCKED) { next->state = T_RUN; next->wait_kind = W_NONE; }
+    if (next->state == T_BLOCKED) { next->state = T_RUN; next->wait_kind = W_NONE; next->wait_deadline = 0; }
     current_thread = next;
     current = next->process;
     if (next->process->cr3 != prev->process->cr3)
@@ -138,8 +143,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_
     if (slot < 0) return -2;
     thread_t *t = &threads[slot];
     memset(t, 0, sizeof *t);
-    t->tid = next_tid++;
-    if (!next_tid) next_tid = 1;
+    t->tid = (uint32_t)slot;
     t->state = T_RUN;
     t->process = current;
     t->start_arg = arg;
@@ -153,12 +157,33 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_
     return (int)t->tid;
 }
 
+int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
+    if (!current || tid == 0 || tid >= MAX_THREADS) return -1;
+    thread_t *target = &threads[tid];
+    if (target->process != current || target == current_thread) return -1;
+    if (target->state == T_DEAD || target->state == T_FREE) return -1;
+    if (target->state != T_ZOMBIE && timeout_ms == 0) return -2;
+    uint64_t deadline = timeout_ms == UINT64_MAX ? 0 : ticks + (timeout_ms + 9) / 10;
+    while (target->state != T_ZOMBIE) {
+        current_thread->wait_kind = W_TID;
+        current_thread->wait_arg = tid;
+        current_thread->wait_deadline = deadline;
+        current_thread->state = T_BLOCKED;
+        schedule();
+        if (deadline && ticks >= deadline && target->state != T_ZOMBIE) return -2;
+    }
+    int code = target->exit_code;
+    target->state = T_DEAD;
+    target->process = 0;
+    return code;
+}
+
 void proc_thread_exit(int code) {
     thread_t *t = current_thread;
     proc_t *owner = current;
     if (!t || !owner || t == &threads[0]) for (;;) __asm__ volatile("cli; hlt");
     t->exit_code = code;
-    t->state = T_DEAD;
+    t->state = T_ZOMBIE;
     int live = 0;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == owner &&
