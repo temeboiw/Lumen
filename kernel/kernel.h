@@ -113,6 +113,7 @@ typedef struct proc {
     int pid, parent, state, wait_kind, exit_code, wow64;
     uint64_t wait_arg, cr3, ksp, kstack_top, cpu_ticks;
     uint64_t wow64_peb, wow64_teb;
+    uint32_t wow_tls_count, wow_tls_blocks[64], wow_tls_sizes[64];
     uint64_t brk;
     fd_t fds[MAX_FD];
     char name[32];

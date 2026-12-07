@@ -443,6 +443,8 @@ static void wow_link_lists(uint32_t base, uint32_t count, uint32_t offset, uint3
 #define WOW_TLS_ALLOC_STRIDE 0x01000000u
 static uint32_t wow_tls_next_index;
 static uint32_t wow_tls_next_base;
+static uint32_t wow_tls_template[WOW_TLS_SLOTS];
+static uint32_t wow_tls_sizes[WOW_TLS_SLOTS];
 
 /* Keep static TLS away from the process heap: proc_spawn initializes brk at
    0x10000000, so allocating TLS there lets the first sbrk overwrite it. */
@@ -521,6 +523,8 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
                  src1, src0, dst1, dst0, raw_size, td.start, block);
     }
     uint32_t index = wow_tls_next_index++;
+    wow_tls_template[index] = block;
+    wow_tls_sizes[index] = alloc_size;
     if (wow_write_user(cr3, td.index, &index, sizeof index) ||
         wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &block, sizeof block)) return -1;
     return 0;
@@ -530,6 +534,8 @@ static int wow_tls_initialize(uint64_t cr3, uint32_t exe_base, uint32_t exe_size
                               const wow64_image_info_t *exe_info) {
     wow_tls_next_index = 0;
     wow_tls_next_base = WOW_TLS_ALLOC_BASE;
+    memset(wow_tls_template, 0, sizeof wow_tls_template);
+    memset(wow_tls_sizes, 0, sizeof wow_tls_sizes);
     memset(wow_tls_callbacks, 0, sizeof wow_tls_callbacks);
     memset(wow_tls_callback_count, 0, sizeof wow_tls_callback_count);
     if (!wow_base_free(cr3, WOW_TLS_VECTOR, WOW_PAGE) ||
@@ -671,23 +677,55 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     return 0;
 }
 
-int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t stack_base,
-                         uint32_t stack_top, uint32_t peb) {
-    if (!cr3 || !teb || !peb || teb >= 0x80000000u ||
-        !wow_base_free(cr3, teb, WOW_PAGE)) return -1;
-    if (wow_map_pages(cr3, teb, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) return -1;
+void Wow64CaptureTls(proc_t *process) {
+    if (!process) return;
+    process->wow_tls_count = wow_tls_next_index;
+    memcpy(process->wow_tls_blocks, wow_tls_template, sizeof wow_tls_template);
+    memcpy(process->wow_tls_sizes, wow_tls_sizes, sizeof wow_tls_sizes);
+}
+
+int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
+                         uint32_t stack_base, uint32_t stack_top, proc_t *process) {
+    if (!cr3 || !teb || !tls_vector || !process || !process->wow64_peb ||
+        teb >= 0x80000000u || tls_vector >= 0x80000000u ||
+        !wow_base_free(cr3, teb, WOW_PAGE) ||
+        !wow_base_free(cr3, tls_vector, WOW_PAGE)) return -1;
+    uint32_t cloned[WOW_TLS_SLOTS] = {0};
+    if (wow_map_pages(cr3, tls_vector, WOW_PAGE, PTE_U | PTE_W | PTE_NX) ||
+        wow_map_pages(cr3, teb, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) {
+        if (vmm_virt_to_phys(cr3, tls_vector)) vmm_unmap(cr3, tls_vector);
+        if (vmm_virt_to_phys(cr3, teb)) vmm_unmap(cr3, teb);
+        return -1;
+    }
+    for (uint32_t i = 0; i < process->wow_tls_count && i < WOW_TLS_SLOTS; i++) {
+        uint32_t size = process->wow_tls_sizes[i], source = process->wow_tls_blocks[i];
+        if (!size || !source) continue;
+        uint32_t base = 0;
+        for (uint32_t candidate = WOW_TLS_ALLOC_BASE;
+             (uint64_t)candidate + size < WOW_TLS_ALLOC_LIMIT; candidate += WOW_PAGE) {
+            if (wow_base_free(cr3, candidate, size)) { base = candidate; break; }
+        }
+        if (!base || wow_map_pages(cr3, base, size, PTE_U | PTE_W | PTE_NX) ||
+            wow_tls_copy(cr3, base, source, size)) {
+            for (uint32_t j = 0; j < WOW_TLS_SLOTS; j++) if (cloned[j])
+                for (uint32_t off = 0; off < process->wow_tls_sizes[j]; off += WOW_PAGE)
+                    vmm_unmap(cr3, cloned[j] + off);
+            vmm_unmap(cr3, tls_vector);
+            vmm_unmap(cr3, teb);
+            return -1;
+        }
+        cloned[i] = base;
+        if (wow_write_user(cr3, (uint64_t)tls_vector + i * 4u, &base, 4)) return -1;
+    }
     wow_teb_min_t t;
     memset(&t, 0, sizeof t);
     t.exception_list = 0xFFFFFFFFu;
     t.stack_base = stack_top;
     t.stack_limit = stack_base;
     t.self = teb;
-    t.tls_pointer = WOW_TLS_VECTOR;
-    t.process_environment_block = peb;
-    if (wow_write_user(cr3, teb, &t, sizeof t)) {
-        vmm_unmap(cr3, teb);
-        return -1;
-    }
+    t.tls_pointer = tls_vector;
+    t.process_environment_block = (uint32_t)process->wow64_peb;
+    if (wow_write_user(cr3, teb, &t, sizeof t)) return -1;
     return 0;
 }
 

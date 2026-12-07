@@ -190,8 +190,9 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     uint64_t teb = 0;
     if (wow) {
         teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * 4096;
-        if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, (uint32_t)stack_base,
-                                 (uint32_t)stack_top, (uint32_t)current->wow64_peb)) {
+        uint32_t tls_vector = WOW64_THREAD_TLS_BASE - (uint32_t)slot * 4096;
+        if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, tls_vector,
+                                 (uint32_t)stack_base, (uint32_t)stack_top, current)) {
             for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
             return -3;
         }
@@ -575,6 +576,7 @@ int proc_spawn(const char *cmdline, int parent) {
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
     p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64; p->wow64_peb = wow_peb; p->wow64_teb = wow_teb;
+    if (is_wow64) Wow64CaptureTls(p);
     const char *bn = base_name(path);
     size_t nl = strlen(bn); if (nl > 31) nl = 31;
     memcpy(p->name, bn, nl);

@@ -9,6 +9,7 @@
 #define WOW64_THREAD_STACK_TOP 0x6F000000u
 #define WOW64_THREAD_STACK_STRIDE 0x00801000u
 #define WOW64_THREAD_TEB_BASE 0x7FF00000u
+#define WOW64_THREAD_TLS_BASE 0x7FF60000u
 
 #define WOW64_IMAGE_DOS_SIGNATURE 0x5A4D
 #define WOW64_IMAGE_NT_SIGNATURE  0x00004550
@@ -106,5 +107,6 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
                      const wow64_image_info_t *info, uint64_t *entry,
                      const char *image_path, const char *command_line,
                      uint64_t *peb_out, uint64_t *teb_out);
-int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t stack_base,
-                         uint32_t stack_top, uint32_t peb);
+void Wow64CaptureTls(proc_t *process);
+int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
+                         uint32_t stack_base, uint32_t stack_top, proc_t *process);
