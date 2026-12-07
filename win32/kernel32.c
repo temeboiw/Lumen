@@ -1098,14 +1098,16 @@ static __attribute__((always_inline)) inline void x86_capture_context(LUMEN_X86_
 static int x86_diag_ptr(DWORD p) { return p>=0x10000u && p<0x70000000u; }
 /* MSVC x86 /GS C++ handler thunk. Its second argument is the establisher
    EBP, while FS:[0] points at the registration subrecord at EBP-12. */
-static int x86_is_cpp_gs_handler(DWORD handler) {
+static int x86_is_cpp_handler(DWORD handler) {
     if (!x86_diag_ptr(handler)) return 0;
     const volatile BYTE *h=(const volatile BYTE *)(uintptr_t)handler;
-    return h[0]==0x90 && h[1]==0x90 && h[2]==0x8B && h[3]==0x54 &&
+    int gs=h[0]==0x90 && h[1]==0x90 && h[2]==0x8B && h[3]==0x54 &&
            h[4]==0x24 && h[5]==0x08 && h[6]==0x8D && h[7]==0x42 &&
            h[8]==0x0C && h[9]==0x8B && h[10]==0x4A &&
            (h[11]==0xD4 || h[11]==0xF4) && h[12]==0x33 &&
            h[13]==0xC8 && h[14]==0xE8 && h[19]==0xB8 && h[24]==0xE9;
+    int plain=h[0]==0xB8 && h[5]==0xE9;
+    return gs || plain;
 }
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
     DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0,nested_frame=0;
@@ -1119,7 +1121,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record,handler=f->handler;
         if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))break;
-        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs && frame>base-20u)break;
         DWORD dispatcher_frame=frame;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
@@ -1220,7 +1222,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         if ((frame&3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u) break;
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record, handler=f->handler, dispatcher_frame=frame;
-        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs && frame>stack_base-20u)break;
         if (target && (frame==target || (cpp_gs && frame+12u==target))) {
             target_node=frame;
