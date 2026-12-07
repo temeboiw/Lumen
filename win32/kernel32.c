@@ -1328,7 +1328,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         __asm__ volatile("movl %0,%%fs:0" :: "r"(sentinel) : "memory");
     }
     if (target_ip) {
-        if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\\n"); ExitProcess(0xC0000026u); }
+        if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\n"); ExitProcess(0xC0000026u); }
         x86_unwind_resume(target,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
     }
     return;
