@@ -1314,7 +1314,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         say("RtlUnwind: resume ip=");say_hex((DWORD)(uintptr_t)target_ip);
         say(" value=");say_hex((DWORD)(uintptr_t)return_value);
         say(" ebp=");say_hex(resume_ebp);say(" esp=");say_hex(resume_esp);
-        if(resume_ebp>=stack_limit && resume_ebp<=stack_base-8u){
+        if(resume_ebp>=stack_limit+20u && resume_ebp<=stack_base-8u){
             DWORD caller_ret=*(volatile DWORD *)(uintptr_t)(resume_ebp+4u);
             say(" caller-ret=");say_hex(caller_ret);
             say(" saved-fs=");say_hex(*(volatile DWORD *)(uintptr_t)(resume_ebp-8u));
