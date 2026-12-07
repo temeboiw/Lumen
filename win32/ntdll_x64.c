@@ -162,6 +162,7 @@ static int unwind_one(U64 image,RUNTIME_FUNCTION *fn,U64 control,X64_CONTEXT *c,
                       U64 *est,U64 *handler_data,U64 *handler){
     if(!fn||fn->UnwindData==0)return 0;
     const U8 *ui=(const U8 *)(uintptr_t)(image+fn->UnwindData);
+    if(control<image+fn->BeginAddress||control>=image+fn->EndAddress)return 0;
     U8 vf=ui[0],prolog=ui[1],count=ui[2],frame=ui[3];
     U8 version=vf&7u,flags=vf>>3;
     if(version!=1u||count>128u||(flags&UNW_FLAG_CHAININFO&&flags&3u))return 0;
