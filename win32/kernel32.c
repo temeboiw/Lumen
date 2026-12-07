@@ -1114,7 +1114,7 @@ static int x86_is_cpp_handler(DWORD handler) {
              ((h[15]==0x33 && h[16]==0xC8) || (h[15]==0x31 && h[16]==0xC1)) &&
              h[17]==0xE8 && h[22]==0xB8 && h[27]==0xE9;
     int plain=h[0]==0xB8 && h[5]==0xE9;
-    return gs8 || gs32 || plain;
+    return (gs8 || gs32) ? 1 : (plain ? 2 : 0);
 }
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
     DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0,nested_frame=0;
@@ -1132,7 +1132,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         if(cpp_gs && frame>base-20u)break;
         DWORD dispatcher_frame=frame;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
-        void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+        void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
         int d=fn(rec,establisher,ctx,&dispatcher_frame);
 
         if(d==LUMEN_EXCEPTION_CONTINUE_EXECUTION){
@@ -1261,7 +1261,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         }
         if (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u)) break;
         if (handler) {
-            void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+            void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
             int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,&ctx,&dispatcher_frame);
             if (disposition==3) {
                 if ((dispatcher_frame&3u)||dispatcher_frame<stack_limit||dispatcher_frame>stack_base-8u) break;
