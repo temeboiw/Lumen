@@ -1107,60 +1107,10 @@ static int x86_is_cpp_gs_handler(DWORD handler) {
            (h[11]==0xD4 || h[11]==0xF4) && h[12]==0x33 &&
            h[13]==0xC8 && h[14]==0xE8 && h[19]==0xB8 && h[24]==0xE9;
 }
-static void x86_diag_words(const char *tag,DWORD p,DWORD n) {
-    say(tag); say_hex(p);
-    if(!x86_diag_ptr(p)){say(" (not in expected PE32 image range)\n");return;}
-    const volatile DWORD *w=(const volatile DWORD *)(uintptr_t)p;
-    if(n>16)n=16;
-    for(DWORD i=0;i<n;i++){say(" ");say_hex(w[i]);}
-    say("\n");
-}
-static void x86_diag_bytes(const char *tag,DWORD p,DWORD n) {
-    say(tag);say_hex(p);
-    if(!x86_diag_ptr(p)){say(" (not in expected PE32 image range)\n");return;}
-    const volatile BYTE *v=(const volatile BYTE *)(uintptr_t)p;
-    if(n>64)n=64;
-    for(DWORD i=0;i<n;i++){if(!(i&15u))say("\n  ");say_hex(v[i]);say(" ");}
-    say("\n");
-}
-static void x86_diag_eh(DWORD fi,DWORD ti) {
-    /* MSVC I386 EH3 FuncInfo is ten DWORDs; preserve raw fields as toolsets vary. */
-    x86_diag_words("SEH: FuncInfo @",fi,10);
-    x86_diag_words("SEH: ThrowInfo @",ti,4);
-    if(!x86_diag_ptr(ti))return;
-    DWORD cta=*((const volatile DWORD *)(uintptr_t)ti+3);
-    if(!x86_diag_ptr(cta))return;
-    DWORD count=*(const volatile DWORD *)(uintptr_t)cta;
-    say("SEH: CatchableTypeArray @");say_hex(cta);say(" count=");say_hex(count);say("\n");
-    if(count>8)count=8;
-    for(DWORD i=0;i<count;i++){
-        DWORD ct=*(const volatile DWORD *)(uintptr_t)(cta+4+i*4);
-        x86_diag_words("SEH: CatchableType @",ct,5);
-        if(x86_diag_ptr(ct)){
-            DWORD td=*(const volatile DWORD *)(uintptr_t)(ct+4);
-            x86_diag_words("SEH: TypeDescriptor @",td,2);
-            if(x86_diag_ptr(td))x86_diag_bytes("SEH: decorated type name @",td+8,48);
-        }
-    }
-}
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
     DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0,nested_frame=0;
-    say("\n========== WOW64 EXCEPTION BEGIN ==========\n");
-    say("SEH: record=");say_hex((DWORD)(uintptr_t)rec);
-    say(" context=");say_hex((DWORD)(uintptr_t)ctx);
-    say(" code=");say_hex(rec->code);say(" flags=");say_hex(rec->flags);
-    say(" address=");say_hex(rec->address);say(" params=");say_hex(rec->parameter_count);say("\n");
-    for(DWORD i=0;i<rec->parameter_count&&i<15;i++){
-        say("SEH: information[");say_hex(i);say("]=");say_hex((DWORD)rec->information[i]);say("\n");
-    }
-    say("SEH: EIP=");say_hex(ctx->eip);say(" ESP=");say_hex(ctx->esp);
-    say(" EBP=");say_hex(ctx->ebp);say(" EFLAGS=");say_hex(ctx->eflags);say("\n");
-    say("SEH: EAX=");say_hex(ctx->eax);say(" EBX=");say_hex(ctx->ebx);
-    say(" ECX=");say_hex(ctx->ecx);say(" EDX=");say_hex(ctx->edx);say("\n");
-    say("SEH: ESI=");say_hex(ctx->esi);say(" EDI=");say_hex(ctx->edi);
-    say(" CS=");say_hex(ctx->seg_cs);say(" SS=");say_hex(ctx->seg_ss);
-    say(" FS=");say_hex(ctx->seg_fs);say(" GS=");say_hex(ctx->seg_gs);say("\n");
-    say("SEH: chain=");say_hex(frame);say(" limit=");say_hex(limit);say(" base=");say_hex(base);say("\n");
+    say("SEH: dispatch code=");say_hex(rec->code);
+    say(" flags=");say_hex(rec->flags);say(" EIP=");say_hex(ctx->eip);say("\n");
     for(DWORD depth=0;depth<LUMEN_EXCEPTION_MAX_FRAMES;depth++){
         if(frame==0xFFFFFFFFu){say("SEH: end sentinel\n");break;}
         if((frame&3u)||base<8u||frame<limit||frame>base-8u||frame<=last){
@@ -1168,42 +1118,21 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         }
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record,handler=f->handler;
-        say("SEH: FRAME depth=");say_hex(depth);say(" frame=");say_hex(frame);
-        say(" next=");say_hex(next);say(" handler=");say_hex(handler);say("\n");
-        if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))){say("SEH: invalid chain link\n");break;}
-        say("SEH: stack window:");
-        for(int32_t off=-32;off<=64;off+=4){
-            uint64_t at=(uint64_t)frame+(int64_t)off;
-            if(at<limit||at+4>base)continue;
-            if(!(off&15))say("\n  ");
-            say("[");say_hex((DWORD)off);say("]=");say_hex(*(volatile DWORD *)(uintptr_t)at);say(" ");
-        }
-        say("\nSEH: handler bytes:");
-        const volatile BYTE *hb=(const volatile BYTE *)(uintptr_t)handler;
-        for(DWORD i=0;i<48;i++){if(!(i&15u))say("\n  ");say_hex(hb[i]);say(" ");}
-        say("\n");
         int cpp_gs=x86_is_cpp_gs_handler(handler);
         if(cpp_gs){
-            DWORD establisher=frame+12u;
-            say("SEH: MSVC C++ GS establisher=");say_hex(establisher);say("\n");
             int32_t disp=*(const volatile int32_t *)(uintptr_t)(handler+25u);
             DWORD runtime=(DWORD)(handler+29u+(DWORD)disp);
             DWORD fi=*(const volatile DWORD *)(uintptr_t)(handler+20u);
-            say("SEH: C++ handler runtime=");say_hex(runtime);say(" FuncInfo=");say_hex(fi);say("\n");
-            x86_diag_eh(fi,rec->parameter_count>2?(DWORD)rec->information[2]:0);
+            (void)runtime; (void)fi;
         }
-        say("SEH: CALL handler frame=");say_hex(frame);say(" context=");say_hex((DWORD)(uintptr_t)ctx);
         DWORD dispatcher_frame=frame;
-        say(" dispatcher-frame=");say_hex(dispatcher_frame);say("\n");
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
         void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
         int d=fn(rec,establisher,ctx,&dispatcher_frame);
-        say("SEH: RETURN disposition=");say_hex((DWORD)d);
-        say(" dispatcher-frame=");say_hex(dispatcher_frame);
-        say(" EIP=");say_hex(ctx->eip);say(" ESP=");say_hex(ctx->esp);say("\n");
+
         if(d==LUMEN_EXCEPTION_CONTINUE_EXECUTION){
             if(rec->flags&LUMEN_EXCEPTION_NONCONTINUABLE){say("SEH: continuation rejected: noncontinuable\n");return 0;}
-            say("SEH: continuation accepted\n========== WOW64 EXCEPTION END ==========\n");return 1;
+            return 1;
         }
         if(d==2){
             if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u){
@@ -1217,7 +1146,6 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         if(frame==nested_frame){nested_frame=0;rec->flags&=~LUMEN_EXCEPTION_NESTED_CALL;}
         last=frame;frame=next;
     }
-    say("SEH: no handler accepted exception\n========== WOW64 EXCEPTION END ==========\n");
     return 0;
 }
 #endif
