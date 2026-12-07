@@ -166,9 +166,12 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
     if(!rec){zero(&local,sizeof local);local.code=0xC0000026u;rec=&local;}
     rec->flags|=2u;
     if(!target)rec->flags|=4u;
-    __asm__ volatile("movl %%esp,%0":"=m"(ctx.esp));
-    __asm__ volatile("movl %%ebp,%0":"=m"(ctx.ebp));
-    ctx.eip=(DWORD)(uintptr_t)__builtin_return_address(0);
+    /* RtlUnwind is stdcall with four 32-bit arguments. Report the caller's
+       post-return stack and frame, not this routine's temporary local stack. */
+    DWORD unwind_frame=(DWORD)(uintptr_t)__builtin_frame_address(0);
+    ctx.ebp=*(volatile DWORD *)(uintptr_t)unwind_frame;
+    ctx.eip=*(volatile DWORD *)(uintptr_t)(unwind_frame+4u);
+    ctx.esp=unwind_frame+24u;
     for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu&&frame!=target;depth++){
         if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
         X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
