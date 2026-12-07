@@ -64,6 +64,7 @@ for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000 user32:0x62000
   $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:$DEF /out:$B/syswow/$n.dll $B/syswow/$n.o $B/syswow/compiler_rt.o
 done
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
+$LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
 
@@ -75,7 +76,7 @@ $LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x
   /alternatename:__imp__RaiseException@16=__imp__RaiseException \
   /alternatename:__imp__RtlUnwind@16=__imp__RtlUnwind \
   /alternatename:__imp__ExitProcess@4=__imp__ExitProcess \
-  /out:$B/user/w32eh.exe $B/syswow/w32eh.o $B/syswow/kernel32.lib
+  /out:$B/user/w32eh.exe $B/syswow/w32eh.o $B/syswow/kernel32.lib $B/syswow/ntdll.lib
 
 $LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_ord.lib >/dev/null
 $CLANG $UF -c user/w32adv.c -o $B/win32/w32adv.o
