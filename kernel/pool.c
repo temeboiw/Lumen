@@ -133,7 +133,7 @@ static int pool_grow(uint64_t need) {
         uint64_t f = pmm_alloc();
         if (!f || vmm_map(kernel_pml4, pool_end + i * 4096, f, PTE_W | PTE_NX)) {
             if (f) pmm_free(f);
-            while (i--) pmm_free(vmm_unmap(kernel_pml4, pool_end + i * 4096));
+            while (i--) pmm_free(vmm_unmap_phys(kernel_pml4, pool_end + i * 4096));
             return -1;
         }
     }
