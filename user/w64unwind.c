@@ -19,7 +19,7 @@ IMP HANDLE GetStdHandle(U32);
 IMP int WriteFile(HANDLE,const void *,U32,U32 *,void *);
 IMP __attribute__((noreturn)) void ExitProcess(U32);
 static void put(const char *s){U32 n=0;while(s[n])n++;WriteFile(GetStdHandle((U32)-11),s,n,&n,0);}
-__attribute__((noinline,used)) static void unwind_lookup_probe(void){__asm__ volatile(\"nop\");}
+__attribute__((noinline,used)) static void unwind_lookup_probe(void){__asm__ volatile("nop");}
 void w32start(void){
  struct { U8 pad[0x100]; RUNTIME_FUNCTION fn; U32 align; U8 unwind[16]; } image={0};
  image.fn.BeginAddress=0x1000;image.fn.EndAddress=0x1100;
