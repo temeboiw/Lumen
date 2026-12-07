@@ -53,7 +53,7 @@ static int thread_runnable(thread_t *t) {
             uint32_t handle = (uint32_t)t->wait_arg;
             uint32_t id = handle & 63u, generation = handle >> 6;
             if (id && id < MAX_THREADS && threads[id].generation == generation &&
-                (threads[id].state == T_DEAD ||
+                (threads[id].state == T_FREE || threads[id].state == T_DEAD ||
                  (threads[id].process == t->process && threads[id].state == T_ZOMBIE))) return 1;
             return t->wait_deadline && ticks >= t->wait_deadline;
         }
@@ -219,7 +219,8 @@ int proc_thread_wait(uint32_t handle, uint64_t timeout_ms) {
     if (target->state != T_ZOMBIE && timeout_ms == 0) return -2;
     uint64_t deadline = (timeout_ms == UINT64_MAX || timeout_ms == 0xFFFFFFFFu) ? 0 : ticks + (timeout_ms + 9) / 10;
     while (target->state != T_ZOMBIE) {
-        if (target->state == T_DEAD || target->generation != (handle >> 6)) return -1;
+        if (target->state == T_FREE || target->state == T_DEAD ||
+            target->generation != (handle >> 6)) return -1;
         current_thread->wait_kind = W_TID;
         current_thread->wait_arg = handle;
         current_thread->wait_deadline = deadline;

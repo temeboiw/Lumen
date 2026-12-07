@@ -1,15 +1,8 @@
-/* kernel32.dll for Lumen - Win32 milestone 2a: the non-file core. Original code, freestanding, single-threaded.
+/* kernel32.dll for Lumen - freestanding Win32 base APIs.
  *
- * Implemented: process/handle basics, heap + local memory, virtual memory (allocation only), critical sections, SRW locks,
- * TLS/FLS, SList, pointer encoding, system/version info, clocks and the performance counter, code-page conversion (UTF-8
- * and Latin-1 only), ASCII locale mapping, console handles/output, module handles and GetProcAddress for modules that are
- * already mapped, and loud failure for exceptions.
- *
- * Deliberately NOT implemented yet (the import is simply absent, so a program needing it is refused by the loader):
- *   file/directory API, resources, FormatMessage, handles other than the console, threads, and events.
- *
- * Honest limitations, each one documented where it matters:
- *   - one thread only: locks never block, TLS/FLS are plain arrays, GetCurrentThreadId == process id
+ * Thread creation, generation-safe IDs/handles, kernel-scheduled contexts, per-thread TLS/FLS,
+ * critical sections, SRW locks, condition variables, events, mutexes and thread waits are
+ * implemented in this module. Remaining unsupported Win32 APIs fail explicitly at their call sites.
  *   - GetVersionExW reports Windows 10.0 build 19045 (what installers expect); Lumen is not Windows
  *   - HeapFree/VirtualFree release nothing (bump arena); VirtualProtect refuses to make memory executable
  *   - LoadLibrary only "finds" kernel32.dll (already loaded); there is no run-time loader yet
@@ -96,7 +89,6 @@ static int is_console(HANDLE h) { return h == HANDLE_STDIN || h == HANDLE_STDOUT
 #define THREAD_HANDLE_TAG 0x70000000u
 static int is_thread_handle(HANDLE h) { return ((uintptr_t)h & 0xF0000000u) == THREAD_HANDLE_TAG; }
 static DWORD thread_handle_id(HANDLE h) { return (DWORD)((uintptr_t)h & 0x0FFFFFFFu); }
-static DWORD thread_handle_tid(HANDLE h) { return thread_handle_id(h) & 63u; }
 static int is_file_handle(HANDLE h);                                         /* file/dir/find handles live in k32_file.inc */
 static int fh_kind_is_open(HANDLE h);
 static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped);
@@ -477,9 +469,13 @@ static void *slot_get(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i) 
     void *v=values[tid][i]; tls_fls_release(); g_last_error=0; return v;
 }
 EXPORT DWORD TlsAlloc(void) {
-    DWORD i=slot_alloc(tls_used); if(i!=0xFFFFFFFFu) {
-        tls_fls_acquire(); for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0; tls_fls_release();
-    } return i;
+    tls_fls_acquire();
+    for (DWORD i=0;i<SLOTS;i++) if (!tls_used[i]) {
+        tls_used[i]=1;
+        for (DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0;
+        tls_fls_release(); return i;
+    }
+    tls_fls_release(); g_last_error=ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu;
 }
 EXPORT BOOL TlsFree(DWORD i) {
     tls_fls_acquire();
@@ -490,10 +486,13 @@ EXPORT BOOL TlsFree(DWORD i) {
 EXPORT LPVOID TlsGetValue(DWORD i) { return slot_get(tls_used,tls_val,i); }
 EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) { return slot_set(tls_used,tls_val,i,v); }
 EXPORT DWORD FlsAlloc(void *callback) {
-    DWORD i=slot_alloc(fls_used); if(i!=0xFFFFFFFFu) {
-        tls_fls_acquire(); fls_callback[i]=callback;
-        for(DWORD t=0;t<MAX_THREADS;t++) fls_val[t][i]=0; tls_fls_release();
-    } return i;
+    tls_fls_acquire();
+    for (DWORD i=0;i<SLOTS;i++) if (!fls_used[i]) {
+        fls_used[i]=1; fls_callback[i]=callback;
+        for (DWORD t=0;t<MAX_THREADS;t++) fls_val[t][i]=0;
+        tls_fls_release(); return i;
+    }
+    tls_fls_release(); g_last_error=ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu;
 }
 EXPORT BOOL FlsFree(DWORD i) {
     tls_fls_acquire();
