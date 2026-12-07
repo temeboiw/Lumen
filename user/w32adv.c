@@ -3,7 +3,7 @@
 #include <stdint.h>
 typedef void *HANDLE; typedef uint16_t WCHAR; typedef uint32_t DWORD; typedef int32_t LONG; typedef uint8_t BYTE;
 #define IMP __declspec(dllimport)
-IMP HANDLE GetStdHandle(DWORD); IMP int WriteFile(HANDLE, const void *, DWORD, DWORD *, void *); IMP __attribute__((noreturn)) void ExitProcess(DWORD); IMP DWORD GetLastError(void);
+IMP HANDLE GetStdHandle(DWORD); IMP int WriteFile(HANDLE, const void *, DWORD, DWORD *, void *); IMP __attribute__((noreturn)) void ExitProcess(DWORD); IMP DWORD GetLastError(void); IMP int CloseHandle(HANDLE);
 IMP LONG RegCreateKeyExW(void *, const WCHAR *, DWORD, WCHAR *, DWORD, DWORD, void *, void **, DWORD *); IMP LONG RegOpenKeyExW(void *, const WCHAR *, DWORD, DWORD, void **);
 IMP LONG RegCloseKey(void *); IMP LONG RegSetValueExW(void *, const WCHAR *, DWORD, DWORD, const BYTE *, DWORD); IMP LONG RegQueryValueExW(void *, const WCHAR *, DWORD *, DWORD *, BYTE *, DWORD *);
 IMP LONG RegDeleteValueW(void *, const WCHAR *); IMP LONG RegDeleteKeyW(void *, const WCHAR *); IMP LONG RegEnumKeyExW(void *, DWORD, WCHAR *, DWORD *, DWORD *, WCHAR *, DWORD *, void *);
@@ -76,6 +76,7 @@ void w32main(void) {
     check(GetTokenInformation(tok, 20, &elev, 4, &rl) && elev == 1 && rl == 4, "TokenElevation says elevated");
     check(!GetTokenInformation(tok, 20, &elev, 2, &rl) && rl == 4, "too-small buffer reports the needed size");
     check(!GetTokenInformation(tok, 1, &elev, 4, &rl), "an unsupported information class fails");
+    check(CloseHandle(tok), "CloseHandle accepts the OpenProcessToken pseudo-handle");
     check(LsaNtStatusToWinError(0) == 0 && LsaNtStatusToWinError((LONG)0xC0000022u) == 5 && LsaNtStatusToWinError((LONG)0xC0001234u) == 317, "LsaNtStatusToWinError: known and unmapped statuses");
 
     check(CoInitializeEx(0, 2) == 0 && CoInitializeEx(0, 2) == 1, "CoInitializeEx: S_OK first, S_FALSE when repeated");
