@@ -117,13 +117,15 @@ typedef struct { DWORD previous,handler; } X86_SEH_FRAME;
 typedef int (__attribute__((cdecl)) *X86_SEH_HANDLER)(X86_EXCEPTION_RECORD *,X86_SEH_FRAME *,X86_CONTEXT *,void *);
 static DWORD x86_fs_read(DWORD off){DWORD v;__asm__ volatile("movl %%fs:(%1),%0":"=r"(v):"r"(off));return v;}
 /* MSVC x86 /GS C++ thunk receives the establisher EBP, not the FS node. */
-static int x86_is_cpp_gs_handler(DWORD handler){
+static int x86_is_cpp_handler(DWORD handler){
     if(handler<0x10000u||handler>=0x70000000u)return 0;
     const volatile uint8_t *h=(const volatile uint8_t *)(uintptr_t)handler;
-    return h[0]==0x90&&h[1]==0x90&&h[2]==0x8B&&h[3]==0x54&&h[4]==0x24&&
+    int gs=h[0]==0x90&&h[1]==0x90&&h[2]==0x8B&&h[3]==0x54&&h[4]==0x24&&
            h[5]==0x08&&h[6]==0x8D&&h[7]==0x42&&h[8]==0x0C&&h[9]==0x8B&&
            h[10]==0x4A&&(h[11]==0xD4||h[11]==0xF4)&&h[12]==0x33&&
            h[13]==0xC8&&h[14]==0xE8&&h[19]==0xB8&&h[24]==0xE9;
+    int plain=h[0]==0xB8&&h[5]==0xE9;
+    return gs||plain;
 }
 EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
     if(!rec||!ctx)return 0;
@@ -135,7 +137,7 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
         DWORD next=f->previous,handler=f->handler;
         if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))return 0;
         DWORD dispatcher_frame=frame;
-        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs&&frame>base-20u)return 0;
         void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
         int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,ctx,&dispatcher_frame);
@@ -204,7 +206,7 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
         if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
         X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->previous,handler=f->handler,dispatcher_frame=frame;
-        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        int cpp_gs=x86_is_cpp_handler(handler);
         if(cpp_gs&&frame>base-20u)break;
         if(target&&(frame==target||(cpp_gs&&frame+12u==target))){target_node=frame;target_found=1;break;}
         if(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))break;
