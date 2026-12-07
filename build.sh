@@ -33,12 +33,17 @@ echo "== [3b] win32: kernel32.dll + test programs"
 mkdir -p $B/win32
 $CLANG $UF -c win32/kernel32.c -o $B/win32/kernel32.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180000000 /fixed /dynamicbase:no /def:win32/kernel32.def /out:$B/win32/kernel32.dll /implib:$B/win32/kernel32.lib $B/win32/kernel32.o
+# Native x64 ntdll: PE exception-directory lookup and UNWIND_INFO processing.
+$CLANG $UF -c win32/ntdll_x64.c -o $B/win32/ntdll_x64.o
+$LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180500000 /fixed /dynamicbase:no /def:win32/ntdll_x64.def /out:$B/win32/ntdll.dll /implib:$B/win32/ntdll.lib $B/win32/ntdll_x64.o
 $LLD_LINK /lib /machine:x64 /def:win32/badk32.def /out:$B/win32/badk32.lib >/dev/null
 for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32 w32thread:kernel32; do
   src=${t%%:*}; lib=${t##*:}
   $CLANG $UF -c user/$src.c -o $B/win32/$src.o
   $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$src.exe $B/win32/$src.o $B/win32/$lib.lib
 done
+$CLANG $UF -c user/w64unwind.c -o $B/win32/w64unwind.o
+$LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w64unwind.exe $B/win32/w64unwind.o $B/win32/kernel32.lib $B/win32/ntdll.lib
 
 # 3c. advapi32 / ole32 / oleaut32 / user32 (one source, four DLLs, each at its own fixed base) + the milestone-3 self-test
 echo "== [3c] win32: advapi32 ole32 oleaut32 user32"
@@ -115,6 +120,8 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\lspci.exe
 \Windows\System32\dxdiag.exe
 \Windows\System32\kernel32.dll
+\Windows\System32\ntdll.dll
+\Windows\System32\w64unwind.exe
 \Windows\System32\advapi32.dll
 \Windows\System32\ole32.dll
 \Windows\System32\oleaut32.dll
