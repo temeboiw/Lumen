@@ -12,6 +12,40 @@ static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
 static uint8_t thread_stack_reap_pending[MAX_THREADS];
 
+typedef struct {
+    uint64_t exception_list, stack_base, stack_limit, subsystem_tib;
+    uint64_t fiber_data, arbitrary_user, self, environment;
+    uint64_t client_process, client_thread, active_rpc, tls_pointer, peb;
+    uint32_t last_error;
+} native_teb_prefix_t;
+
+static int native_teb_create(uint64_t cr3, uint64_t teb, uint64_t stack_base,
+                             uint64_t stack_top, uint32_t pid, uint32_t tid) {
+    if (!teb || teb >= USER_LIMIT || vmm_virt_to_phys(cr3, teb) ||
+        vmm_virt_to_phys(cr3, teb + 4096)) return -1;
+    uint64_t frames[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        frames[i] = pmm_alloc();
+        if (!frames[i] || vmm_map(cr3, teb + (uint64_t)i * 4096,
+                                  frames[i], PTE_U | PTE_W | PTE_NX)) {
+            if (frames[i]) pmm_free(frames[i]);
+            for (int j = 0; j < i; j++) vmm_unmap(cr3, teb + (uint64_t)j * 4096);
+            return -1;
+        }
+        memset(P2V(frames[i]), 0, 4096);
+    }
+    native_teb_prefix_t t;
+    memset(&t, 0, sizeof t);
+    t.exception_list = UINT64_MAX;
+    t.stack_base = stack_top;
+    t.stack_limit = stack_base;
+    t.self = teb;
+    t.client_process = pid;
+    t.client_thread = tid;
+    memcpy(P2V(frames[0]), &t, sizeof t);
+    return 0;
+}
+
 static void thread_release_user_resources(thread_t *t) {
     if (!t || !t->process) return;
     uint64_t cr3 = t->process->cr3;
@@ -212,6 +246,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     if (!generation) generation = 1;
     uint64_t teb = 0;
     uint32_t tls_vector = 0, thread_tls_blocks[64] = {0}, thread_tls_sizes[64] = {0};
+    uint64_t native_teb = 0;
     if (wow) {
         teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * WOW64_THREAD_TEB_STRIDE;
         tls_vector = WOW64_THREAD_TLS_BASE - (uint32_t)slot * 4096;
@@ -219,6 +254,14 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, tls_vector,
                                  (uint32_t)stack_base, (uint32_t)stack_top, current, thread_id,
                                  thread_tls_blocks, thread_tls_sizes)) {
+            for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
+            return -3;
+        }
+    } else {
+        native_teb = USER_THREAD_TEB_TOP - (uint64_t)slot * USER_THREAD_TEB_STRIDE;
+        uint32_t thread_id = (generation << 6) | (uint32_t)slot;
+        if (native_teb_create(current->cr3, native_teb, stack_base, stack_top,
+                              (uint32_t)current->pid, thread_id)) {
             for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
             return -3;
         }
@@ -236,6 +279,8 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     t->user_stack_size = stack_size;
     t->wow64_teb = teb;
     t->wow64_tls_vector = tls_vector;
+    t->native_teb = native_teb;
+    t->gs_base = native_teb;
     if (wow) {
         t->wow_tls_count = current->wow_tls_count;
         memcpy(t->wow_tls_blocks, thread_tls_blocks, sizeof thread_tls_blocks);
@@ -613,11 +658,21 @@ int proc_spawn(const char *cmdline, int parent) {
     uint32_t generation = (thread_generation[ti] + 1) & 0x003FFFFFu;
     if (!generation) generation = 1;
     thread_generation[ti] = generation;
+    uint64_t native_teb = 0;
+    if (!is_wow64) {
+        native_teb = USER_THREAD_TEB_TOP - (uint64_t)ti * USER_THREAD_TEB_STRIDE;
+        if (native_teb_create(cr3, native_teb,
+                USER_STACK_TOP - USER_STACK_PAGES * 4096ULL, USER_STACK_TOP,
+                (uint32_t)p->pid, (generation << 6) | (uint32_t)ti)) {
+            vmm_destroy(cr3); memset(p, 0, sizeof *p); return -4;
+        }
+    }
     memset(t, 0, sizeof *t);
     t->tid = (uint32_t)ti; t->generation = generation;
     t->state = T_RUN; t->process = p;
     t->kstack_top = (uint64_t)kstacks[ti] + sizeof kstacks[ti];
     t->fs_base = is_wow64 ? wow_teb : 0;
+    t->native_teb = native_teb; t->gs_base = native_teb;
     if (is_wow64) Wow64SetTebClientId(cr3, (uint32_t)wow_teb, (uint32_t)p->pid,
                                       (generation << 6) | (uint32_t)ti);
     uint64_t *k = (uint64_t *)t->kstack_top;
