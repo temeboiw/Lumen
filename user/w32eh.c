@@ -104,6 +104,7 @@ __asm__(
 "  pushl %edi\n"
 "  pushl %ebp\n"
 "  movl %esp,%ebp\n"
+"  movl %ebp,_expected_establisher\n"
 "  subl $16,%esp\n"
 "  movl %fs:0,%eax\n"
 "  movl %eax,-12(%ebp)\n"
