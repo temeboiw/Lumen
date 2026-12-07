@@ -22,6 +22,7 @@ IMP __attribute__((noreturn)) void STDCALL ExitProcess(DWORD);
 __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n call _w32main\n ud2\n");
 
 static volatile DWORD caught, unwind_calls, failures, expected_esp, expected_unwind_esp;
+static volatile DWORD cpp_gs_seen, expected_establisher;
 static HANDLE output;
 
 static void put(const char *s) {
@@ -34,6 +35,29 @@ static DWORD fs_head(void) {
 static void fs_set(DWORD v) {
     __asm__ volatile("movl %0,%%fs:0"::"r"(v):"memory");
 }
+static void CDECL gs_cookie_probe(void) { }
+static int CDECL cpp_gs_probe_body(EXCEPTION_RECORD *rec,void *establisher,
+                                   CONTEXT *context,DWORD *dispatcher) {
+    (void)rec;(void)context;(void)dispatcher;
+    if((DWORD)(uintptr_t)establisher!=expected_establisher)
+        __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    __atomic_add_fetch(&cpp_gs_seen,1,__ATOMIC_RELAXED);
+    return 0; /* ExceptionContinueExecution */
+}
+__asm__(
+".text\n"
+".globl _cpp_gs_probe_handler\n"
+"_cpp_gs_probe_handler:\n"
+"  nop\n"
+"  nop\n"
+"  movl 8(%esp),%edx\n"
+"  leal 12(%edx),%eax\n"
+"  movl -44(%edx),%ecx\n"
+"  xorl %eax,%ecx\n"
+"  call _gs_cookie_probe\n"
+"  movl $0,%eax\n"
+"  jmp _cpp_gs_probe_body\n"
+);
 static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
                               CONTEXT *context,DWORD *dispatcher) {
     if(!context || ((const DWORD *)context)[49] !=
@@ -73,6 +97,7 @@ __asm__(
 "  movl %ecx,-16(%ebp)\n"
 "  leal -12(%ebp),%eax\n"
 "  movl %eax,%fs:0\n"
+"  addl $12,%eax\n"
 "  pushl $0x12345678\n"
 "  pushl $.Ltarget_unwind_landing\n"
 "  pushl %eax\n"
@@ -117,6 +142,15 @@ void w32main(void) {
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     fs_set(previous);
     if(!target_unwind_test()) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+
+    SEH_FRAME cpp_frame;
+    cpp_frame.previous=previous;
+    cpp_frame.handler=(DWORD)(uintptr_t)cpp_gs_probe_handler;
+    expected_establisher=(DWORD)(uintptr_t)&cpp_frame+12u;
+    fs_set((DWORD)(uintptr_t)&cpp_frame);
+    RaiseException(0xE1234567u,0,0,0);
+    if(cpp_gs_seen!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    fs_set(previous);
 
     put(failures?"PHASE 2 X86 SEH ABI TEST FAIL\n":"PHASE 2 X86 SEH ABI TEST PASS\n");
     ExitProcess(failures?1:0);
