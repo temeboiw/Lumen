@@ -1278,6 +1278,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
 #if defined(__i386__)
     DWORD frame=x86_fs_dword(0), target=(DWORD)(uintptr_t)target_frame;
     DWORD target_node=target;
+    int target_found=0;
     DWORD stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
     LUMEN_EXCEPTION_RECORD local_rec;
     LUMEN_X86_CONTEXT ctx;
@@ -1298,6 +1299,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         int cpp_gs=x86_is_cpp_gs_handler(handler);
         if (target && (frame==target || (cpp_gs && frame+12u==target))) {
             target_node=frame;
+            target_found=1;
             break;
         }
         if (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u)) break;
@@ -1318,7 +1320,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         if (next==0xFFFFFFFFu || next<=frame) { frame=next; break; }
         frame=next;
     }
-    if (target && (frame==0xFFFFFFFFu || target_node==target)) {
+    if (target && !target_found) {
         say("RtlUnwind: target frame is not reachable\n");
         ExitProcess(0xC0000026u);
     }
