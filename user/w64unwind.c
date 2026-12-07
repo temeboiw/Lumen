@@ -20,7 +20,7 @@ IMP HANDLE GetStdHandle(U32);
 IMP int WriteFile(HANDLE,const void *,U32,U32 *,void *);
 IMP __attribute__((noreturn)) void ExitProcess(U32);
 static void put(const char *s){U32 n=0;while(s[n])n++;WriteFile(GetStdHandle((U32)-11),s,n,&n,0);}
-__attribute__((noinline,used)) static void unwind_lookup_probe(void){__asm__ volatile("nop");}
+__attribute__((noinline,used)) static U64 unwind_lookup_probe(U64 a){volatile U64 frame[4];frame[0]=a;frame[1]=a+1;frame[2]=a+2;frame[3]=a+3;return frame[0]+frame[3];}
 void w32start(void){
  struct { U8 pad[0x100]; RUNTIME_FUNCTION fn; U32 align; U8 unwind[16]; } image={0};
  image.fn.BeginAddress=0x1000;image.fn.EndAddress=0x1100;
@@ -40,6 +40,9 @@ void w32start(void){
  void *lh=RtlVirtualUnwind(0,0,0,0,&leaf,&hd,&est,0);
  ok=ok&&!lh&&hd==0&&est==(U64)(uintptr_t)&leaf_stack[0]&&
     leaf.Rip==leaf_stack[0]&&leaf.Rsp==(U64)(uintptr_t)&leaf_stack[1];
+ U64 static_base=0;
+ RUNTIME_FUNCTION *static_fn=RtlLookupFunctionEntry((U64)(uintptr_t)&unwind_lookup_probe,&static_base,0);
+ ok=ok&&static_fn&&static_base==0x140000000ULL;
  RUNTIME_FUNCTION dyn={0x1000,0x2000,0};
  U64 dyn_base=(U64)(uintptr_t)&unwind_lookup_probe-0x1000,found_base=0;
  int added=RtlAddFunctionTable(&dyn,1,dyn_base);
