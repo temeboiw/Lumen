@@ -440,7 +440,7 @@ static void wow_link_lists(uint32_t base, uint32_t count, uint32_t offset, uint3
 #define WOW_TLS_BLOCK_MAX (1u << 20)
 #define WOW_TLS_ALLOC_BASE 0x70000000u
 #define WOW_TLS_ALLOC_LIMIT 0x78000000u
-#define WOW_TLS_ALLOC_STRIDE 0x01000000u
+#define WOW_TLS_ALLOC_STRIDE 0x00100000u
 static uint32_t wow_tls_next_index;
 static uint32_t wow_tls_next_base;
 static uint32_t wow_tls_template[WOW_TLS_SLOTS];
@@ -511,8 +511,16 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
     uint32_t total = total64 ? (uint32_t)total64 : 1;
     uint32_t alloc_size = (total + 4095u) & ~4095u;
     uint32_t block = wow_tls_choose_base(cr3, alloc_size);
-    if (!block || wow_map_pages(cr3, block, total, PTE_U | PTE_W | PTE_NX)) return -1;
+    if (!block || wow_map_pages(cr3, block, alloc_size, PTE_U | PTE_W | PTE_NX)) return -1;
     if (raw_size && wow_tls_copy(cr3, block, td.start, raw_size)) return -1;
+    /* Preserve an immutable TLS template: later thread creation must not copy
+       the main thread's already-mutated thread-local variables. */
+    uint32_t template_block = wow_tls_choose_base(cr3, alloc_size);
+    if (!template_block || wow_map_pages(cr3, template_block, alloc_size, PTE_U | PTE_W | PTE_NX) ||
+        wow_tls_copy(cr3, template_block, block, alloc_size)) {
+        for (uint32_t off = 0; off < alloc_size; off += WOW_PAGE) vmm_unmap(cr3, block + off);
+        return -1;
+    }
     uint32_t src0 = 0, src1 = 0, dst0 = 0, dst1 = 0;
     if (raw_size >= 8) {
         if (wow_read_user(cr3, td.start, &src0, 4) ||
@@ -523,7 +531,7 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
                  src1, src0, dst1, dst0, raw_size, td.start, block);
     }
     uint32_t index = wow_tls_next_index++;
-    wow_tls_template[index] = block;
+    wow_tls_template[index] = template_block;
     wow_tls_sizes[index] = alloc_size;
     if (wow_write_user(cr3, td.index, &index, sizeof index) ||
         wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &block, sizeof block)) return -1;
