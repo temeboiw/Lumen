@@ -1118,6 +1118,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         }
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record,handler=f->handler;
+        if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))break;
         int cpp_gs=x86_is_cpp_gs_handler(handler);
         if(cpp_gs && frame>base-20u)break;
         DWORD dispatcher_frame=frame;
