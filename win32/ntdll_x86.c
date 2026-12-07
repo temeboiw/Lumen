@@ -120,13 +120,18 @@ static DWORD x86_fs_read(DWORD off){DWORD v;__asm__ volatile("movl %%fs:(%1),%0"
 static int x86_is_cpp_handler(DWORD handler){
     if(handler<0x10000u||handler>=0x70000000u)return 0;
     const volatile uint8_t *h=(const volatile uint8_t *)(uintptr_t)handler;
-    int gs=h[0]==0x90&&h[1]==0x90&&h[2]==0x8B&&h[3]==0x54&&h[4]==0x24&&
-           h[5]==0x08&&h[6]==0x8D&&h[7]==0x42&&h[8]==0x0C&&h[9]==0x8B&&
-           h[10]==0x4A&&(h[11]==0xD4||h[11]==0xF4)&&
-           ((h[12]==0x33&&h[13]==0xC8)||(h[12]==0x31&&h[13]==0xC1))&&
-           h[14]==0xE8&&h[19]==0xB8&&h[24]==0xE9;
+    int gs8=h[0]==0x90&&h[1]==0x90&&h[2]==0x8B&&h[3]==0x54&&h[4]==0x24&&
+            h[5]==0x08&&h[6]==0x8D&&h[7]==0x42&&h[8]==0x0C&&h[9]==0x8B&&
+            h[10]==0x4A&&(h[11]==0xD4||h[11]==0xF4)&&
+            ((h[12]==0x33&&h[13]==0xC8)||(h[12]==0x31&&h[13]==0xC1))&&
+            h[14]==0xE8&&h[19]==0xB8&&h[24]==0xE9;
+    int gs32=h[0]==0x90&&h[1]==0x90&&h[2]==0x8B&&h[3]==0x54&&h[4]==0x24&&
+             h[5]==0x08&&h[6]==0x8D&&h[7]==0x42&&h[8]==0x0C&&h[9]==0x8B&&
+             h[10]==0x8A&&(h[14]&0x80)&&
+             ((h[15]==0x33&&h[16]==0xC8)||(h[15]==0x31&&h[16]==0xC1))&&
+             h[17]==0xE8&&h[22]==0xB8&&h[27]==0xE9;
     int plain=h[0]==0xB8&&h[5]==0xE9;
-    return gs||plain;
+    return gs8||gs32||plain;
 }
 EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
     if(!rec||!ctx)return 0;
