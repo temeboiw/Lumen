@@ -71,6 +71,33 @@ static int image_headers(U64 base,U32 *size,U32 *exception_rva,U32 *exception_si
     *exception_size=*(const U32 *)(o+112+3*8+4);
     return *size>=0x1000u&&*exception_rva&&*exception_size>=sizeof(RUNTIME_FUNCTION);
 }
+typedef struct { RUNTIME_FUNCTION *table; U32 count; U64 base; } DYNAMIC_TABLE;
+static DYNAMIC_TABLE dynamic_tables[16];
+static volatile U32 dynamic_lock;
+static void lock_dynamic(void){while(__atomic_test_and_set(&dynamic_lock,__ATOMIC_ACQUIRE)){}}
+static void unlock_dynamic(void){__atomic_clear(&dynamic_lock,__ATOMIC_RELEASE);}
+__declspec(dllexport) int __cdecl RtlAddFunctionTable(RUNTIME_FUNCTION *table,U32 count,U64 base){
+    if(!table||!count||count>0x100000u||!base)return 0;
+    for(U32 i=0;i<count;i++){
+        if(table[i].BeginAddress>=table[i].EndAddress||
+           (i&&table[i-1].EndAddress>table[i].BeginAddress))return 0;
+    }
+    lock_dynamic();
+    for(U32 i=0;i<16;i++)if(!dynamic_tables[i].table){
+        dynamic_tables[i].table=table;dynamic_tables[i].count=count;dynamic_tables[i].base=base;
+        unlock_dynamic();return 1;
+    }
+    unlock_dynamic();return 0;
+}
+__declspec(dllexport) int __cdecl RtlDeleteFunctionTable(RUNTIME_FUNCTION *table){
+    if(!table)return 0;
+    lock_dynamic();
+    for(U32 i=0;i<16;i++)if(dynamic_tables[i].table==table){
+        dynamic_tables[i].table=0;dynamic_tables[i].count=0;dynamic_tables[i].base=0;
+        unlock_dynamic();return 1;
+    }
+    unlock_dynamic();return 0;
+}
 static U64 known_images[7];
 extern char __ImageBase;
 static void init_images(void){
@@ -94,6 +121,20 @@ static U64 find_image(U64 pc,U32 *size,U32 *pr,U32 *ps){
 }
 __declspec(dllexport) RUNTIME_FUNCTION *__cdecl RtlLookupFunctionEntry(U64 pc,U64 *image_base,void *history){
     (void)history;
+    lock_dynamic();
+    for(U32 t=0;t<16;t++)if(dynamic_tables[t].table){
+        DYNAMIC_TABLE *d=&dynamic_tables[t];
+        if(pc>=d->base&&pc-d->base<=0xFFFFFFFFu){
+            U32 rva=(U32)(pc-d->base),lo=0,hi=d->count;
+            while(lo<hi){
+                U32 mid=lo+(hi-lo)/2;RUNTIME_FUNCTION *f=&d->table[mid];
+                if(rva<f->BeginAddress)hi=mid;
+                else if(rva>=f->EndAddress)lo=mid+1;
+                else {if(image_base)*image_base=d->base;RUNTIME_FUNCTION *found=f;unlock_dynamic();return found;}
+            }
+        }
+    }
+    unlock_dynamic();
     U32 size,rva,bytes;U64 base=find_image(pc,&size,&rva,&bytes);
     if(!base){if(image_base)*image_base=0;return 0;}
     U32 count=bytes/sizeof(RUNTIME_FUNCTION);
