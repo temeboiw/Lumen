@@ -198,9 +198,21 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
     /* RtlUnwind is stdcall with four 32-bit arguments. Report the caller's
        post-return stack and frame, not this routine's temporary local stack. */
     DWORD unwind_frame=(DWORD)(uintptr_t)__builtin_frame_address(0);
+    ctx.flags=0x00010007u;
     ctx.ebp=*(volatile DWORD *)(uintptr_t)unwind_frame;
     ctx.eip=*(volatile DWORD *)(uintptr_t)(unwind_frame+4u);
     ctx.esp=unwind_frame+24u;
+    __asm__ volatile("pushfl; popl %0":"=m"(ctx.eflags));
+    uint16_t cs,ss,ds,es,fs,gs;
+    __asm__ volatile("movw %%cs,%0":"=r"(cs));
+    __asm__ volatile("movw %%ss,%0":"=r"(ss));
+    __asm__ volatile("movw %%ds,%0":"=r"(ds));
+    __asm__ volatile("movw %%es,%0":"=r"(es));
+    __asm__ volatile("movw %%fs,%0":"=r"(fs));
+    __asm__ volatile("movw %%gs,%0":"=r"(gs));
+    ctx.seg_cs=cs;ctx.seg_ss=ss;ctx.seg_ds=ds;ctx.seg_es=es;ctx.seg_fs=fs;ctx.seg_gs=gs;
+    __asm__ volatile("movl %%edi,%0;movl %%esi,%1;movl %%ebx,%2;movl %%edx,%3;movl %%ecx,%4;movl %%eax,%5"
+        :"=m"(ctx.edi),"=m"(ctx.esi),"=m"(ctx.ebx),"=m"(ctx.edx),"=m"(ctx.ecx),"=m"(ctx.eax)::"memory");
     DWORD target_node=target;int target_found=0;
     for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
         if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
