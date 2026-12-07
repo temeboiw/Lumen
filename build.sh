@@ -42,7 +42,7 @@ for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad
   $CLANG $UF -c user/$src.c -o $B/win32/$src.o
   $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$src.exe $B/win32/$src.o $B/win32/$lib.lib
 done
-$CLANG $UF -c user/w64unwind.c -o $B/win32/w64unwind.o
+$CLANG $UF -funwind-tables -fasynchronous-unwind-tables -c user/w64unwind.c -o $B/win32/w64unwind.o
 $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w64unwind.exe $B/win32/w64unwind.o $B/win32/kernel32.lib $B/win32/ntdll.lib
 
 # 3c. advapi32 / ole32 / oleaut32 / user32 (one source, four DLLs, each at its own fixed base) + the milestone-3 self-test
