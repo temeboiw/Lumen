@@ -1232,7 +1232,17 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         DWORD next=f->record, handler=f->handler, dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_handler(handler);
         say("RtlUnwind: frame=");say_hex(frame);say(" handler=");say_hex(handler);
-        say(" next=");say_hex(next);say(" cpp=");say_hex((DWORD)cpp_gs);say("\n");
+        say(" next=");say_hex(next);say(" cpp=");say_hex((DWORD)cpp_gs);
+        if (!cpp_gs && x86_diag_ptr(handler)) {
+            const volatile BYTE *hb=(const volatile BYTE *)(uintptr_t)handler;
+            say(" bytes=");
+            for (DWORD bi=0;bi<8;bi++) {
+                static const char hx[]="0123456789ABCDEF";
+                char pair[2]={hx[hb[bi]>>4],hx[hb[bi]&15]};
+                out_bytes(pair,2);
+            }
+        }
+        say("\n");
         if(cpp_gs && frame>stack_base-20u)break;
         if (target && (frame==target || (cpp_gs && frame+12u==target))) {
             target_node=frame;
