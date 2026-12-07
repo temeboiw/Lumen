@@ -568,9 +568,11 @@ static HANDLE module_by_name(const WCHAR *n) {
         if(nameptr && nlen>=2 && nlen<128){
             WCHAR tmp[64]; uint32_t chars=nlen/2; if(chars>63)chars=63;
             memcpy(tmp,(const void *)(uintptr_t)nameptr,chars*2);tmp[chars]=0;
-            int eq=1;
-            for(uint32_t i=0;i<chars;i++){WCHAR x=tmp[i],y=n[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y){eq=0;break;}}
-            if(eq && n[chars]==0)return (HANDLE)(uintptr_t)base;
+            const WCHAR *query=n; for(const WCHAR *q=n;*q;q++)if(*q=='\\\\'||*q=='/')query=q+1;
+            uint32_t qchars=0;while(query[qchars]&&qchars<63)qchars++;
+            int eq=(qchars==chars);
+            for(uint32_t i=0;eq&&i<chars;i++){WCHAR x=tmp[i],y=query[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)eq=0;}
+            if(eq && query[chars]==0)return (HANDLE)(uintptr_t)base;
         }
         memcpy(&node,(const void *)(uintptr_t)node,4);
     }

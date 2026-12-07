@@ -6,6 +6,9 @@ EXPORTS
     RegCloseKey
     RegCreateKeyExW
     RegDeleteKeyW
+    RegDeleteTreeW
+    RegFlushKey
+    RegGetValueW
     RegDeleteValueW
     RegEnumKeyExW
     RegEnumValueW

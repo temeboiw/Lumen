@@ -261,6 +261,44 @@ EXPORT LONG RegDeleteKeyW(void *hkey, const WCHAR *sub) {
     t->parent->nchild--; t->deleted = 1;
     return ERROR_SUCCESS;
 }
+/* RegDeleteTreeW recursively detaches a subtree. Existing handles to removed
+ * descendants remain valid objects but report ERROR_KEY_DELETED. */
+static void mark_tree_deleted(Key *k) {
+    for (Key *c = k->child; c; c = c->sibling) mark_tree_deleted(c);
+    k->deleted = 1;
+}
+EXPORT LONG RegDeleteTreeW(void *hkey, const WCHAR *sub) {
+    Key *parent = hk(hkey); DWORD err = 0;
+    if (!parent) return ERROR_INVALID_HANDLE;
+    LIVE(parent);
+    if (!sub || !sub[0]) { for (Key *c = parent->child; c; c = c->sibling) mark_tree_deleted(c); parent->child = 0; parent->nchild = 0; return ERROR_SUCCESS; }
+    Key *t = walk(parent, sub, 0, 0, &err);
+    if (!t) return (LONG)err;
+    if (!t->parent) return ERROR_ACCESS_DENIED;
+    Key *owner = t->parent;
+    for (Key **pp = &owner->child; *pp; pp = &(*pp)->sibling) if (*pp == t) { *pp = t->sibling; break; }
+    if (owner->nchild) owner->nchild--;
+    mark_tree_deleted(t);
+    return ERROR_SUCCESS;
+}
+EXPORT LONG RegFlushKey(void *hkey) { Key *k = hk(hkey); if (!k) return ERROR_INVALID_HANDLE; LIVE(k); return ERROR_SUCCESS; }
+EXPORT LONG RegGetValueW(void *hkey, const WCHAR *sub, const WCHAR *name, DWORD flags, DWORD *type, void *data, DWORD *size) {
+    Key *k = hk(hkey); DWORD err = 0;
+    if (!k) return ERROR_INVALID_HANDLE;
+    LIVE(k);
+    if (sub && sub[0]) { k = walk(k, sub, 0, 0, &err); if (!k) return (LONG)err; }
+    Val *v = find_val(k, name);
+    if (!v) return ERROR_FILE_NOT_FOUND;
+    if ((flags & 0xFFFF0000u) != 0) return ERROR_INVALID_PARAMETER;
+    if (type) *type = v->type;
+    if (!size) return data ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+    DWORD cap = *size; *size = v->size;
+    if (!data) return ERROR_SUCCESS;
+    if (cap < v->size) return ERROR_MORE_DATA;
+    if (v->size) memcpy(data, v->data, v->size);
+    return ERROR_SUCCESS;
+}
+
 EXPORT LONG RegEnumKeyExW(void *hkey, DWORD idx, WCHAR *name, DWORD *cch, DWORD *res, WCHAR *cls, DWORD *cchcls, FILETIME_ *last) {
     (void)res;
     Key *k = hk(hkey);
@@ -359,14 +397,110 @@ EXPORT DWORD LsaNtStatusToWinError(LONG status) {
 #endif /* BUILD_ADVAPI32 */
 
 #ifdef BUILD_OLE32
-/* ========================================================================= ole32 ========================================================================= */
+/* ========================================================================= ole32 =========================================================================
+ * COM apartment bookkeeping and the process/task allocator.  Lumen currently
+ * has no RPC transport or class-object activation service, so this is a real
+ * local COM foundation, not a claim that arbitrary COM servers can be activated.
+ */
+#define S_OK_ ((HRESULT)0)
+#define S_FALSE_ ((HRESULT)1)
+#define E_POINTER_ ((HRESULT)0x80004003u)
+#define E_INVALIDARG_ ((HRESULT)0x80070057u)
+#define E_OUTOFMEMORY_ ((HRESULT)0x8007000Eu)
+#define CO_E_NOTINITIALIZED_ ((HRESULT)0x800401F0u)
+#define CO_E_ALREADYINITIALIZED_ ((HRESULT)0x800401F1u)
+#define CO_E_INIT_TLS_ ((HRESULT)0x80004006u)
+#define RPC_E_CHANGED_MODE_ ((HRESULT)0x80010106u)
+#define RPC_E_TOO_LATE_ ((HRESULT)0x80010119u)
+#define COINIT_APARTMENTTHREADED_ 2u
+#define COINIT_DISABLE_OLE1DDE_ 4u
+#define COINIT_SPEED_OVER_MEMORY_ 8u
+#define MEMCTX_TASK_ 1u
 static int g_co_init;
-EXPORT HRESULT CoInitializeEx(void *reserved, DWORD flags) { (void)reserved; (void)flags; return g_co_init++ ? 1 : 0; }      /* S_OK first time, S_FALSE after */
-EXPORT void CoUninitialize(void) { if (g_co_init) g_co_init--; }
-EXPORT HRESULT CoInitializeSecurity(void *sd, LONG nauth, void *authsvc, void *res1, DWORD authn, DWORD imp, void *authlist, DWORD caps, void *res3) {
-    (void)sd; (void)nauth; (void)authsvc; (void)res1; (void)authn; (void)imp; (void)authlist; (void)caps; (void)res3;
-    return 0;                                                                   /* there is no security layer to configure */
+static DWORD g_co_flags;
+static int g_co_security_set;
+static int g_co_security_refs;
+
+/* A small IMalloc-compatible arena allocator. Allocations are individually
+ * tagged and sized; Free is accepted but storage is reclaimed with the
+ * process arena, matching this OS's current bump-heap limitation. */
+#define COM_ALLOC_MAGIC 0x434F4D41u
+typedef struct { DWORD magic; DWORD size; } COM_ALLOC;
+typedef struct IMalloc IMalloc;
+typedef struct {
+    HRESULT (__attribute__((stdcall)) *QueryInterface)(IMalloc *, const void *, void **);
+    DWORD (__attribute__((stdcall)) *AddRef)(IMalloc *);
+    DWORD (__attribute__((stdcall)) *Release)(IMalloc *);
+    void *(__attribute__((stdcall)) *Alloc)(IMalloc *, SIZE_T);
+    void *(__attribute__((stdcall)) *Realloc)(IMalloc *, void *, SIZE_T);
+    void (__attribute__((stdcall)) *Free)(IMalloc *, void *);
+    SIZE_T (__attribute__((stdcall)) *GetSize)(IMalloc *, void *);
+    int (__attribute__((stdcall)) *DidAlloc)(IMalloc *, void *);
+    void (__attribute__((stdcall)) *HeapMinimize)(IMalloc *);
+} IMallocVtbl;
+struct IMalloc { const IMallocVtbl *lpVtbl; };
+static IMalloc g_task_malloc;
+static DWORD g_task_malloc_refs = 1;
+static void *com_alloc(SIZE_T n) {
+    if (n > 0x0FFFFFF0u) return 0;
+    COM_ALLOC *h = xalloc(sizeof(COM_ALLOC) + (n ? n : 1));
+    if (!h) return 0;
+    h->magic = COM_ALLOC_MAGIC; h->size = (DWORD)n;
+    return h + 1;
 }
+static COM_ALLOC *com_header(void *p) {
+    if (!p) return 0;
+    COM_ALLOC *h = (COM_ALLOC *)p - 1;
+    return h->magic == COM_ALLOC_MAGIC ? h : 0;
+}
+static HRESULT __attribute__((stdcall)) im_query(IMalloc *self, const void *iid, void **out) {
+    (void)self; (void)iid;
+    if (!out) return E_POINTER_;
+    *out = &g_task_malloc; im_addref(&g_task_malloc); return S_OK_;
+}
+static DWORD __attribute__((stdcall)) im_addref(IMalloc *self) { (void)self; return ++g_task_malloc_refs; }
+static DWORD __attribute__((stdcall)) im_release(IMalloc *self) { (void)self; if (g_task_malloc_refs > 1) --g_task_malloc_refs; return g_task_malloc_refs; }
+static void * __attribute__((stdcall)) im_alloc(IMalloc *self, SIZE_T n) { (void)self; return com_alloc(n); }
+static void * __attribute__((stdcall)) im_realloc(IMalloc *self, void *p, SIZE_T n) {
+    (void)self; if (!p) return com_alloc(n); if (!n) return 0;
+    COM_ALLOC *h = com_header(p); if (!h) return 0;
+    void *q = com_alloc(n); if (!q) return 0;
+    memcpy(q, p, h->size < n ? h->size : n); return q;
+}
+static void __attribute__((stdcall)) im_free(IMalloc *self, void *p) { (void)self; COM_ALLOC *h = com_header(p); if (h) h->magic = 0; }
+static SIZE_T __attribute__((stdcall)) im_size(IMalloc *self, void *p) { (void)self; COM_ALLOC *h = com_header(p); return h ? h->size : (SIZE_T)-1; }
+static int __attribute__((stdcall)) im_didalloc(IMalloc *self, void *p) { (void)self; return com_header(p) ? 1 : 0; }
+static void __attribute__((stdcall)) im_minimize(IMalloc *self) { (void)self; }
+static const IMallocVtbl g_imalloc_vtbl = {im_query,im_addref,im_release,im_alloc,im_realloc,im_free,im_size,im_didalloc,im_minimize};
+static void com_init_allocator(void) { g_task_malloc.lpVtbl = &g_imalloc_vtbl; }
+
+EXPORT HRESULT CoInitializeEx(void *reserved, DWORD flags) {
+    if (reserved || (flags & ~(COINIT_APARTMENTTHREADED_|COINIT_DISABLE_OLE1DDE_|COINIT_SPEED_OVER_MEMORY_))) return E_INVALIDARG_;
+    DWORD model = flags & COINIT_APARTMENTTHREADED_;
+    if (g_co_init && model != g_co_flags) return RPC_E_CHANGED_MODE_;
+    if (!g_co_init) g_co_flags = model;
+    if (g_co_init == 0x7FFFFFFF) return CO_E_INIT_TLS_;
+    g_co_init++;
+    return g_co_init == 1 ? S_OK_ : S_FALSE_;
+}
+EXPORT HRESULT CoInitialize(const void *reserved) { return CoInitializeEx((void *)reserved, COINIT_APARTMENTTHREADED_); }
+EXPORT void CoUninitialize(void) { if (g_co_init) { if (--g_co_init == 0) g_co_flags = 0; } }
+EXPORT HRESULT CoInitializeSecurity(void *sd, LONG nauth, void *authsvc, void *res1, DWORD authn, DWORD imp, void *authlist, DWORD caps, void *res3) {
+    if (!g_co_init) return CO_E_NOTINITIALIZED_;
+    if (g_co_security_set) return RPC_E_TOO_LATE_;
+    if (nauth < -1 || (nauth > 0 && !authsvc) || (nauth == 0 && authsvc)) return E_INVALIDARG_;
+    (void)sd; (void)res1; (void)authn; (void)imp; (void)authlist; (void)caps; (void)res3;
+    g_co_security_set = 1;
+    return S_OK_;
+}
+EXPORT HRESULT CoGetMalloc(DWORD context, IMalloc **out) {
+    if (!out) return E_POINTER_;
+    if (context != MEMCTX_TASK_) return E_INVALIDARG_;
+    com_init_allocator(); *out = &g_task_malloc; im_addref(&g_task_malloc); return S_OK_;
+}
+EXPORT void *CoTaskMemAlloc(SIZE_T n) { return com_alloc(n); }
+EXPORT void CoTaskMemFree(void *p) { im_free(&g_task_malloc, p); }
+EXPORT void *CoTaskMemRealloc(void *p, SIZE_T n) { return im_realloc(&g_task_malloc, p, n); }
 #endif /* BUILD_OLE32 */
 
 #ifdef BUILD_OLEAUT32
