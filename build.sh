@@ -75,6 +75,7 @@ $LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x
   /alternatename:__imp__WriteFile@20=__imp__WriteFile \
   /alternatename:__imp__RaiseException@16=__imp__RaiseException \
   /alternatename:__imp__RtlUnwind@16=__imp__RtlUnwind \
+  /alternatename:__imp__RtlDispatchException@8=__imp__RtlDispatchException \
   /alternatename:__imp__ExitProcess@4=__imp__ExitProcess \
   /out:$B/user/w32eh.exe $B/syswow/w32eh.o $B/syswow/kernel32.lib $B/syswow/ntdll.lib
 
