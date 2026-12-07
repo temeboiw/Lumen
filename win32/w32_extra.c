@@ -80,6 +80,7 @@ static void *xalloc(SIZE_T n) {
 #define ERROR_NO_MORE_ITEMS 259
 #define ERROR_MR_MID_NOT_FOUND 317
 #define ERROR_KEY_DELETED 1018
+#define ERROR_UNSUPPORTED_TYPE 1630
 
 typedef struct Val { struct Val *next; WCHAR *name; DWORD type, size; BYTE *data; } Val;
 typedef struct Key { struct Key *parent, *child, *sibling; WCHAR *name; Val *vals, *vtail; DWORD nchild, nvals; int deleted; } Key;
