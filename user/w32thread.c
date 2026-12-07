@@ -51,6 +51,9 @@ static HANDLE out, mutex, event;
 static CRITSEC cs;
 static DWORD tls_index, fls_index;
 static volatile uint32_t counter, fls_calls, failures;
+static volatile uint32_t diag[24];
+static void fail_at(uint32_t n) { __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED); if(n<24)__atomic_add_fetch(&diag[n],1,__ATOMIC_RELAXED); }
+#define CHECK(n,expr) do { if(!(expr)) fail_at(n); } while(0)
 
 static void put(const char *s) {
     DWORD n=0,w=0; while(s[n])n++; WriteFile(out,s,n,&w,0);
@@ -58,21 +61,22 @@ static void put(const char *s) {
 static void putu(uint32_t v) {
     char b[16]; int i=15; b[i]=0; do{b[--i]=(char)('0'+v%10);v/=10;}while(v); put(b+i);
 }
-static void fail(void) { __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED); }
 static void fls_destructor(void *p) { if(p) __atomic_add_fetch(&fls_calls,1,__ATOMIC_RELAXED); }
 
 static DWORD worker(LPVOID arg) {
     DWORD id=GetCurrentThreadId();
-    if(!id || !TlsSetValue(tls_index,arg) || TlsGetValue(tls_index)!=arg) fail();
-    if(!FlsSetValue(fls_index,arg)) fail();
-    if(WaitForSingleObject(mutex,5000)!=WAIT_OBJECT_0) fail();
+    CHECK(1,id!=0);
+    CHECK(2,TlsSetValue(tls_index,arg));
+    CHECK(3,TlsGetValue(tls_index)==arg);
+    CHECK(4,FlsSetValue(fls_index,arg));
+    CHECK(5,WaitForSingleObject(mutex,5000)==WAIT_OBJECT_0);
     EnterCriticalSection(&cs);
     for(uint32_t i=0;i<1000;i++) __atomic_add_fetch(&counter,1,__ATOMIC_RELAXED);
     LeaveCriticalSection(&cs);
-    if(!ReleaseMutex(mutex)) fail();
-    if(arg==(LPVOID)(uintptr_t)1 && !SetEvent(event)) fail();
+    CHECK(6,ReleaseMutex(mutex));
+    if(arg==(LPVOID)(uintptr_t)1) CHECK(7,SetEvent(event));
     Sleep(2);
-    if(TlsGetValue(tls_index)!=arg) fail();
+    CHECK(8,TlsGetValue(tls_index)==arg);
     return 0;
 }
 
@@ -83,38 +87,39 @@ void w32main(void) {
     InitializeCriticalSection(&cs);
     mutex=CreateMutexW(0,0,0);
     event=CreateEventW(0,1,0,0);
-    if(tls_index==0xFFFFFFFFu||fls_index==0xFFFFFFFFu||!mutex||!event) fail();
-    TlsSetValue(tls_index,(LPVOID)(uintptr_t)0x1111);
-    if(WaitForSingleObject(mutex,0)!=WAIT_OBJECT_0) fail();
+    CHECK(9,tls_index!=0xFFFFFFFFu && fls_index!=0xFFFFFFFFu && mutex && event);
+    CHECK(10,TlsSetValue(tls_index,(LPVOID)(uintptr_t)0x1111));
+    CHECK(11,WaitForSingleObject(mutex,0)==WAIT_OBJECT_0);
 
     DWORD id1=0,id2=0;
     HANDLE t1=CreateThread(0,0,worker,(LPVOID)(uintptr_t)1,0,&id1);
     HANDLE t2=CreateThread(0,0,worker,(LPVOID)(uintptr_t)2,0,&id2);
-    if(!t1||!t2||!id1||!id2||id1==id2) fail();
-    Sleep(10);                         /* let both workers block on the held mutex */
-    if(!ReleaseMutex(mutex)) fail();
-
-    if(WaitForSingleObject(event,5000)!=WAIT_OBJECT_0) fail();
-    if(t1 && WaitForSingleObject(t1,5000)!=WAIT_OBJECT_0) fail();
-    if(t2 && WaitForSingleObject(t2,5000)!=WAIT_OBJECT_0) fail();
+    CHECK(12,t1 && t2 && id1 && id2 && id1!=id2);
+    Sleep(10);
+    CHECK(13,ReleaseMutex(mutex));
+    CHECK(14,WaitForSingleObject(event,5000)==WAIT_OBJECT_0);
+    CHECK(15,!t1 || WaitForSingleObject(t1,5000)==WAIT_OBJECT_0);
+    CHECK(16,!t2 || WaitForSingleObject(t2,5000)==WAIT_OBJECT_0);
     DWORD e1=0xFFFFFFFFu,e2=0xFFFFFFFFu;
-    if(t1 && (!GetExitCodeThread(t1,&e1)||e1!=0)) fail();
-    if(t2 && (!GetExitCodeThread(t2,&e2)||e2!=0)) fail();
-    if(t1 && GetThreadId(t1)!=id1) fail();
-    if(t2 && GetThreadId(t2)!=id2) fail();
-    if(TlsGetValue(tls_index)!=(LPVOID)(uintptr_t)0x1111) fail();
-    if(counter!=2000 || fls_calls!=2) fail();
+    CHECK(17,!t1 || (GetExitCodeThread(t1,&e1)&&e1==0));
+    CHECK(18,!t2 || (GetExitCodeThread(t2,&e2)&&e2==0));
+    CHECK(19,!t1 || GetThreadId(t1)==id1);
+    CHECK(20,!t2 || GetThreadId(t2)==id2);
+    CHECK(21,TlsGetValue(tls_index)==(LPVOID)(uintptr_t)0x1111);
+    CHECK(22,counter==2000);
+    CHECK(23,fls_calls==2);
 
     if(t1) CloseHandle(t1);
     if(t2) CloseHandle(t2);
-    if(t1) { SetLastError(0); if(GetThreadId(t1)!=0 || GetLastError()!=ERROR_INVALID_HANDLE) fail(); }
-    if(!TlsFree(tls_index)||!FlsFree(fls_index)) fail();
+    if(t1) { SetLastError(0); CHECK(23,GetThreadId(t1)==0 && GetLastError()==ERROR_INVALID_HANDLE); }
+    CHECK(23,TlsFree(tls_index)&&FlsFree(fls_index));
     CloseHandle(event); CloseHandle(mutex);
 
     put("threads=");putu((t1?1:0)+(t2?1:0));
     put(" counter=");putu(counter);
     put(" fls_destructors=");putu(fls_calls);
     put(" failures=");putu(failures);put("\n");
+    for(DWORD i=1;i<24;i++) if(diag[i]) { put("  check ");putu(i);put("=");putu(diag[i]);put("\n"); }
     put(failures?"PHASE 1 THREAD TEST FAIL\n":"PHASE 1 THREAD TEST PASS\n");
     ExitProcess(failures?1:0);
 }
