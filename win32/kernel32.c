@@ -1213,7 +1213,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
     int target_found=0;
     DWORD stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
     say("RtlUnwind: target=");say_hex(target);say(" head=");say_hex(frame);
-    say(" limit=");say_hex(stack_limit);say(" base=");say_hex(stack_base);say("\\n");
+    say(" limit=");say_hex(stack_limit);say(" base=");say_hex(stack_base);say("\n");
     LUMEN_EXCEPTION_RECORD local_rec;
     LUMEN_X86_CONTEXT ctx;
     LUMEN_EXCEPTION_RECORD *rec=(LUMEN_EXCEPTION_RECORD *)exception_record;
@@ -1232,7 +1232,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         DWORD next=f->record, handler=f->handler, dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_handler(handler);
         say("RtlUnwind: frame=");say_hex(frame);say(" handler=");say_hex(handler);
-        say(" next=");say_hex(next);say(" cpp=");say_hex((DWORD)cpp_gs);say("\\n");
+        say(" next=");say_hex(next);say(" cpp=");say_hex((DWORD)cpp_gs);say("\n");
         if(cpp_gs && frame>stack_base-20u)break;
         if (target && (frame==target || (cpp_gs && frame+12u==target))) {
             target_node=frame;
