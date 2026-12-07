@@ -128,6 +128,8 @@ typedef struct thread {
     int state, wait_kind;
     uint64_t wait_arg, wait_deadline, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
     uint64_t user_stack_base, user_stack_size;
+    uint64_t wow64_teb, wow64_tls_vector;
+    uint32_t wow_tls_count, wow_tls_blocks[64], wow_tls_sizes[64];
     int exit_code, detached;
     proc_t *process;
 } thread_t;

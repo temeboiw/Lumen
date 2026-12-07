@@ -709,12 +709,15 @@ void Wow64CaptureTls(proc_t *process) {
 
 int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
                          uint32_t stack_base, uint32_t stack_top, proc_t *process,
-                         uint32_t thread_id) {
+                         uint32_t thread_id, uint32_t *tls_blocks, uint32_t *tls_sizes) {
     if (!cr3 || !teb || !tls_vector || !process || !process->wow64_peb ||
         teb >= 0x80000000u || tls_vector >= 0x80000000u ||
         !wow_base_free(cr3, teb, WOW_PAGE) ||
         !wow_base_free(cr3, tls_vector, WOW_PAGE)) return -1;
     uint32_t cloned[WOW_TLS_SLOTS] = {0};
+    if (!tls_blocks || !tls_sizes) return -1;
+    memset(tls_blocks, 0, WOW_TLS_SLOTS * sizeof(uint32_t));
+    memset(tls_sizes, 0, WOW_TLS_SLOTS * sizeof(uint32_t));
     if (wow_map_pages(cr3, tls_vector, WOW_PAGE, PTE_U | PTE_W | PTE_NX) ||
         wow_map_pages(cr3, teb, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) goto fail;
     for (uint32_t i = 0; i < process->wow_tls_count && i < WOW_TLS_SLOTS; i++) {
@@ -730,6 +733,8 @@ int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
         if (wow_map_pages(cr3, base, size, PTE_U | PTE_W | PTE_NX)) goto fail;
         if (wow_tls_copy(cr3, base, source, size) ||
             wow_write_user(cr3, (uint64_t)tls_vector + i * 4u, &base, 4)) goto fail;
+        tls_blocks[i] = base;
+        tls_sizes[i] = size;
     }
     wow_teb_min_t t;
     memset(&t, 0, sizeof t);

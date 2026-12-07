@@ -110,4 +110,4 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
 void Wow64CaptureTls(proc_t *process);
 int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
                          uint32_t stack_base, uint32_t stack_top, proc_t *process,
-                         uint32_t thread_id);
+                         uint32_t thread_id, uint32_t *tls_blocks, uint32_t *tls_sizes);

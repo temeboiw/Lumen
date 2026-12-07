@@ -12,6 +12,25 @@ static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
 static uint8_t thread_stack_reap_pending[MAX_THREADS];
 
+static void thread_release_user_resources(thread_t *t) {
+    if (!t || !t->process) return;
+    uint64_t cr3 = t->process->cr3;
+    if (t->user_stack_size)
+        for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
+            vmm_unmap(cr3, t->user_stack_base + off);
+    if (t->wow64_teb) vmm_unmap(cr3, t->wow64_teb);
+    if (t->wow64_tls_vector) vmm_unmap(cr3, t->wow64_tls_vector);
+    for (uint32_t i = 0; i < t->wow_tls_count && i < 64; i++)
+        if (t->wow_tls_blocks[i])
+            for (uint32_t off = 0; off < t->wow_tls_sizes[i]; off += 4096)
+                vmm_unmap(cr3, (uint64_t)t->wow_tls_blocks[i] + off);
+    t->user_stack_base = t->user_stack_size = 0;
+    t->wow64_teb = t->wow64_tls_vector = 0;
+    t->wow_tls_count = 0;
+    memset(t->wow_tls_blocks, 0, sizeof t->wow_tls_blocks);
+    memset(t->wow_tls_sizes, 0, sizeof t->wow_tls_sizes);
+}
+
 static void idle_thread_entry(void) {
     proc_thread_reap_deferred();
     for (;;) {
@@ -24,12 +43,7 @@ void proc_thread_reap_deferred(void) {
         thread_t *t = &threads[i];
         if (!thread_stack_reap_pending[i] || t == current_thread) continue;
         thread_stack_reap_pending[i] = 0;
-        if (t->user_stack_size && t->process) {
-            uint64_t cr3 = t->process->cr3;
-            for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
-                vmm_unmap(cr3, t->user_stack_base + off);
-        }
-        t->user_stack_base = t->user_stack_size = 0;
+        thread_release_user_resources(t);
         t->process = 0;
         t->state = T_FREE;
         t->detached = 0;
@@ -190,12 +204,14 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     uint32_t generation = (thread_generation[slot] + 1) & 0x003FFFFFu;
     if (!generation) generation = 1;
     uint64_t teb = 0;
+    uint32_t tls_vector = 0, thread_tls_blocks[64] = {0}, thread_tls_sizes[64] = {0};
     if (wow) {
         teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * 4096;
-        uint32_t tls_vector = WOW64_THREAD_TLS_BASE - (uint32_t)slot * 4096;
+        tls_vector = WOW64_THREAD_TLS_BASE - (uint32_t)slot * 4096;
         uint32_t thread_id = (generation << 6) | (uint32_t)slot;
         if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, tls_vector,
-                                 (uint32_t)stack_base, (uint32_t)stack_top, current, thread_id)) {
+                                 (uint32_t)stack_base, (uint32_t)stack_top, current, thread_id,
+                                 thread_tls_blocks, thread_tls_sizes)) {
             for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
             return -3;
         }
@@ -211,6 +227,13 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     t->fs_base = teb;
     t->user_stack_base = stack_base;
     t->user_stack_size = stack_size;
+    t->wow64_teb = teb;
+    t->wow64_tls_vector = tls_vector;
+    if (wow) {
+        t->wow_tls_count = current->wow_tls_count;
+        memcpy(t->wow_tls_blocks, thread_tls_blocks, sizeof thread_tls_blocks);
+        memcpy(t->wow_tls_sizes, thread_tls_sizes, sizeof thread_tls_sizes);
+    }
     t->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
     if (wow) {
         uint32_t ret32 = (uint32_t)return_stub, arg32 = (uint32_t)arg;
@@ -262,9 +285,7 @@ int proc_thread_close(uint32_t handle) {
     if (!t || t == current_thread) return -1;
     if (t->state == T_ZOMBIE) {
         t->state = T_DEAD;
-        for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
-            vmm_unmap(current->cr3, t->user_stack_base + off);
-        t->user_stack_base = t->user_stack_size = 0;
+        thread_release_user_resources(t);
         t->process = 0;
         t->state = T_FREE;
         return 0;
