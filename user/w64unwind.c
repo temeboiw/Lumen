@@ -30,6 +30,11 @@ void w32start(void){
                          &image.fn,&c,&hd,&est,0);
  int ok=!h&&hd==0&&est==original_rsp&&c.Rbx==0x1122334455667788ULL&&
         c.Rip==stack[5]&&c.Rsp==(U64)(uintptr_t)&stack[6];
+ U64 leaf_stack[2]={0x140005678ULL,0};
+ CONTEXT leaf={0};leaf.Rsp=(U64)(uintptr_t)&leaf_stack[0];hd=~(U64)0;est=0;
+ void *lh=RtlVirtualUnwind(0,0,0,0,&leaf,&hd,&est,0);
+ ok=ok&&!lh&&hd==0&&est==(U64)(uintptr_t)&leaf_stack[0]&&
+    leaf.Rip==leaf_stack[0]&&leaf.Rsp==(U64)(uintptr_t)&leaf_stack[1];
  put(ok?"X64 UNWIND METADATA TEST PASS\n":"X64 UNWIND METADATA TEST FAIL\n");
  ExitProcess(ok?0:1);
 }
