@@ -1,0 +1,35 @@
+/* Native x64 table-based unwind regression. Run: w64unwind.exe */
+#include <stdint.h>
+typedef uint8_t U8; typedef uint32_t U32; typedef uint64_t U64;
+typedef void *HANDLE;
+#define IMP __declspec(dllimport)
+typedef struct { U32 BeginAddress,EndAddress,UnwindData; } RUNTIME_FUNCTION;
+typedef struct {
+ U64 P1Home,P2Home,P3Home,P4Home,P5Home,P6Home;
+ U32 ContextFlags,MxCsr; U16 SegCs,SegDs,SegEs,SegFs,SegGs,SegSs; U32 EFlags;
+ U64 Dr0,Dr1,Dr2,Dr3,Dr6,Dr7;
+ U64 Rax,Rcx,Rdx,Rbx,Rsp,Rbp,Rsi,Rdi,R8,R9,R10,R11,R12,R13,R14,R15,Rip;
+ U8 tail[976];
+} CONTEXT;
+IMP void *RtlVirtualUnwind(U32,U64,U64,RUNTIME_FUNCTION *,CONTEXT *,U64 *,U64 *,void *);
+IMP HANDLE GetStdHandle(U32);
+IMP int WriteFile(HANDLE,const void *,U32,U32 *,void *);
+IMP __attribute__((noreturn)) void ExitProcess(U32);
+static void put(const char *s){U32 n=0;while(s[n])n++;WriteFile(GetStdHandle((U32)-11),s,n,&n,0);}
+void w32start(void){
+ struct { U8 pad[0x100]; RUNTIME_FUNCTION fn; U32 align; U8 unwind[16]; } image={0};
+ image.fn.BeginAddress=0x1000;image.fn.EndAddress=0x1100;
+ image.fn.UnwindData=(U32)((U8 *)image.unwind-(U8 *)&image);
+ /* Version 1, two unwind slots: ALLOC_SMALL(32), then PUSH_NONVOL(RBX). */
+ image.unwind[0]=1;image.unwind[1]=5;image.unwind[2]=2;image.unwind[3]=0;
+ image.unwind[4]=5;image.unwind[5]=0x32;
+ image.unwind[6]=1;image.unwind[7]=0x30;
+ U64 stack[8]={0};stack[4]=0x1122334455667788ULL;stack[5]=0x140001234ULL;
+ CONTEXT c={0};c.Rsp=(U64)(uintptr_t)&stack[0];U64 original_rsp=c.Rsp,est=0,hd=~(U64)0;
+ void *h=RtlVirtualUnwind(0,(U64)(uintptr_t)&image,(U64)(uintptr_t)&image+0x1005,
+                         &image.fn,&c,&hd,&est,0);
+ int ok=!h&&hd==0&&est==original_rsp&&c.Rbx==0x1122334455667788ULL&&
+        c.Rip==stack[5]&&c.Rsp==(U64)(uintptr_t)&stack[6];
+ put(ok?"X64 UNWIND METADATA TEST PASS\n":"X64 UNWIND METADATA TEST FAIL\n");
+ ExitProcess(ok?0:1);
+}
