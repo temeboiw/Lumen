@@ -114,7 +114,7 @@ typedef struct {
     uint8_t extended[512];
 } X86_CONTEXT;
 typedef struct { DWORD previous,handler; } X86_SEH_FRAME;
-typedef int (__attribute__((stdcall)) *X86_SEH_HANDLER)(X86_EXCEPTION_RECORD *,X86_SEH_FRAME *,X86_CONTEXT *,void *);
+typedef int (__attribute__((cdecl)) *X86_SEH_HANDLER)(X86_EXCEPTION_RECORD *,X86_SEH_FRAME *,X86_CONTEXT *,void *);
 static DWORD x86_fs_read(DWORD off){DWORD v;__asm__ volatile("movl %%fs:(%1),%0":"=r"(v):"r"(off));return v;}
 EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
     if(!rec||!ctx)return 0;
