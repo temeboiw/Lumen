@@ -1119,12 +1119,6 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record,handler=f->handler;
         int cpp_gs=x86_is_cpp_gs_handler(handler);
-        if(cpp_gs){
-            int32_t disp=*(const volatile int32_t *)(uintptr_t)(handler+25u);
-            DWORD runtime=(DWORD)(handler+29u+(DWORD)disp);
-            DWORD fi=*(const volatile DWORD *)(uintptr_t)(handler+20u);
-            (void)runtime; (void)fi;
-        }
         DWORD dispatcher_frame=frame;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
         void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
