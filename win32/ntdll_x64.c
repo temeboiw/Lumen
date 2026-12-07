@@ -1,0 +1,195 @@
+/* Native x64 ntdll unwind primitives for Lumen.
+ * Implements PE32+ exception-directory lookup and version-1 UNWIND_INFO.
+ * This is the table-based foundation used by the x64 dispatcher.
+ */
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uint8_t U8;
+typedef uint16_t U16;
+typedef uint32_t U32;
+typedef uint64_t U64;
+typedef struct { U32 BeginAddress, EndAddress, UnwindData; } RUNTIME_FUNCTION;
+
+/* Windows x64 CONTEXT through RIP. Floating-point state is not needed to
+   perform integer/control-flow unwinding, but the complete ABI-sized tail
+   keeps callers' CONTEXT storage compatible. */
+typedef struct {
+    U64 P1Home,P2Home,P3Home,P4Home,P5Home,P6Home;
+    U32 ContextFlags,MxCsr;
+    U16 SegCs,SegDs,SegEs,SegFs,SegGs,SegSs;
+    U32 EFlags;
+    U64 Dr0,Dr1,Dr2,Dr3,Dr6,Dr7;
+    U64 Rax,Rcx,Rdx,Rbx,Rsp,Rbp,Rsi,Rdi;
+    U64 R8,R9,R10,R11,R12,R13,R14,R15,Rip;
+    U8 tail[512];
+} X64_CONTEXT;
+
+typedef struct {
+    U64 ControlPc;
+    U64 ImageBase;
+    RUNTIME_FUNCTION *FunctionEntry;
+    U64 EstablisherFrame;
+    U64 TargetIp;
+    U64 ContextRecord;
+    U64 LanguageHandler;
+    U64 HandlerData;
+    U64 HistoryTable;
+    U32 ScopeIndex;
+    U32 Fill0;
+} DISPATCHER_CONTEXT;
+
+typedef struct { U32 ExceptionCode,ExceptionFlags; void *ExceptionRecord,*ExceptionAddress; U32 NumberParameters, __pad; U64 ExceptionInformation[15]; } EXCEPTION_RECORD;
+
+#define EXCEPTION_UNWINDING 0x2u
+#define EXCEPTION_EXIT_UNWIND 0x4u
+#define UNW_FLAG_EHANDLER 1u
+#define UNW_FLAG_UHANDLER 2u
+#define UNW_FLAG_CHAININFO 4u
+#define UWOP_PUSH_NONVOL 0u
+#define UWOP_ALLOC_LARGE 1u
+#define UWOP_ALLOC_SMALL 2u
+#define UWOP_SET_FPREG 3u
+#define UWOP_SAVE_NONVOL 4u
+#define UWOP_SAVE_NONVOL_FAR 5u
+#define UWOP_SAVE_XMM128 8u
+#define UWOP_SAVE_XMM128_FAR 9u
+#define UWOP_PUSH_MACHFRAME 10u
+
+static void *copy_bytes(void *d,const void *s,size_t n){U8 *a=d;const U8 *b=s;while(n--)*a++=*b++;return d;}
+static int image_headers(U64 base,U32 *size,U32 *exception_rva,U32 *exception_size){
+    const U8 *p=(const U8 *)(uintptr_t)base;
+    if(!base||*(const U16 *)p!=0x5A4D)return 0;
+    U32 nt=*(const U32 *)(p+0x3c);
+    if(nt>0x100000u||*(const U32 *)(p+nt)!=0x00004550u)return 0;
+    const U8 *o=p+nt+24;
+    if(*(const U16 *)o!=0x20b)return 0;
+    *size=*(const U32 *)(o+56);
+    U32 dirs=*(const U32 *)(o+108);
+    if(dirs<=3)return 0;
+    *exception_rva=*(const U32 *)(o+112+3*8);
+    *exception_size=*(const U32 *)(o+112+3*8+4);
+    return *size>=0x1000u&&*exception_rva&&*exception_size>=sizeof(RUNTIME_FUNCTION);
+}
+static U64 known_images[7];
+extern char __ImageBase;
+static void init_images(void){
+    known_images[0]=0x140000000ULL;
+    known_images[1]=(U64)(uintptr_t)&__ImageBase;
+    known_images[2]=0x180100000ULL;
+    known_images[3]=0x180200000ULL;
+    known_images[4]=0x180300000ULL;
+    known_images[5]=0x180400000ULL;
+    known_images[6]=0x180500000ULL;
+}
+static U64 find_image(U64 pc,U32 *size,U32 *pr,U32 *ps){
+    init_images();
+    for(U32 i=0;i<7;i++){
+        U32 z=0,r=0,n=0;
+        if(image_headers(known_images[i],&z,&r,&n)&&pc>=known_images[i]&&pc-known_images[i]<z){
+            *size=z;*pr=r;*ps=n;return known_images[i];
+        }
+    }
+    return 0;
+}
+__declspec(dllexport) RUNTIME_FUNCTION *__cdecl RtlLookupFunctionEntry(U64 pc,U64 *image_base,void *history){
+    (void)history;
+    U32 size,rva,bytes;U64 base=find_image(pc,&size,&rva,&bytes);
+    if(!base){if(image_base)*image_base=0;return 0;}
+    U32 count=bytes/sizeof(RUNTIME_FUNCTION);
+    RUNTIME_FUNCTION *table=(RUNTIME_FUNCTION *)(uintptr_t)(base+rva);
+    U32 lo=0,hi=count;
+    while(lo<hi){
+        U32 mid=lo+(hi-lo)/2;RUNTIME_FUNCTION *f=&table[mid];
+        if(pc-base<f->BeginAddress)hi=mid;
+        else if(pc-base>=f->EndAddress)lo=mid+1;
+        else {if(image_base)*image_base=base;return f;}
+    }
+    if(image_base)*image_base=base;
+    return 0;
+}
+static U64 *reg_ptr(X64_CONTEXT *c,U32 r){
+    switch(r&15u){
+    case 0:return &c->Rax;case 1:return &c->Rcx;case 2:return &c->Rdx;case 3:return &c->Rbx;
+    case 4:return &c->Rsp;case 5:return &c->Rbp;case 6:return &c->Rsi;case 7:return &c->Rdi;
+    case 8:return &c->R8;case 9:return &c->R9;case 10:return &c->R10;case 11:return &c->R11;
+    case 12:return &c->R12;case 13:return &c->R13;case 14:return &c->R14;default:return &c->R15;
+    }
+}
+static U32 slot_u32(const U16 *codes,U32 i){return (U32)codes[i]|((U32)codes[i+1]<<16);}
+static int unwind_one(U64 image,RUNTIME_FUNCTION *fn,U64 control,X64_CONTEXT *c,
+                      U64 *est,U64 *handler_data,U64 *handler){
+    if(!fn||fn->UnwindData==0)return 0;
+    const U8 *ui=(const U8 *)(uintptr_t)(image+fn->UnwindData);
+    U8 vf=ui[0],prolog=ui[1],count=ui[2],frame=ui[3];
+    U8 version=vf&7u,flags=vf>>3;
+    if(version!=1u||count>128u||(flags&UNW_FLAG_CHAININFO&&flags&3u))return 0;
+    U64 estab=c->Rsp;
+    if(frame&15u){U32 fr=frame&15u,off=(frame>>4)*16u;estab=*reg_ptr(c,fr)-off;}
+    if(est)*est=estab;
+    const U16 *codes=(const U16 *)(const void *)(ui+4);
+    U32 pc_off=(control>=image? (U32)(control-image)-fn->BeginAddress:0xffffffffu);
+    for(U32 i=0;i<count;){
+        U16 code=codes[i];U8 off=(U8)code,op=(U8)(code>>8)&15u,info=(U8)(code>>12);
+        if(pc_off<prolog&&off>pc_off){U32 n=(op==UWOP_ALLOC_LARGE&&info==1)?3:
+             ((op==UWOP_ALLOC_LARGE||op==UWOP_SAVE_NONVOL||op==UWOP_SAVE_XMM128)?2:1);i+=n;continue;}
+        U64 *rp=reg_ptr(c,info);
+        switch(op){
+        case UWOP_PUSH_NONVOL:*rp=*(U64 *)(uintptr_t)c->Rsp;c->Rsp+=8;i++;break;
+        case UWOP_ALLOC_LARGE:
+            if(info==0){c->Rsp+=(U64)codes[i+1]*8;i+=2;}
+            else if(info==1){c->Rsp+=slot_u32(codes,i+1);i+=3;}else return 0;
+            break;
+        case UWOP_ALLOC_SMALL:c->Rsp+=(U64)info*8+8;i++;break;
+        case UWOP_SET_FPREG:{U32 fr=frame&15u;if(!fr)return 0;c->Rsp=*reg_ptr(c,fr)-((U64)(frame>>4)*16u);i++;break;}
+        case UWOP_SAVE_NONVOL:*rp=*(U64 *)(uintptr_t)(c->Rsp+(U64)codes[i+1]*8);i+=2;break;
+        case UWOP_SAVE_NONVOL_FAR:*rp=*(U64 *)(uintptr_t)(c->Rsp+slot_u32(codes,i+1));i+=3;break;
+        case UWOP_SAVE_XMM128:i+=2;break;
+        case UWOP_SAVE_XMM128_FAR:i+=3;break;
+        case UWOP_PUSH_MACHFRAME:{
+            U64 sp=c->Rsp+(info?8u:0u);c->Rip=*(U64 *)(uintptr_t)sp;
+            c->Rsp=*(U64 *)(uintptr_t)(sp+24u);i++;return 1;
+        }
+        default:return 0;
+        }
+    }
+    if(flags&UNW_FLAG_CHAININFO){
+        U32 aligned=(count+1u)&~1u;
+        RUNTIME_FUNCTION *chain=(RUNTIME_FUNCTION *)(uintptr_t)(ui+4+aligned*2u);
+        return unwind_one(image,chain,control,c,est,handler_data,handler);
+    }
+    if(flags&(UNW_FLAG_EHANDLER|UNW_FLAG_UHANDLER)){
+        U32 aligned=(count+1u)&~1u;
+        U32 rva=*(const U32 *)(const void *)(ui+4+aligned*2u);
+        if(handler)*handler=image+rva;
+        if(handler_data)*handler_data=(U64)(uintptr_t)(ui+4+aligned*2u+4);
+    }else{if(handler)*handler=0;if(handler_data)*handler_data=0;}
+    c->Rip=*(U64 *)(uintptr_t)c->Rsp;c->Rsp+=8;
+    return 1;
+}
+__declspec(dllexport) void *__cdecl RtlVirtualUnwind(U32 type,U64 image,U64 pc,
+    RUNTIME_FUNCTION *fn,X64_CONTEXT *ctx,U64 *handler_data,U64 *establisher,
+    void *context_pointers){
+    (void)type;(void)context_pointers;
+    if(!ctx||!fn||!image)return 0;
+    U64 h=0,hd=0,e=0;
+    if(!unwind_one(image,fn,pc,ctx,&e,&hd,&h))return 0;
+    if(handler_data)*handler_data=hd;
+    if(establisher)*establisher=e;
+    return (void *)(uintptr_t)h;
+}
+__declspec(dllexport) void __cdecl RtlCaptureContext(X64_CONTEXT *ctx){
+    if(!ctx)return;
+    copy_bytes(ctx,(const void *)ctx,sizeof(*ctx));
+    ctx->ContextFlags=0x0010000fu;
+    __asm__ volatile(
+      "mov %%rax,0x78(%0);mov %%rcx,0x80(%0);mov %%rdx,0x88(%0);"
+      "mov %%rbx,0x90(%0);lea 8(%%rsp),%%rax;mov %%rax,0x98(%0);"
+      "mov %%rbp,0xa0(%0);mov %%rsi,0xa8(%0);mov %%rdi,0xb0(%0);"
+      "mov %%r8,0xb8(%0);mov %%r9,0xc0(%0);mov %%r10,0xc8(%0);"
+      "mov %%r11,0xd0(%0);mov %%r12,0xd8(%0);mov %%r13,0xe0(%0);"
+      "mov %%r14,0xe8(%0);mov %%r15,0xf0(%0);"
+      "mov (%%rsp),%%rax;mov %%rax,0xf8(%0)"
+      ::"r"(ctx):"rax","memory");
+    __asm__ volatile("pushfq; popq %0":"=m"(ctx->EFlags));
+}
