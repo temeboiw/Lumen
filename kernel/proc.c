@@ -163,7 +163,7 @@ int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
     if (target->process != current || target == current_thread) return -1;
     if (target->state == T_DEAD || target->state == T_FREE) return -1;
     if (target->state != T_ZOMBIE && timeout_ms == 0) return -2;
-    uint64_t deadline = timeout_ms == UINT64_MAX ? 0 : ticks + (timeout_ms + 9) / 10;
+    uint64_t deadline = (timeout_ms == UINT64_MAX || timeout_ms == 0xFFFFFFFFu) ? 0 : ticks + (timeout_ms + 9) / 10;
     while (target->state != T_ZOMBIE) {
         current_thread->wait_kind = W_TID;
         current_thread->wait_arg = tid;
@@ -172,10 +172,9 @@ int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
         schedule();
         if (deadline && ticks >= deadline && target->state != T_ZOMBIE) return -2;
     }
-    int code = target->exit_code;
     target->state = T_DEAD;
     target->process = 0;
-    return code;
+    return 0;
 }
 
 void proc_thread_exit(int code) {
@@ -479,7 +478,7 @@ int proc_spawn(const char *cmdline, int parent) {
     memcpy(p->name, bn, nl);
     thread_t *t = &threads[ti];
     memset(t, 0, sizeof *t);
-    t->tid = next_tid++; t->state = T_RUN; t->process = p;
+    t->tid = (uint32_t)ti; t->state = T_RUN; t->process = p;
     t->kstack_top = (uint64_t)kstacks[ti] + sizeof kstacks[ti];
     t->fs_base = is_wow64 ? wow_teb : 0;
     uint64_t *k = (uint64_t *)t->kstack_top;
