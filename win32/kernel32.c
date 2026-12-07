@@ -1176,6 +1176,8 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
     rec.parameter_count=nargs;
     for (DWORD i=0;i<nargs;i++) rec.information[i]=args?args[i]:0;
     x86_capture_context(&ctx);
+    /* Caller's EBP and post-return ESP, saved before handlers can touch ctx. */
+    DWORD resume_ebp=ctx.ebp, resume_esp=ctx.esp;
     pointers.record=&rec; pointers.context=&ctx;
     if (x86_dispatch_exception(&rec,&ctx)) {
         say("SEH: handler requested continuation\n");
@@ -1194,20 +1196,22 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
 }
 
 #if defined(__i386__)
-/* MSVC x86 EH frame: SavedESP at EBP-16, FS:[0] node at EBP-12,
-   and state at EBP-4. The establisher EBP is node+12. */
-static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value,DWORD ebx,DWORD esi,DWORD edi) {
+/* RtlUnwind(TargetFrame, TargetIp, ...) does not continue inside the target
+   frame's function. It resumes the *caller of RtlUnwind* with its own EBP and
+   its post-return ESP (stdcall args popped), at EIP=TargetIp and EAX=ReturnValue.
+   MSVC's UnwindNestedFrames relies on this: TargetIp is a label inside the very
+   function that called RtlUnwind, and its locals are addressed through its EBP. */
+static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD ip,DWORD value,DWORD ebx,DWORD esi,DWORD edi,DWORD ebp,DWORD esp) {
     __asm__ volatile(
-        "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
-        "movl 4(%ebp),%edx\n"        /* EH registration subrecord */
-        "movl 12(%ebp),%eax\n"       /* RtlUnwind return value */
-        "movl 16(%ebp),%ebx\n"       /* preserve caller's nonvolatile EBX */
-        "movl 20(%ebp),%esi\n"       /* preserve caller's nonvolatile ESI */
-        "movl 24(%ebp),%edi\n"       /* preserve caller's nonvolatile EDI */
-        "movl -4(%edx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
-        "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack */
-        "leal 12(%edx),%ebp\n"       /* restore the target function's EBP */
-        "ret\n");
+        "movl 4(%esp),%ecx\n"         /* TargetIp */
+        "movl 8(%esp),%eax\n"         /* RtlUnwind return value */
+        "movl 12(%esp),%ebx\n"        /* caller's nonvolatile EBX */
+        "movl 16(%esp),%esi\n"        /* caller's nonvolatile ESI */
+        "movl 20(%esp),%edi\n"        /* caller's nonvolatile EDI */
+        "movl 24(%esp),%ebp\n"        /* caller's EBP */
+        "movl 28(%esp),%edx\n"        /* caller's ESP after the stdcall return */
+        "movl %edx,%esp\n"
+        "jmp *%ecx\n");
 }
 #endif
 
@@ -1296,7 +1300,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
     }
     if (target_ip) {
         if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\n"); ExitProcess(0xC0000026u); }
-        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value,resume_ebx,resume_esi,resume_edi);
+        x86_unwind_resume((DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value,resume_ebx,resume_esi,resume_edi,resume_ebp,resume_esp);
     }
     return;
 #else
