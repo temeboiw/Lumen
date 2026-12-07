@@ -1266,12 +1266,11 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
    its owning function's frame restored, not on the temporary unwind stack. */
 static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
     __asm__ volatile(
-        "movl 4(%esp),%edx\n"
-        "addl $8,%edx\n"
-        "movl 8(%esp),%ecx\n"
-        "movl 12(%esp),%eax\n"
-        "movl %edx,%esp\n"
-        "movl %edx,%ebp\n"
+        "movl 4(%esp),%edx\n"       /* EH registration subrecord */
+        "movl 8(%esp),%ecx\n"       /* target funclet */
+        "movl 12(%esp),%eax\n"      /* RtlUnwind return value */
+        "movl -4(%edx),%esp\n"      /* C++ EH SavedESP precedes the SEH subrecord */
+        "leal 12(%edx),%ebp\n"      /* Saved EBP follows State, Handler and Next */
         "jmp *%ecx\n");
 }
 #endif
