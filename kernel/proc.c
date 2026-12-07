@@ -23,11 +23,15 @@ void proc_thread_reap_deferred(void) {
     thread_t *t = deferred_stack_reap;
     if (!t || t == current_thread) return;
     deferred_stack_reap = 0;
-    if (t->process == 0 && t->user_stack_size) {
-        for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
-            vmm_unmap(t->process ? t->process->cr3 : current->cr3, t->user_stack_base + off);
+    if (t->user_stack_size) {
+        if (t->process) {
+            uint64_t cr3 = t->process->cr3;
+            for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
+                vmm_unmap(cr3, t->user_stack_base + off);
+        }
         t->user_stack_base = t->user_stack_size = 0;
     }
+    t->process = 0;
 }
 
 static int thread_runnable(thread_t *t) {
@@ -47,7 +51,8 @@ static int thread_runnable(thread_t *t) {
             uint32_t handle = (uint32_t)t->wait_arg;
             uint32_t id = handle & 63u, generation = handle >> 6;
             if (id && id < MAX_THREADS && threads[id].generation == generation &&
-                threads[id].process == t->process && threads[id].state == T_ZOMBIE) return 1;
+                threads[id].process == t->process &&
+                (threads[id].state == T_ZOMBIE || threads[id].state == T_DEAD)) return 1;
             return t->wait_deadline && ticks >= t->wait_deadline;
         }
         return 1;
@@ -64,6 +69,7 @@ void proc_init(void) {
     t->tid = 0; t->state = T_RUN; t->process = &procs[0];
     t->kstack_top = (uint64_t)kstacks[0] + sizeof kstacks[0];
     uint64_t *ik = (uint64_t *)t->kstack_top;
+    --ik;                                      /* keep the initial C entry stack 8 mod 16 */
     *--ik = (uint64_t)idle_thread_entry;
     for (int i = 0; i < 8; i++) *--ik = 0;
     t->ksp = (uint64_t)ik;
@@ -198,7 +204,7 @@ static thread_t *thread_from_handle(uint32_t handle) {
     uint32_t slot = handle & 63u, generation = handle >> 6;
     if (!slot || slot >= MAX_THREADS || !generation) return 0;
     thread_t *t = &threads[slot];
-    if (t->generation != generation || t->process != current ||
+    if (t->generation != generation || t->process != current || t->detached ||
         t->state == T_FREE || t->state == T_DEAD) return 0;
     return t;
 }
@@ -210,6 +216,7 @@ int proc_thread_wait(uint32_t handle, uint64_t timeout_ms) {
     if (target->state != T_ZOMBIE && timeout_ms == 0) return -2;
     uint64_t deadline = (timeout_ms == UINT64_MAX || timeout_ms == 0xFFFFFFFFu) ? 0 : ticks + (timeout_ms + 9) / 10;
     while (target->state != T_ZOMBIE) {
+        if (target->state == T_DEAD || target->generation != (handle >> 6)) return -1;
         current_thread->wait_kind = W_TID;
         current_thread->wait_arg = tid;
         current_thread->wait_deadline = deadline;
@@ -246,10 +253,7 @@ void proc_thread_exit(int code) {
     if (!t || !owner || t == &threads[0]) for (;;) __asm__ volatile("cli; hlt");
     t->exit_code = code;
     t->state = t->detached ? T_DEAD : T_ZOMBIE;
-    if (t->detached) {
-        t->process = 0;
-        deferred_stack_reap = t;
-    }
+    if (t->detached) deferred_stack_reap = t;
     int live = 0;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == owner &&
