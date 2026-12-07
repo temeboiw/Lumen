@@ -180,6 +180,9 @@ static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD 
         "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
         "movl 4(%ebp),%edx\n"        /* EH registration subrecord */
         "movl 12(%ebp),%eax\n"       /* RtlUnwind return value */
+        "movl 16(%ebp),%ebx\n"       /* preserve caller's nonvolatile EBX */
+        "movl 20(%ebp),%esi\n"       /* preserve caller's nonvolatile ESI */
+        "movl 24(%ebp),%edi\n"       /* preserve caller's nonvolatile EDI */
         "movl -4(%edx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
         "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack */
         "leal 12(%edx),%ebp\n"       /* restore the target function's EBP */
@@ -189,6 +192,9 @@ static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD 
 
 EXPORT void RtlUnwind(void *target_frame,void *target_ip,
                        X86_EXCEPTION_RECORD *rec,void *return_value){
+    DWORD resume_ebx,resume_esi,resume_edi;
+    __asm__ volatile("movl %%ebx,%0;movl %%esi,%1;movl %%edi,%2"
+        :"=m"(resume_ebx),"=m"(resume_esi),"=m"(resume_edi)::"memory");
     DWORD frame=x86_fs_read(0),target=(DWORD)(uintptr_t)target_frame;
     DWORD limit=x86_fs_read(8),base=x86_fs_read(4);
     X86_EXCEPTION_RECORD local;X86_CONTEXT ctx;zero(&ctx,sizeof ctx);
@@ -239,7 +245,7 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
     else {DWORD sentinel=0xFFFFFFFFu;__asm__ volatile("movl %0,%%fs:0"::"r"(sentinel):"memory");}
     if(target_ip){
         if(!target){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
-        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
+        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value,resume_ebx,resume_esi,resume_edi);
     }
 }
 static int wlower(WCHAR c){return c>='A'&&c<='Z'?c+32:c;}
