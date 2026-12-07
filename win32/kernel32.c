@@ -81,7 +81,7 @@ static int k_streq(const char *a, const char *b) { while (*a && *a == *b) { a++;
 static DWORD last_error_values[K32_THREAD_SLOTS];
 static DWORD *last_error_slot(void) {
     DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);
-    return &last_error_values[tid < K32_THREAD_SLOTS ? tid : 0];
+    return &last_error_values[tid & (K32_THREAD_SLOTS - 1)];
 }
 #define g_last_error (*last_error_slot())
 EXPORT DWORD GetLastError(void) { return g_last_error; }
@@ -454,7 +454,7 @@ EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uin
 static void *tls_val[MAX_THREADS][SLOTS], *fls_val[MAX_THREADS][SLOTS];
 static void *fls_callback[SLOTS];
 static uint8_t tls_used[SLOTS], fls_used[SLOTS];
-static DWORD current_tls_tid(void) { DWORD t = (DWORD)sc(SYS_GETTID, 0, 0, 0); return t < MAX_THREADS ? t : 0; }
+static DWORD current_tls_tid(void) { return (DWORD)sc(SYS_GETTID, 0, 0, 0) & (MAX_THREADS - 1); }
 static volatile uint32_t tls_fls_lock;
 static void tls_fls_acquire(void) {
     while (__atomic_exchange_n(&tls_fls_lock, 1, __ATOMIC_ACQUIRE))
@@ -528,7 +528,7 @@ EXPORT DWORD GetThreadId(HANDLE thread) {
     if (!is_thread_handle(thread)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     long long value = sc(SYS_THREAD_QUERY, thread_handle_id(thread), 0, 0);
     if (value < 0) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    return thread_handle_tid(thread);
+    return thread_handle_id(thread);
 }
 EXPORT BOOL GetExitCodeThread(HANDLE thread, DWORD *code) {
     if (!code) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
@@ -566,12 +566,12 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
     last_error_values[slot] = 0;
     for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
     tls_fls_release();
-    if (thread_id) *thread_id = handle & 63u;
+    if (thread_id) *thread_id = handle;
     g_last_error = 0;
     return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
 }
 EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
-    DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);
+    DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0) & (MAX_THREADS - 1);
     for (DWORD pass = 0; pass < 4; pass++) {
         int called = 0;
         for (DWORD i = 0; i < SLOTS; i++) {

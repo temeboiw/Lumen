@@ -162,7 +162,8 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         !vmm_user_ok(current->cr3, return_stub, 1, 0)) return -1;
     int slot = -1;
     for (int i = 1; i < MAX_THREADS; i++)
-        if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { slot = i; break; }
+        if ((threads[i].state == T_FREE || threads[i].state == T_DEAD) &&
+            !thread_stack_reap_pending[i]) { slot = i; break; }
     if (slot < 0) return -2;
     uint64_t stack_top = USER_THREAD_STACK_TOP - (uint64_t)slot * USER_THREAD_STACK_STRIDE;
     uint64_t stack_base = stack_top - stack_size;
@@ -542,7 +543,9 @@ int proc_spawn(const char *cmdline, int parent) {
     }
 
     int ti = -1;
-    for (int i = 1; i < MAX_THREADS; i++) if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { ti = i; break; }
+    for (int i = 1; i < MAX_THREADS; i++)
+        if ((threads[i].state == T_FREE || threads[i].state == T_DEAD) &&
+            !thread_stack_reap_pending[i]) { ti = i; break; }
     if (ti < 0) { vmm_destroy(cr3); return -3; }
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
@@ -551,8 +554,12 @@ int proc_spawn(const char *cmdline, int parent) {
     size_t nl = strlen(bn); if (nl > 31) nl = 31;
     memcpy(p->name, bn, nl);
     thread_t *t = &threads[ti];
+    uint32_t generation = (thread_generation[ti] + 1) & 0x003FFFFFu;
+    if (!generation) generation = 1;
+    thread_generation[ti] = generation;
     memset(t, 0, sizeof *t);
-    t->tid = (uint32_t)ti; t->state = T_RUN; t->process = p;
+    t->tid = (uint32_t)ti; t->generation = generation;
+    t->state = T_RUN; t->process = p;
     t->kstack_top = (uint64_t)kstacks[ti] + sizeof kstacks[ti];
     t->fs_base = is_wow64 ? wow_teb : 0;
     uint64_t *k = (uint64_t *)t->kstack_top;

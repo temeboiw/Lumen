@@ -66,7 +66,9 @@ void syscall_dispatch(regs_t *r) {
         ret = proc_spawn(buf, current->pid); break; }
     case SYS_WAIT: ret = proc_wait((int)a); break;
     case SYS_GETPID: ret = current->pid; break;
-    case SYS_GETTID: ret = current_thread ? current_thread->tid : 0; break;
+    case SYS_GETTID:
+        ret = current_thread ? ((uint64_t)current_thread->generation << 6) | current_thread->tid : 0;
+        break;
     case SYS_THREAD_CREATE:
         if (!compat32) ret = proc_thread_create(a, b, c, d);
         break;
