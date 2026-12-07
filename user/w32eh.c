@@ -50,6 +50,7 @@ __attribute__((used,noinline)) static int CDECL cpp_gs_probe_body(EXCEPTION_RECO
     return 0; /* ExceptionContinueExecution */
 }
 extern void cpp_gs_probe_handler(void);
+extern void cpp_plain_probe_handler(void);
 __asm__(
 ".text\n"
 ".globl _cpp_gs_probe_handler\n"
@@ -61,6 +62,10 @@ __asm__(
 "  movl -44(%edx),%ecx\n"
 "  xorl %eax,%ecx\n"
 "  call _gs_cookie_probe\n"
+"  movl $0,%eax\n"
+"  jmp _cpp_gs_probe_body\n"
+".globl _cpp_plain_probe_handler\n"
+"_cpp_plain_probe_handler:\n"
 "  movl $0,%eax\n"
 "  jmp _cpp_gs_probe_body\n"
 );
@@ -159,7 +164,7 @@ void w32main(void) {
     cpp_frames[0].saved_ebp=0;
     cpp_frames[1].saved_esp=0;
     cpp_frames[1].previous=previous;
-    cpp_frames[1].handler=(DWORD)(uintptr_t)cpp_gs_probe_handler;
+    cpp_frames[1].handler=(DWORD)(uintptr_t)cpp_plain_probe_handler;
     cpp_frames[1].state=-1;
     cpp_frames[1].saved_ebp=0;
     expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
@@ -172,6 +177,13 @@ void w32main(void) {
     cpp_gs_seen=0;
     if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    fs_set((DWORD)(uintptr_t)&cpp_frames[1].previous);
+    expected_establisher=(DWORD)(uintptr_t)&cpp_frames[1].saved_ebp;
+    cpp_gs_seen=0;
+    if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
+        __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
+    expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
     cpp_gs_unwind_seen=0;
     RtlUnwind(&cpp_frames[1].saved_ebp,0,0,0);
     if(cpp_gs_unwind_seen!=1 ||
