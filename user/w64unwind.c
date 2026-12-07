@@ -27,6 +27,7 @@ static CONTEXT c,leaf,captured;
 static U64 leaf_stack[2];
 static RUNTIME_FUNCTION dyn,overlap[2];
 void w32start(void){
+ int ok=1; U64 static_base=0,dyn_base=0,found_base=0;
  image.fn.BeginAddress=0x1000;image.fn.EndAddress=0x1100;
  image.fn.UnwindData=(U32)((U8 *)image.unwind-(U8 *)&image);
  /* Version 1, two unwind slots: ALLOC_SMALL(32), then PUSH_NONVOL(RBX). */
