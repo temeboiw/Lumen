@@ -322,7 +322,7 @@ static void *bump(SIZE_T n, SIZE_T align) {
     n = (n + 15) & ~(SIZE_T)15;
     for (;;) {
         uintptr_t p = (arena_cur + align - 1) & ~(uintptr_t)(align - 1);
-        if (arena_cur && p + n <= arena_end) { arena_cur = p + n; return (void *)p; }
+        if (arena_cur && p + n <= arena_end) { arena_cur = p + n; arena_lock_release(); return (void *)p; }
         SIZE_T need = n + align;
         if (need < 65536) need = 65536;
         need = (need + 4095) & ~(SIZE_T)4095;
@@ -437,6 +437,8 @@ EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flag
     if (flags & 1) AcquireSRWLockShared(l); else AcquireSRWLockExclusive(l);
     return 1;
 }
+EXPORT void InitializeConditionVariable(void *cv) { if (cv) __atomic_store_n((uint64_t *)cv, 0, __ATOMIC_RELAXED); }
+EXPORT void WakeConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uint64_t *)cv, 1, __ATOMIC_RELEASE); }
 EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uint64_t *)cv, 1, __ATOMIC_RELEASE); }
 
 /* ---- per-thread TLS/FLS ---- */

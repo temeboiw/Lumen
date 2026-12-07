@@ -76,6 +76,7 @@ EXPORTS
     HeapSize
     InitializeCriticalSection
     InitializeCriticalSectionAndSpinCount
+    InitializeConditionVariable
     InitializeCriticalSectionEx
     InitializeSListHead
     InitializeSRWLock
@@ -132,6 +133,7 @@ EXPORTS
     VirtualProtect
     WaitForSingleObject
     WakeAllConditionVariable
+    WakeConditionVariable
     WideCharToMultiByte
     WriteConsoleW
     WriteFile
