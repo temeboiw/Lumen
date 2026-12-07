@@ -445,14 +445,19 @@ static void *com_alloc(SIZE_T n) {
     if (n > 0x0FFFFFF0u) return 0;
     COM_ALLOC *h = xalloc(sizeof(COM_ALLOC) + (n ? n : 1));
     if (!h) return 0;
-    h->magic = COM_ALLOC_MAGIC; h->size = (DWORD)n;
+    unsigned slot=512; for(unsigned i=0;i<512;i++) if(!g_com_allocs[i]) {slot=i;break;}
+    if(slot==512) return 0;
+    h->magic = COM_ALLOC_MAGIC; h->size = (DWORD)n; g_com_allocs[slot]=h;
     return h + 1;
 }
+static COM_ALLOC *g_com_allocs[512];
 static COM_ALLOC *com_header(void *p) {
     if (!p) return 0;
-    COM_ALLOC *h = (COM_ALLOC *)p - 1;
-    return h->magic == COM_ALLOC_MAGIC ? h : 0;
+    for (unsigned i=0;i<512;i++) if (g_com_allocs[i] && (void *)(g_com_allocs[i]+1)==p)
+        return g_com_allocs[i]->magic==COM_ALLOC_MAGIC ? g_com_allocs[i] : 0;
+    return 0;
 }
+static DWORD __attribute__((stdcall)) im_addref(IMalloc *self);
 static HRESULT __attribute__((stdcall)) im_query(IMalloc *self, const void *iid, void **out) {
     (void)self; (void)iid;
     if (!out) return E_POINTER_;
