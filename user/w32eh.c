@@ -1,0 +1,76 @@
+/* Phase 2 x86 SEH ABI and unwind regression test. Run: w32eh.exe */
+#include <stdint.h>
+typedef uint32_t DWORD;
+typedef void *HANDLE;
+#define IMP __declspec(dllimport)
+#define CDECL __attribute__((cdecl))
+#define STDCALL __attribute__((stdcall))
+
+typedef struct { DWORD previous, handler; } SEH_FRAME;
+typedef struct {
+    DWORD code, flags, nested_record, address, parameter_count;
+    uintptr_t information[15];
+} EXCEPTION_RECORD;
+typedef struct { DWORD opaque[0x4c]; } CONTEXT;
+
+IMP HANDLE STDCALL GetStdHandle(DWORD);
+IMP int STDCALL WriteFile(HANDLE,const void *,DWORD,DWORD *,void *);
+IMP void STDCALL RaiseException(DWORD,DWORD,DWORD,const uintptr_t *);
+IMP void STDCALL RtlUnwind(void *,void *,EXCEPTION_RECORD *,void *);
+IMP __attribute__((noreturn)) void STDCALL ExitProcess(DWORD);
+
+__asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n call _w32main\n ud2\n");
+
+static volatile DWORD caught, unwind_calls, failures;
+static HANDLE output;
+
+static void put(const char *s) {
+    DWORD n=0,w=0; while(s[n])n++;
+    WriteFile(output,s,n,&w,0);
+}
+static DWORD fs_head(void) {
+    DWORD v; __asm__ volatile("movl %%fs:0,%0":"=r"(v)); return v;
+}
+static void fs_set(DWORD v) {
+    __asm__ volatile("movl %0,%%fs:0"::"r"(v):"memory");
+}
+static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
+                              CONTEXT *context,DWORD *dispatcher) {
+    (void)context;
+    if(!dispatcher || *dispatcher!=(DWORD)(uintptr_t)frame) {
+        __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+        return 0;
+    }
+    if(rec->flags&2u) {
+        __atomic_add_fetch(&unwind_calls,1,__ATOMIC_RELAXED);
+        return 0;
+    }
+    if(rec->code==0xE06D7363u && rec->parameter_count==3 &&
+       rec->information[0]==0x19930520u) {
+        __atomic_add_fetch(&caught,1,__ATOMIC_RELAXED);
+        return -1;
+    }
+    return 0;
+}
+void w32main(void) {
+    output=GetStdHandle((DWORD)-11);
+    DWORD previous=fs_head();
+    SEH_FRAME frames[2];
+    frames[0].previous=(DWORD)(uintptr_t)&frames[1];
+    frames[0].handler=(DWORD)(uintptr_t)test_handler;
+    frames[1].previous=previous;
+    frames[1].handler=(DWORD)(uintptr_t)test_handler;
+    fs_set((DWORD)(uintptr_t)&frames[0]);
+
+    uintptr_t args[3]={0x19930520u,0x12345000u,0x23456000u};
+    RaiseException(0xE06D7363u,0,3,args);
+    if(caught!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+
+    RtlUnwind(&frames[1],0,0,0);
+    if(unwind_calls!=1 || fs_head()!=(DWORD)(uintptr_t)&frames[1])
+        __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    fs_set(previous);
+
+    put(failures?"PHASE 2 X86 SEH ABI TEST FAIL\n":"PHASE 2 X86 SEH ABI TEST PASS\n");
+    ExitProcess(failures?1:0);
+}
