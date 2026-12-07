@@ -477,9 +477,19 @@ EXPORT LPVOID DecodePointer(LPVOID p) { return (LPVOID)((uintptr_t)p ^ PTR_COOKI
 
 /* ---- process, system, time ---- */
 EXPORT DWORD GetCurrentProcessId(void) { return (DWORD)sc(SYS_GETPID, 0, 0, 0); }
+EXPORT HANDLE GetCurrentThread(void) { return (HANDLE)(intptr_t)-2; }
 EXPORT DWORD GetCurrentThreadId(void) { return (DWORD)sc(SYS_GETTID, 0, 0, 0); }
+EXPORT DWORD GetThreadId(HANDLE thread) {
+    if (thread == (HANDLE)(intptr_t)-2) return GetCurrentThreadId();
+    if (!is_thread_handle(thread)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    long long value = sc(SYS_THREAD_QUERY, thread_handle_id(thread), 0, 0);
+    if (value < 0) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    return thread_handle_tid(thread);
+}
 EXPORT BOOL GetExitCodeThread(HANDLE thread, DWORD *code) {
-    if (!is_thread_handle(thread) || !code) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (!code) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (thread == (HANDLE)(intptr_t)-2) { *code = 259; return 1; }
+    if (!is_thread_handle(thread)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     long long value = sc(SYS_THREAD_QUERY, thread_handle_id(thread), 0, 0);
     if (value < 0) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     *code = (DWORD)value; return 1;

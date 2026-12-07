@@ -42,7 +42,9 @@ EXPORTS
     GetCurrentDirectoryW
     GetCurrentProcess
     GetCurrentProcessId
+    GetCurrentThread
     GetCurrentThreadId
+    GetThreadId
     GetExitCodeThread
     GetEnvironmentStringsW
     GetFileAttributesW
