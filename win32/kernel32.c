@@ -496,6 +496,8 @@ static K32_FLS_CALLBACK fls_callback[SLOTS];
 static uint8_t tls_used[SLOTS], fls_used[SLOTS];
 static volatile uint32_t tls_fls_lock;
 static uintptr_t thread_teb_bases[MAX_THREADS];
+static void tls_fls_acquire(void);
+static void tls_fls_release(void);
 static uintptr_t current_teb_base(void) {
 #if defined(__i386__)
     uint32_t teb; __asm__ volatile("movl %%fs:0x18,%0" : "=r"(teb)); return teb;
