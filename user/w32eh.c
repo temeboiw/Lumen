@@ -17,7 +17,7 @@ IMP HANDLE STDCALL GetStdHandle(DWORD);
 IMP int STDCALL WriteFile(HANDLE,const void *,DWORD,DWORD *,void *);
 IMP void STDCALL RaiseException(DWORD,DWORD,DWORD,const uintptr_t *);
 IMP void STDCALL RtlUnwind(void *,void *,EXCEPTION_RECORD *,void *);
-IMP int CDECL RtlDispatchException(EXCEPTION_RECORD *,CONTEXT *);
+IMP int STDCALL RtlDispatchException(EXCEPTION_RECORD *,CONTEXT *);
 IMP __attribute__((noreturn)) void STDCALL ExitProcess(DWORD);
 
 __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n call _w32main\n ud2\n");
