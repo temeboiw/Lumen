@@ -177,7 +177,6 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     ctx.seg_cs=cs;ctx.seg_ss=ss;ctx.seg_ds=ds;ctx.seg_es=es;ctx.seg_fs=fs;ctx.seg_gs=gs;
     __asm__ volatile("movl %%edi,%0;movl %%esi,%1;movl %%ebx,%2;movl %%edx,%3;movl %%ecx,%4;movl %%eax,%5"
         :"=m"(ctx.edi),"=m"(ctx.esi),"=m"(ctx.ebx),"=m"(ctx.edx),"=m"(ctx.ecx),"=m"(ctx.eax)::"memory");
-    DWORD resume_ebp=ctx.ebp,resume_esp=ctx.esp; /* caller's EBP and post-return ESP */
     if(RtlDispatchException(rec,&ctx))return;
     sc(SYS_EXIT,rec->code,0,0);for(;;){}
 }
@@ -230,6 +229,7 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
     ctx.seg_cs=cs;ctx.seg_ss=ss;ctx.seg_ds=ds;ctx.seg_es=es;ctx.seg_fs=fs;ctx.seg_gs=gs;
     __asm__ volatile("movl %%edi,%0;movl %%esi,%1;movl %%ebx,%2;movl %%edx,%3;movl %%ecx,%4;movl %%eax,%5"
         :"=m"(ctx.edi),"=m"(ctx.esi),"=m"(ctx.ebx),"=m"(ctx.edx),"=m"(ctx.ecx),"=m"(ctx.eax)::"memory");
+    DWORD resume_ebp=ctx.ebp,resume_esp=ctx.esp; /* caller's EBP and post-return ESP */
     DWORD target_node=target;int target_found=0;
     for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
         if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
