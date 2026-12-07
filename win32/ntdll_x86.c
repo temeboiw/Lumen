@@ -159,8 +159,8 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     sc(SYS_EXIT,rec->code,0,0);for(;;){}
 }
 #if defined(__i386__)
-/* The x86 SEH registration node is at EBP-8. Resume a target funclet with
-   its owning function's frame restored, not on the temporary unwind stack. */
+/* MSVC x86 C++ registration layout: SavedESP, {Next, Handler}, State,
+   then the saved EBP. FS:0 points at the {Next, Handler} subrecord. */
 static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
     __asm__ volatile(
         "movl 4(%esp),%edx\n"       /* EH registration subrecord */
