@@ -1096,6 +1096,17 @@ static __attribute__((always_inline)) inline void x86_capture_context(LUMEN_X86_
 }
 
 static int x86_diag_ptr(DWORD p) { return p>=0x10000u && p<0x70000000u; }
+/* MSVC x86 /GS C++ handler thunk. Its second argument is the establisher
+   EBP, while FS:[0] points at the registration subrecord at EBP-12. */
+static int x86_is_cpp_gs_handler(DWORD handler) {
+    if (!x86_diag_ptr(handler)) return 0;
+    const volatile BYTE *h=(const volatile BYTE *)(uintptr_t)handler;
+    return h[0]==0x90 && h[1]==0x90 && h[2]==0x8B && h[3]==0x54 &&
+           h[4]==0x24 && h[5]==0x08 && h[6]==0x8D && h[7]==0x42 &&
+           h[8]==0x0C && h[9]==0x8B && h[10]==0x4A &&
+           (h[11]==0xD4 || h[11]==0xF4) && h[12]==0x33 &&
+           h[13]==0xC8 && h[14]==0xE8 && h[19]==0xB8 && h[24]==0xE9;
+}
 static void x86_diag_words(const char *tag,DWORD p,DWORD n) {
     say(tag); say_hex(p);
     if(!x86_diag_ptr(p)){say(" (not in expected PE32 image range)\n");return;}
@@ -1171,36 +1182,22 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         const volatile BYTE *hb=(const volatile BYTE *)(uintptr_t)handler;
         for(DWORD i=0;i<48;i++){if(!(i&15u))say("\n  ");say_hex(hb[i]);say(" ");}
         say("\n");
-        if(hb[0]==0x90&&hb[1]==0x90&&hb[2]==0x8B&&hb[3]==0x54&&hb[4]==0x24&&
-           hb[5]==0x08&&hb[6]==0x8D&&hb[7]==0x42&&hb[8]==0x0C&&hb[9]==0x8B&&
-           hb[10]==0x4A&&hb[11]==0xF4&&hb[12]==0x33&&hb[13]==0xC8&&hb[14]==0xE8){
-            DWORD slot=*(volatile DWORD *)(uintptr_t)(frame-12u),key=frame+12u,decoded=slot^key;
-            int32_t cd=*(const volatile int32_t *)(uintptr_t)(handler+15u);
-            DWORD check=(DWORD)(handler+19u+(DWORD)cd);
-            DWORD global=*(const volatile DWORD *)(uintptr_t)0x00452040u;
-            say("SEH: GS slot=");say_hex(slot);say(" key=");say_hex(key);
-            say(" decoded=");say_hex(decoded);say(" global=");say_hex(global);
-            say(" match=");say(decoded==global?"YES":"NO");say(" check=");say_hex(check);say("\n");
-            x86_diag_bytes("SEH: GS check code @",check,32);
-            /* thunk encoding: B8 at +19, imm32 at +20; E9 at +24, disp32 +25;
-               relative jump target is the end of the five-byte JMP at +29. */
-            if(hb[19]==0xB8&&hb[24]==0xE9){
-                DWORD fi=*(const volatile DWORD *)(uintptr_t)(handler+20u);
-                int32_t disp=*(const volatile int32_t *)(uintptr_t)(handler+25u);
-                DWORD runtime=(DWORD)(handler+29u+(DWORD)disp);
-                say("SEH: C++ handler runtime=");say_hex(runtime);say(" FuncInfo=");say_hex(fi);say("\n");
-                x86_diag_bytes("SEH: C++ runtime code @",runtime,64);
-                x86_diag_eh(fi,rec->parameter_count>2?(DWORD)rec->information[2]:0);
-            }else{
-                say("SEH: unexpected thunk tail; offsets not decoded\n");
-                x86_diag_bytes("SEH: thunk tail @",handler+16u,32);
-            }
+        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if(cpp_gs){
+            DWORD establisher=frame+12u;
+            say("SEH: MSVC C++ GS establisher=");say_hex(establisher);say("\n");
+            int32_t disp=*(const volatile int32_t *)(uintptr_t)(handler+25u);
+            DWORD runtime=(DWORD)(handler+29u+(DWORD)disp);
+            DWORD fi=*(const volatile DWORD *)(uintptr_t)(handler+20u);
+            say("SEH: C++ handler runtime=");say_hex(runtime);say(" FuncInfo=");say_hex(fi);say("\n");
+            x86_diag_eh(fi,rec->parameter_count>2?(DWORD)rec->information[2]:0);
         }
         say("SEH: CALL handler frame=");say_hex(frame);say(" context=");say_hex((DWORD)(uintptr_t)ctx);
         DWORD dispatcher_frame=frame;
         say(" dispatcher-frame=");say_hex(dispatcher_frame);say("\n");
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
-        int d=fn(rec,f,ctx,&dispatcher_frame);
+        void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+        int d=fn(rec,establisher,ctx,&dispatcher_frame);
         say("SEH: RETURN disposition=");say_hex((DWORD)d);
         say(" dispatcher-frame=");say_hex(dispatcher_frame);
         say(" EIP=");say_hex(ctx->eip);say(" ESP=");say_hex(ctx->esp);say("\n");
@@ -1267,11 +1264,11 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
 static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
     __asm__ volatile(
         "movl %esp,%ebp\n"             /* retain the helper argument block across the stack switch */
-        "movl 4(%ebp),%ebx\n"        /* EH registration subrecord */
+        "movl 4(%ebp),%edx\n"        /* EH registration subrecord */
         "movl 12(%ebp),%eax\n"       /* RtlUnwind return value */
-        "movl -4(%ebx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
-        "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack without clobbering ECX/EDX */
-        "leal 12(%ebx),%ebp\n"       /* restore the target function's EBP */
+        "movl -4(%edx),%esp\n"       /* C++ EH SavedESP precedes the SEH subrecord */
+        "pushl 8(%ebp)\n"            /* place TargetIp on the restored stack */
+        "leal 12(%edx),%ebp\n"       /* restore the target function's EBP */
         "ret\n");
 }
 #endif
@@ -1280,6 +1277,7 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
                             void *exception_record, void *return_value) {
 #if defined(__i386__)
     DWORD frame=x86_fs_dword(0), target=(DWORD)(uintptr_t)target_frame;
+    DWORD target_node=target;
     DWORD stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
     LUMEN_EXCEPTION_RECORD local_rec;
     LUMEN_X86_CONTEXT ctx;
@@ -1292,14 +1290,20 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
     rec->flags |= LUMEN_EXCEPTION_UNWINDING;
     if (!target) rec->flags |= LUMEN_EXCEPTION_EXIT_UNWIND;
     x86_capture_context(&ctx);
-    for (DWORD depth=0; frame!=0xFFFFFFFFu && frame!=target &&
+    for (DWORD depth=0; frame!=0xFFFFFFFFu &&
          depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
         if ((frame&3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u) break;
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record, handler=f->handler, dispatcher_frame=frame;
+        int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if (target && (frame==target || (cpp_gs && frame+12u==target))) {
+            target_node=frame;
+            break;
+        }
         if (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u)) break;
         if (handler) {
-            int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,&dispatcher_frame);
+            void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
+            int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,&ctx,&dispatcher_frame);
             if (disposition==3) {
                 if ((dispatcher_frame&3u)||dispatcher_frame<stack_limit||dispatcher_frame>stack_base-8u) break;
                 frame=dispatcher_frame;
@@ -1314,22 +1318,22 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         if (next==0xFFFFFFFFu || next<=frame) { frame=next; break; }
         frame=next;
     }
-    if (target && frame!=target) {
+    if (target && (frame==0xFFFFFFFFu || target_node==target)) {
         say("RtlUnwind: target frame is not reachable\n");
         ExitProcess(0xC0000026u);
     }
     if (target) {
         rec->flags |= LUMEN_EXCEPTION_TARGET_UNWIND;
-        /* The target registration remains installed. A NULL TargetIp is the
-           common C++ EH path: resume the language handler after RtlUnwind. */
-        __asm__ volatile("movl %0,%%fs:0" :: "r"(target) : "memory");
+        /* TargetFrame may be the C++ establisher EBP (node+12), but FS:[0]
+           must retain the actual registration subrecord address. */
+        __asm__ volatile("movl %0,%%fs:0" :: "r"(target_node) : "memory");
     } else {
         DWORD sentinel=0xFFFFFFFFu;
         __asm__ volatile("movl %0,%%fs:0" :: "r"(sentinel) : "memory");
     }
     if (target_ip) {
         if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\n"); ExitProcess(0xC0000026u); }
-        x86_unwind_resume(target,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
+        x86_unwind_resume(target_node,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
     }
     return;
 #else
