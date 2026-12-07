@@ -21,7 +21,7 @@ IMP __attribute__((noreturn)) void STDCALL ExitProcess(DWORD);
 
 __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n call _w32main\n ud2\n");
 
-static volatile DWORD caught, unwind_calls, failures, expected_esp;
+static volatile DWORD caught, unwind_calls, failures, expected_esp, expected_unwind_esp;
 static HANDLE output;
 
 static void put(const char *s) {
@@ -36,7 +36,8 @@ static void fs_set(DWORD v) {
 }
 static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
                               CONTEXT *context,DWORD *dispatcher) {
-    if(!(rec->flags&2u) && (!context || ((const DWORD *)context)[49]!=expected_esp))
+    if(!context || ((const DWORD *)context)[49] !=
+       ((rec->flags&2u) ? expected_unwind_esp : expected_esp))
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     if(!dispatcher || *dispatcher!=(DWORD)(uintptr_t)frame) {
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
@@ -68,6 +69,7 @@ void w32main(void) {
     RaiseException(0xE06D7363u,0,3,args);
     if(caught!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
 
+    __asm__ volatile("movl %%esp,%0":"=r"(expected_unwind_esp));
     RtlUnwind(&frames[1],0,0,0);
     if(unwind_calls!=1 || fs_head()!=(DWORD)(uintptr_t)&frames[1])
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
