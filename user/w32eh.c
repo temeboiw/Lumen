@@ -62,7 +62,7 @@ __asm__(
 "  nop\n"
 "  movl 8(%esp),%edx\n"
 "  leal 12(%edx),%eax\n"
-"  movl -44(%edx),%ecx\n"
+"  movl -288(%edx),%ecx\n"
 "  xorl %eax,%ecx\n"
 "  call _gs_cookie_probe\n"
 "  movl $0,%eax\n"
