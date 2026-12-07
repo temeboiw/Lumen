@@ -11,6 +11,8 @@
 #define USER_STACK_PAGES 16
 #define MAX_PROC 16
 #define MAX_THREADS 64
+#define USER_THREAD_STACK_TOP 0x0000700000000000ULL
+#define USER_THREAD_STACK_STRIDE 0x01000000ULL
 
 typedef struct regs {
     uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
@@ -98,6 +100,7 @@ uint64_t vmm_new_space(void);
 int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags);
 uint64_t vmm_virt_to_phys(uint64_t pml4, uint64_t va);
 int vmm_user_ok(uint64_t pml4, uint64_t va, uint64_t len, int write);
+int vmm_unmap(uint64_t pml4, uint64_t va);
 void vmm_destroy(uint64_t pml4);
 extern uint64_t kernel_pml4;
 
@@ -123,6 +126,7 @@ typedef struct thread {
     uint32_t tid, generation;
     int state, wait_kind;
     uint64_t wait_arg, wait_deadline, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
+    uint64_t user_stack_base, user_stack_size;
     int exit_code, detached;
     proc_t *process;
 } thread_t;
@@ -131,7 +135,8 @@ extern proc_t procs[MAX_PROC];
 extern thread_t *current_thread;
 extern thread_t threads[MAX_THREADS];
 extern uint64_t user_thread_arg;
-int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub);
+int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64_t return_stub);
+void proc_thread_reap_deferred(void);
 int proc_thread_wait(uint32_t tid, uint64_t timeout_ms);
 int proc_thread_close(uint32_t tid);
 int64_t proc_thread_query(uint32_t handle);

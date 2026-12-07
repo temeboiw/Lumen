@@ -108,6 +108,17 @@ int vmm_user_ok(uint64_t pml4, uint64_t va, uint64_t len, int write) {
     }
     return 1;
 }
+int vmm_unmap(uint64_t pml4, uint64_t va) {
+    uint64_t *e = walk_leaf(pml4, va);
+    if (!e || !(*e & PTE_P)) return -1;
+    uint64_t old = *e;
+    *e = 0;
+    uint64_t active;
+    __asm__ volatile("mov %%cr3,%0" : "=r"(active));
+    if ((active & ~0xFFFULL) == pml4) __asm__ volatile("invlpg (%0)" :: "r"(va) : "memory");
+    if (!(old & PTE_NOFREE)) pmm_free(old & 0x000FFFFFFFFFF000ULL);
+    return 0;
+}
 void vmm_destroy(uint64_t pml4) {
     uint64_t *l4 = P2V(pml4);
     for (int a = 0; a < 256; a++) {

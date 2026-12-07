@@ -158,6 +158,9 @@ first_entry:
     xor r13d, r13d
     xor r14d, r14d
     xor r15d, r15d
+    sub rsp, 40
+    call proc_thread_reap_deferred
+    add rsp, 40
     /* New native threads enter their Win64 start routine with RCX=parameter. */
     mov rcx, qword ptr [rip + user_thread_arg]
     iretq

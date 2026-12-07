@@ -519,11 +519,8 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
     if (!stack_size) stack_size = 1024u * 1024u;
     if (stack_size < 16384u) stack_size = 16384u;
     if (stack_size > 8u * 1024u * 1024u) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
-    LPVOID stack = VirtualAlloc(0, stack_size, 0x3000u, 0x04u);
-    if (!stack) return 0;
-    uint64_t top = ((uint64_t)(uintptr_t)stack + stack_size) & ~15ULL;
     long long tid = sc_thread_create((uint64_t)(uintptr_t)start,
-        (uint64_t)(uintptr_t)parameter, top, (uint64_t)(uintptr_t)k32_thread_return);
+        (uint64_t)(uintptr_t)parameter, stack_size, (uint64_t)(uintptr_t)k32_thread_return);
     if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
     DWORD handle = (DWORD)tid;
     if (thread_id) *thread_id = handle & 63u;

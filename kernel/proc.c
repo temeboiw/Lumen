@@ -10,11 +10,23 @@ uint64_t user_fs_base;
 static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
+static thread_t *deferred_stack_reap;
 
 static void idle_thread_entry(void) {
+    proc_thread_reap_deferred();
     for (;;) {
         __asm__ volatile("sti; hlt" ::: "memory");
         schedule();
+    }
+}
+void proc_thread_reap_deferred(void) {
+    thread_t *t = deferred_stack_reap;
+    if (!t || t == current_thread) return;
+    deferred_stack_reap = 0;
+    if (t->process == 0 && t->user_stack_size) {
+        for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
+            vmm_unmap(t->process ? t->process->cr3 : current->cr3, t->user_stack_base + off);
+        t->user_stack_base = t->user_stack_size = 0;
     }
 }
 
@@ -85,6 +97,7 @@ void schedule(void) {
     user_thread_arg = next->start_arg;
     __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)next->fs_base), "d"((uint32_t)(next->fs_base >> 32)));
     switch_context(&prev->ksp, next->ksp);
+    proc_thread_reap_deferred();
 }
 
 void proc_block(int kind, uint64_t arg) {
@@ -131,19 +144,34 @@ void proc_exit(int code) {
     for (;;) __asm__ volatile("hlt");
 }
 
-int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub) {
+int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64_t return_stub) {
     if (!current || current->wow64 || current->state != P_RUN) return -1;
     if (!entry || !return_stub || entry >= USER_LIMIT || return_stub >= USER_LIMIT) return -1;
-    if ((stack_top & 15u) || stack_top < 40 || stack_top >= USER_LIMIT) return -1;
-    /* Win64 callee entry: return address plus the required 32-byte shadow space. */
-    uint64_t user_sp = stack_top - 40;
+    if (stack_size < 16384 || stack_size > 8u * 1024u * 1024u) return -1;
+    stack_size = (stack_size + 4095) & ~4095ULL;
+    if (stack_size > 8u * 1024u * 1024u) return -1;
     if (!vmm_user_ok(current->cr3, entry, 1, 0) ||
-        !vmm_user_ok(current->cr3, return_stub, 1, 0) ||
-        !vmm_user_ok(current->cr3, user_sp, 40, 1)) return -1;
+        !vmm_user_ok(current->cr3, return_stub, 1, 0)) return -1;
     int slot = -1;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { slot = i; break; }
     if (slot < 0) return -2;
+    uint64_t stack_top = USER_THREAD_STACK_TOP - (uint64_t)slot * USER_THREAD_STACK_STRIDE;
+    uint64_t stack_base = stack_top - stack_size;
+    uint64_t mapped = 0;
+    for (; mapped < stack_size; mapped += 4096) {
+        uint64_t page = pmm_alloc();
+        if (!page || vmm_map(current->cr3, stack_base + mapped, page, PTE_U | PTE_W | PTE_NX)) {
+            if (page) pmm_free(page);
+            while (mapped) { mapped -= 4096; vmm_unmap(current->cr3, stack_base + mapped); }
+            return -3;
+        }
+    }
+    uint64_t user_sp = stack_top - 40;
+    if (!vmm_user_ok(current->cr3, user_sp, 40, 1)) {
+        for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
+        return -3;
+    }
     thread_t *t = &threads[slot];
     uint32_t generation = (thread_generation[slot] + 1) & 0x003FFFFFu;
     if (!generation) generation = 1;
@@ -154,6 +182,8 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_
     t->state = T_RUN;
     t->process = current;
     t->start_arg = arg;
+    t->user_stack_base = stack_base;
+    t->user_stack_size = stack_size;
     t->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
     memcpy((void *)(uintptr_t)user_sp, &return_stub, sizeof return_stub);
     uint64_t *k = (uint64_t *)t->kstack_top;
@@ -193,7 +223,14 @@ int proc_thread_wait(uint32_t handle, uint64_t timeout_ms) {
 int proc_thread_close(uint32_t handle) {
     thread_t *t = thread_from_handle(handle);
     if (!t || t == current_thread) return -1;
-    if (t->state == T_ZOMBIE) { t->state = T_DEAD; t->process = 0; return 0; }
+    if (t->state == T_ZOMBIE) {
+        t->state = T_DEAD;
+        for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
+            vmm_unmap(current->cr3, t->user_stack_base + off);
+        t->user_stack_base = t->user_stack_size = 0;
+        t->process = 0;
+        return 0;
+    }
     if (t->state == T_RUN || t->state == T_BLOCKED) { t->detached = 1; return 0; }
     return -1;
 }
@@ -209,7 +246,10 @@ void proc_thread_exit(int code) {
     if (!t || !owner || t == &threads[0]) for (;;) __asm__ volatile("cli; hlt");
     t->exit_code = code;
     t->state = t->detached ? T_DEAD : T_ZOMBIE;
-    if (t->detached) t->process = 0;
+    if (t->detached) {
+        t->process = 0;
+        deferred_stack_reap = t;
+    }
     int live = 0;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == owner &&
