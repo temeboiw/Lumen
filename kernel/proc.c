@@ -51,8 +51,8 @@ static int thread_runnable(thread_t *t) {
             uint32_t handle = (uint32_t)t->wait_arg;
             uint32_t id = handle & 63u, generation = handle >> 6;
             if (id && id < MAX_THREADS && threads[id].generation == generation &&
-                threads[id].process == t->process &&
-                (threads[id].state == T_ZOMBIE || threads[id].state == T_DEAD)) return 1;
+                (threads[id].state == T_DEAD ||
+                 (threads[id].process == t->process && threads[id].state == T_ZOMBIE))) return 1;
             return t->wait_deadline && ticks >= t->wait_deadline;
         }
         return 1;
