@@ -195,6 +195,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
             while (mapped) { mapped -= 4096; vmm_unmap(current->cr3, stack_base + mapped); }
             return -3;
         }
+        memset(P2V(page), 0, 4096);
     }
     uint64_t user_sp = wow ? stack_top - 8 : stack_top - 40;
     if (!vmm_user_ok(current->cr3, user_sp, wow ? 8 : 40, 1)) {
