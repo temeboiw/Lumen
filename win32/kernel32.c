@@ -72,7 +72,16 @@ static int k_streq(const char *a, const char *b) { while (*a && *a == *b) { a++;
 /* ---- per-thread error state and console output ---- */
 #define K32_THREAD_SLOTS 64
 static DWORD last_error_values[K32_THREAD_SLOTS];
+static uintptr_t current_teb_base(void);
 static DWORD *last_error_slot(void) {
+    uintptr_t teb = current_teb_base();
+    if (teb) {
+#if defined(__i386__)
+        return (DWORD *)(teb + 0x34u);
+#else
+        return (DWORD *)(teb + 0x68u);
+#endif
+    }
     DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);
     return &last_error_values[tid & (K32_THREAD_SLOTS - 1)];
 }
