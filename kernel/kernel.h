@@ -123,7 +123,7 @@ typedef struct thread {
     uint32_t tid;
     int state, wait_kind;
     uint64_t wait_arg, wait_deadline, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
-    int exit_code;
+    int exit_code, detached;
     proc_t *process;
 } thread_t;
 extern proc_t *current;
