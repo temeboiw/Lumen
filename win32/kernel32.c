@@ -494,8 +494,35 @@ static void *tls_val[MAX_THREADS][SLOTS], *fls_val[MAX_THREADS][SLOTS];
 typedef void (__attribute__((stdcall)) *K32_FLS_CALLBACK)(void *);
 static K32_FLS_CALLBACK fls_callback[SLOTS];
 static uint8_t tls_used[SLOTS], fls_used[SLOTS];
-static DWORD current_tls_tid(void) { return (DWORD)sc(SYS_GETTID, 0, 0, 0) & (MAX_THREADS - 1); }
 static volatile uint32_t tls_fls_lock;
+static uintptr_t thread_teb_bases[MAX_THREADS];
+static uintptr_t current_teb_base(void) {
+#if defined(__i386__)
+    uint32_t teb; __asm__ volatile("movl %%fs:0x18,%0" : "=r"(teb)); return teb;
+#else
+    uint64_t teb; __asm__ volatile("movq %%gs:0x30,%0" : "=r"(teb)); return (uintptr_t)teb;
+#endif
+}
+static DWORD current_tls_tid(void) {
+    DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0) & (MAX_THREADS - 1);
+    uintptr_t teb = current_teb_base();
+    if (teb) {
+        tls_fls_acquire();
+        thread_teb_bases[tid] = teb;
+        tls_fls_release();
+    }
+    return tid;
+}
+static void tls_teb_mirror(DWORD index, void *value) {
+    if (index >= SLOTS) return;
+    uintptr_t teb = current_teb_base();
+    if (!teb) return;
+#if defined(__i386__)
+    *(uint32_t *)(teb + 0xE10u + index * 4u) = (uint32_t)(uintptr_t)value;
+#else
+    *(uintptr_t *)(teb + 0x1480u + index * sizeof(uintptr_t)) = (uintptr_t)value;
+#endif
+}
 static void tls_fls_acquire(void) {
     while (__atomic_exchange_n(&tls_fls_lock, 1, __ATOMIC_ACQUIRE))
         sc(SYS_YIELD, 0, 0, 0);
@@ -517,22 +544,46 @@ static void *slot_get(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i) 
     void *v=values[tid][i]; tls_fls_release(); g_last_error=0; return v;
 }
 EXPORT DWORD TlsAlloc(void) {
+    (void)current_tls_tid();
     tls_fls_acquire();
     for (DWORD i=0;i<SLOTS;i++) if (!tls_used[i]) {
         tls_used[i]=1;
-        for (DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0;
+        for (DWORD t=0;t<MAX_THREADS;t++) {
+            tls_val[t][i]=0;
+            if (thread_teb_bases[t]) {
+#if defined(__i386__)
+                *(uint32_t *)(thread_teb_bases[t] + 0xE10u + i * 4u) = 0;
+#else
+                *(uintptr_t *)(thread_teb_bases[t] + 0x1480u + i * sizeof(uintptr_t)) = 0;
+#endif
+            }
+        }
         tls_fls_release(); return i;
     }
     tls_fls_release(); g_last_error=ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu;
 }
 EXPORT BOOL TlsFree(DWORD i) {
+    (void)current_tls_tid();
     tls_fls_acquire();
     if(i>=SLOTS||!tls_used[i]){tls_fls_release();g_last_error=ERROR_INVALID_PARAMETER;return 0;}
-    tls_used[i]=0; for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0;
+    tls_used[i]=0;
+    for(DWORD t=0;t<MAX_THREADS;t++) {
+        tls_val[t][i]=0;
+        if (thread_teb_bases[t]) {
+#if defined(__i386__)
+            *(uint32_t *)(thread_teb_bases[t] + 0xE10u + i * 4u) = 0;
+#else
+            *(uintptr_t *)(thread_teb_bases[t] + 0x1480u + i * sizeof(uintptr_t)) = 0;
+#endif
+        }
+    }
     tls_fls_release(); return 1;
 }
 EXPORT LPVOID TlsGetValue(DWORD i) { return slot_get(tls_used,tls_val,i); }
-EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) { return slot_set(tls_used,tls_val,i,v); }
+EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) {
+    if (!slot_set(tls_used,tls_val,i,v)) return 0;
+    tls_teb_mirror(i,v); return 1;
+}
 EXPORT DWORD FlsAlloc(void *callback) {
     tls_fls_acquire();
     for (DWORD i=0;i<SLOTS;i++) if (!fls_used[i]) {
@@ -612,6 +663,11 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
     tls_fls_acquire();
     last_error_values[slot] = 0;
     for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
+#if defined(__i386__)
+    thread_teb_bases[slot] = 0x7FF00000u - (uintptr_t)slot * 0x2000u;
+#else
+    thread_teb_bases[slot] = 0x00006FFF00000000ULL - (uintptr_t)slot * 0x2000u;
+#endif
     tls_fls_release();
     if (thread_id) *thread_id = handle;
     g_last_error = 0;
@@ -636,6 +692,7 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
     for (DWORD i = 0; i < SLOTS; i++) { tls_val[tid][i] = 0; fls_val[tid][i] = 0; }
     tls_fls_release();
     last_error_values[tid] = 0;
+    tls_fls_acquire(); thread_teb_bases[tid] = 0; tls_fls_release();
     sc(SYS_THREAD_EXIT, code, 0, 0);
     for (;;) __asm__ volatile("hlt");
 }
