@@ -12,6 +12,7 @@ typedef struct {
  U8 tail[976];
 } CONTEXT;
 IMP void *RtlVirtualUnwind(U32,U64,U64,RUNTIME_FUNCTION *,CONTEXT *,U64 *,U64 *,void *);
+IMP void RtlCaptureContext(CONTEXT *);
 IMP int RtlAddFunctionTable(RUNTIME_FUNCTION *,U32,U64);
 IMP int RtlDeleteFunctionTable(RUNTIME_FUNCTION *);
 IMP RUNTIME_FUNCTION *RtlLookupFunctionEntry(U64,U64 *,void *);
@@ -44,6 +45,8 @@ void w32start(void){
  int added=RtlAddFunctionTable(&dyn,1,dyn_base);
  RUNTIME_FUNCTION *found=added?RtlLookupFunctionEntry((U64)(uintptr_t)&unwind_lookup_probe,&found_base,0):0;
  ok=ok&&added&&found==&dyn&&found_base==dyn_base&&RtlDeleteFunctionTable(&dyn);
+ CONTEXT captured={0};RtlCaptureContext(&captured);
+ ok=ok&&captured.Rip!=0&&captured.Rsp!=0&&captured.ContextFlags==0x00100007u;
  put(ok?"X64 UNWIND METADATA TEST PASS\n":"X64 UNWIND METADATA TEST FAIL\n");
  ExitProcess(ok?0:1);
 }
