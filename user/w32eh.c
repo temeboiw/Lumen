@@ -27,6 +27,7 @@ __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n 
 static volatile DWORD caught, unwind_calls, failures, expected_esp, expected_unwind_esp;
 static volatile DWORD cpp_gs_seen, cpp_gs_unwind_seen, expected_establisher;
 static volatile DWORD target_unwind_failure;
+static volatile DWORD target_unwind_failure;
 static HANDLE output;
 
 static void put(const char *s) {
@@ -126,16 +127,16 @@ __asm__(
 "  ud2\n"
 ".Ltarget_unwind_landing:\n"
 "  cmpl $0x12345678,%eax\n"
-"  jne .Ltarget_unwind_fail\n"
+"  jne .Ltarget_unwind_fail_eax\n"
 "  leal -16(%ebp),%ecx\n"
 "  cmpl %ecx,%esp\n"
-"  jne .Ltarget_unwind_fail\n"
+"  jne .Ltarget_unwind_fail_esp\n"
 "  cmpl $0x11223344,%ebx\n"
-"  jne .Ltarget_unwind_fail\n"
+"  jne .Ltarget_unwind_fail_ebx\n"
 "  cmpl $0x22334455,%esi\n"
-"  jne .Ltarget_unwind_fail\n"
+"  jne .Ltarget_unwind_fail_esi\n"
 "  cmpl $0x33445566,%edi\n"
-"  jne .Ltarget_unwind_fail\n"
+"  jne .Ltarget_unwind_fail_edi\n"
 "  movl -12(%ebp),%eax\n"
 "  movl %eax,%fs:0\n"
 "  movl $1,%eax\n"
@@ -144,7 +145,21 @@ __asm__(
 "  popl %esi\n"
 "  popl %ebx\n"
 "  ret\n"
-".Ltarget_unwind_fail:\n"
+".Ltarget_unwind_fail_eax:\\n"
+"  movl $1,_target_unwind_failure\\n"
+"  jmp .Ltarget_unwind_fail_common\\n"
+".Ltarget_unwind_fail_esp:\\n"
+"  movl $2,_target_unwind_failure\\n"
+"  jmp .Ltarget_unwind_fail_common\\n"
+".Ltarget_unwind_fail_ebx:\\n"
+"  movl $3,_target_unwind_failure\\n"
+"  jmp .Ltarget_unwind_fail_common\\n"
+".Ltarget_unwind_fail_esi:\\n"
+"  movl $4,_target_unwind_failure\\n"
+"  jmp .Ltarget_unwind_fail_common\\n"
+".Ltarget_unwind_fail_edi:\\n"
+"  movl $5,_target_unwind_failure\\n"
+".Ltarget_unwind_fail_common:\\n"
 "  movl -12(%ebp),%eax\n"
 "  movl %eax,%fs:0\n"
 "  xorl %eax,%eax\n"
@@ -175,8 +190,16 @@ void w32main(void) {
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     fs_set(previous);
     DWORD checkpoint=failures;
-    if(!target_unwind_test()) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-    if(failures!=checkpoint) put("FAIL: target unwind register/stack restoration\\n");
+    target_unwind_failure=0;
+    if(!target_unwind_test()) {
+        __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+        if(target_unwind_failure==1) put("FAIL: target unwind EAX\n");
+        else if(target_unwind_failure==2) put("FAIL: target unwind ESP\n");
+        else if(target_unwind_failure==3) put("FAIL: target unwind EBX\n");
+        else if(target_unwind_failure==4) put("FAIL: target unwind ESI\n");
+        else if(target_unwind_failure==5) put("FAIL: target unwind EDI\n");
+        else put("FAIL: target unwind returned unexpectedly\n");
+    }
 
     struct CPP_FRAME {
         DWORD saved_esp, previous, handler, state, saved_ebp;
