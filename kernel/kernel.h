@@ -178,7 +178,6 @@ void HalPciWriteConfig(uint32_t bus, uint32_t dev, uint32_t fn, uint32_t off, ui
 #define PTE_PCD (1ULL << 4)
 uint64_t pmm_alloc_contig(uint64_t npages, uint64_t max_phys);
 void pmm_free_contig(uint64_t phys, uint64_t npages);
-uint64_t vmm_unmap(uint64_t pml4, uint64_t va);
 void MmInitializeSystem(void);
 void PciInitializeSystem(void);
 #include "../include/dxgkrnl.h"      /* GPU stack phase 2: display port */
