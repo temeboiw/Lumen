@@ -639,11 +639,59 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
     for (;;) __asm__ volatile("hlt");
 }
 #else
-EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID parameter, DWORD flags, DWORD *thread_id) {
-    (void)attrs; (void)stack_size; (void)start; (void)parameter; (void)flags; (void)thread_id;
-    g_last_error = ERROR_NOT_SUPPORTED; return 0;
+static int32_t sc_thread_create32(uint32_t entry, uint32_t arg, uint32_t stack, uint32_t retstub) {
+    uint32_t result;
+    __asm__ volatile("int $0x80" : "=a"(result)
+        : "a"((uint32_t)SYS_THREAD_CREATE), "b"(entry), "c"(arg), "d"(stack), "S"(retstub)
+        : "memory", "cc");
+    return (int32_t)result;
 }
-EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) { ExitProcess(code); }
+static void k32_thread_return_x86(void) {
+    DWORD code;
+    __asm__ volatile("movl %%eax,%0" : "=r"(code));
+    ExitThread(code);
+}
+EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID parameter, DWORD flags, DWORD *thread_id) {
+    (void)attrs;
+    if (!start || flags) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (!stack_size) stack_size = 1024u * 1024u;
+    if (stack_size < 16384u) stack_size = 16384u;
+    if (stack_size > 8u * 1024u * 1024u) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    int32_t tid = sc_thread_create32((uint32_t)(uintptr_t)start,
+        (uint32_t)(uintptr_t)parameter, (uint32_t)stack_size,
+        (uint32_t)(uintptr_t)k32_thread_return_x86);
+    if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    DWORD handle = (DWORD)tid, slot = handle & 63u;
+    tls_fls_acquire();
+    last_error_values[slot] = 0;
+    for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
+    tls_fls_release();
+    if (thread_id) *thread_id = handle;
+    g_last_error = 0;
+    return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
+}
+EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
+    DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0) & (MAX_THREADS - 1);
+    for (DWORD pass = 0; pass < 4; pass++) {
+        int called = 0;
+        for (DWORD i = 0; i < SLOTS; i++) {
+            tls_fls_acquire();
+            void *value = fls_val[tid][i];
+            void (*callback)(void *) = (void (*)(void *))fls_callback[i];
+            if (!fls_used[i] || !callback) value = 0;
+            if (value) fls_val[tid][i] = 0;
+            tls_fls_release();
+            if (value) { callback(value); called = 1; }
+        }
+        if (!called) break;
+    }
+    tls_fls_acquire();
+    for (DWORD i = 0; i < SLOTS; i++) { tls_val[tid][i] = 0; fls_val[tid][i] = 0; }
+    tls_fls_release();
+    last_error_values[tid] = 0;
+    sc(SYS_THREAD_EXIT, code, 0, 0);
+    for (;;) __asm__ volatile("hlt");
+}
 #endif
 
 EXPORT HANDLE GetCurrentProcess(void) { return PSEUDO_PROCESS; }

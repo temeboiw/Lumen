@@ -34,7 +34,7 @@ void syscall_dispatch(regs_t *r) {
     uint64_t a = compat32 ? (uint32_t)r->rbx : r->rdi;
     uint64_t b = compat32 ? (uint32_t)r->rcx : r->rsi;
     uint64_t c = compat32 ? (uint32_t)r->rdx : r->rdx;
-    uint64_t d = compat32 ? 0 : r->r10;
+    uint64_t d = compat32 ? (uint32_t)r->rsi : r->r10;
     uint64_t number = compat32 ? (uint32_t)r->rax : r->rax;
     int64_t ret = -1;
     uint64_t trace_id=0;
@@ -70,19 +70,18 @@ void syscall_dispatch(regs_t *r) {
         ret = current_thread ? ((uint64_t)current_thread->generation << 6) | current_thread->tid : 0;
         break;
     case SYS_THREAD_CREATE:
-        if (!compat32) ret = proc_thread_create(a, b, c, d);
+        ret = proc_thread_create(a, b, c, d);
         break;
     case SYS_THREAD_EXIT:
-        if (!compat32) proc_thread_exit((int)a);
-        break;
+        proc_thread_exit((int)a);
     case SYS_THREAD_WAIT:
-        if (!compat32) ret = proc_thread_wait((uint32_t)a, b);
+        ret = proc_thread_wait((uint32_t)a, b);
         break;
     case SYS_THREAD_CLOSE:
-        if (!compat32) ret = proc_thread_close((uint32_t)a);
+        ret = proc_thread_close((uint32_t)a);
         break;
     case SYS_THREAD_QUERY:
-        if (!compat32) ret = proc_thread_query((uint32_t)a);
+        ret = proc_thread_query((uint32_t)a);
         break;
     case SYS_MAPFB: {
         const BootInfo *bi = boot_info();

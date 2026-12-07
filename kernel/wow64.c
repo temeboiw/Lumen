@@ -670,3 +670,48 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     *entry = startup_entry;
     return 0;
 }
+
+int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t stack_base,
+                         uint32_t stack_top, uint32_t peb) {
+    if (!cr3 || !teb || !peb || teb >= 0x80000000u ||
+        !wow_base_free(cr3, teb, WOW_PAGE)) return -1;
+    if (wow_map_pages(cr3, teb, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) return -1;
+    wow_teb_min_t t;
+    memset(&t, 0, sizeof t);
+    t.exception_list = 0xFFFFFFFFu;
+    t.stack_base = stack_top;
+    t.stack_limit = stack_base;
+    t.self = teb;
+    t.tls_pointer = WOW_TLS_VECTOR;
+    t.process_environment_block = peb;
+    if (wow_write_user(cr3, teb, &t, sizeof t)) {
+        vmm_unmap(cr3, teb);
+        return -1;
+    }
+    return 0;
+}
+
+/* Create an independent TEB for a kernel-scheduled WOW64 thread. The process
+ * TLS vector is initially shared; Win32 Tls/Fls slots are independently
+ * virtualized by kernel32 using the generation-tagged thread ID. */
+int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t stack_base,
+                         uint32_t stack_top, uint32_t peb) {
+    if (!cr3 || !teb || !peb || teb >= 0x80000000u ||
+        !wow_base_free(cr3, teb, WOW_PAGE)) return -1;
+    if (wow_map_pages(cr3, teb, WOW_PAGE, PTE_U | PTE_W | PTE_NX)) return -1;
+    wow_teb_min_t t;
+    memset(&t, 0, sizeof t);
+    t.exception_list = 0xFFFFFFFFu;
+    t.stack_base = stack_top;
+    t.stack_limit = stack_base;
+    t.self = teb;
+    t.tls_pointer = WOW_TLS_VECTOR;
+    t.process_environment_block = peb;
+    t.client_unique = 0;
+    t.client_pid = 0;
+    if (wow_write_user(cr3, teb, &t, sizeof t)) {
+        vmm_unmap(cr3, teb);
+        return -1;
+    }
+    return 0;
+}

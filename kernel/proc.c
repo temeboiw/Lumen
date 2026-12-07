@@ -153,11 +153,13 @@ void proc_exit(int code) {
 }
 
 int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64_t return_stub) {
-    if (!current || current->wow64 || current->state != P_RUN) return -1;
-    if (!entry || !return_stub || entry >= USER_LIMIT || return_stub >= USER_LIMIT) return -1;
+    if (!current || current->state != P_RUN) return -1;
+    int wow = current->wow64 != 0;
+    uint64_t user_limit = wow ? 0x80000000ULL : USER_LIMIT;
+    if (!entry || !return_stub || entry >= user_limit || return_stub >= user_limit ||
+        (wow && arg > UINT32_MAX)) return -1;
     if (stack_size < 16384 || stack_size > 8u * 1024u * 1024u) return -1;
     stack_size = (stack_size + 4095) & ~4095ULL;
-    if (stack_size > 8u * 1024u * 1024u) return -1;
     if (!vmm_user_ok(current->cr3, entry, 1, 0) ||
         !vmm_user_ok(current->cr3, return_stub, 1, 0)) return -1;
     int slot = -1;
@@ -165,8 +167,12 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         if ((threads[i].state == T_FREE || threads[i].state == T_DEAD) &&
             !thread_stack_reap_pending[i]) { slot = i; break; }
     if (slot < 0) return -2;
-    uint64_t stack_top = USER_THREAD_STACK_TOP - (uint64_t)slot * USER_THREAD_STACK_STRIDE;
+    uint64_t stack_top = wow
+        ? (uint64_t)WOW64_THREAD_STACK_TOP - (uint64_t)slot * WOW64_THREAD_STACK_STRIDE
+        : USER_THREAD_STACK_TOP - (uint64_t)slot * USER_THREAD_STACK_STRIDE;
     uint64_t stack_base = stack_top - stack_size;
+    for (uint64_t off = 0; off < stack_size; off += 4096)
+        if (vmm_virt_to_phys(current->cr3, stack_base + off)) return -3;
     uint64_t mapped = 0;
     for (; mapped < stack_size; mapped += 4096) {
         uint64_t page = pmm_alloc();
@@ -176,10 +182,19 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
             return -3;
         }
     }
-    uint64_t user_sp = stack_top - 40;
-    if (!vmm_user_ok(current->cr3, user_sp, 40, 1)) {
+    uint64_t user_sp = wow ? stack_top - 8 : stack_top - 40;
+    if (!vmm_user_ok(current->cr3, user_sp, wow ? 8 : 40, 1)) {
         for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
         return -3;
+    }
+    uint64_t teb = 0;
+    if (wow) {
+        teb = (uint64_t)WOW64_THREAD_TEB_BASE - (uint64_t)slot * 4096;
+        if (Wow64CreateThreadTeb(current->cr3, (uint32_t)teb, (uint32_t)stack_base,
+                                 (uint32_t)stack_top, (uint32_t)current->wow64_peb)) {
+            for (uint64_t off = 0; off < stack_size; off += 4096) vmm_unmap(current->cr3, stack_base + off);
+            return -3;
+        }
     }
     thread_t *t = &threads[slot];
     uint32_t generation = (thread_generation[slot] + 1) & 0x003FFFFFu;
@@ -191,12 +206,21 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
     t->state = T_RUN;
     t->process = current;
     t->start_arg = arg;
+    t->fs_base = teb;
     t->user_stack_base = stack_base;
     t->user_stack_size = stack_size;
     t->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
-    memcpy((void *)(uintptr_t)user_sp, &return_stub, sizeof return_stub);
+    if (wow) {
+        uint32_t ret32 = (uint32_t)return_stub, arg32 = (uint32_t)arg;
+        memcpy((void *)(uintptr_t)user_sp, &ret32, 4);
+        memcpy((void *)(uintptr_t)(user_sp + 4), &arg32, 4);
+    } else memcpy((void *)(uintptr_t)user_sp, &return_stub, 8);
     uint64_t *k = (uint64_t *)t->kstack_top;
-    *--k = 0x1B; *--k = user_sp; *--k = 0x202; *--k = 0x23; *--k = entry;
+    *--k = wow ? 0x3B : 0x1B;
+    *--k = user_sp;
+    *--k = 0x202;
+    *--k = wow ? 0x43 : 0x23;
+    *--k = entry;
     *--k = (uint64_t)first_entry;
     for (int i = 0; i < 8; i++) *--k = 0;
     t->ksp = (uint64_t)k;
