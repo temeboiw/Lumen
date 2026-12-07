@@ -34,7 +34,7 @@ mkdir -p $B/win32
 $CLANG $UF -c win32/kernel32.c -o $B/win32/kernel32.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180000000 /fixed /dynamicbase:no /def:win32/kernel32.def /out:$B/win32/kernel32.dll /implib:$B/win32/kernel32.lib $B/win32/kernel32.o
 $LLD_LINK /lib /machine:x64 /def:win32/badk32.def /out:$B/win32/badk32.lib >/dev/null
-for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32; do
+for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32 w32thread:kernel32; do
   src=${t%%:*}; lib=${t##*:}
   $CLANG $UF -c user/$src.c -o $B/win32/$src.o
   $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$src.exe $B/win32/$src.o $B/win32/$lib.lib
@@ -119,6 +119,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\w32fs.exe
 \Windows\System32\w32res.exe
 \Windows\System32\w32bad.exe
+\Windows\System32\w32thread.exe
 \readme.txt
 EOT
 
