@@ -67,6 +67,10 @@ $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib 
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
 
+# x86 exception-dispatch ABI and RtlUnwind regression test (runs under SysWOW64).
+$CLANG $WF -c user/w32eh.c -o $B/syswow/w32eh.o
+$LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x14000000 /fixed /out:$B/user/w32eh.exe $B/syswow/w32eh.o $B/syswow/kernel32.lib
+
 $LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_ord.lib >/dev/null
 $CLANG $UF -c user/w32adv.c -o $B/win32/w32adv.o
 $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w32adv.exe $B/win32/w32adv.o $B/win32/kernel32.lib $B/win32/advapi32.lib $B/win32/ole32.lib $B/win32/user32.lib $B/win32/oleaut32_ord.lib
@@ -120,6 +124,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\w32res.exe
 \Windows\System32\w32bad.exe
 \Windows\System32\w32thread.exe
+\Windows\System32\w32eh.exe
 \readme.txt
 EOT
 
