@@ -491,7 +491,8 @@ EXPORT void WakeAllConditionVariable(void *cv) {
 #define SLOTS 256
 #define MAX_THREADS 64
 static void *tls_val[MAX_THREADS][SLOTS], *fls_val[MAX_THREADS][SLOTS];
-static void *fls_callback[SLOTS];
+typedef void (__attribute__((stdcall)) *K32_FLS_CALLBACK)(void *);
+static K32_FLS_CALLBACK fls_callback[SLOTS];
 static uint8_t tls_used[SLOTS], fls_used[SLOTS];
 static DWORD current_tls_tid(void) { return (DWORD)sc(SYS_GETTID, 0, 0, 0) & (MAX_THREADS - 1); }
 static volatile uint32_t tls_fls_lock;
@@ -623,7 +624,7 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
         for (DWORD i = 0; i < SLOTS; i++) {
             tls_fls_acquire();
             void *value = fls_val[tid][i];
-            void (*callback)(void *) = (void (*)(void *))fls_callback[i];
+            K32_FLS_CALLBACK callback = fls_callback[i];
             if (!fls_used[i] || !callback) value = 0;
             if (value) fls_val[tid][i] = 0;
             tls_fls_release();

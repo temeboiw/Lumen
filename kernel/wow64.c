@@ -511,14 +511,29 @@ static int wow_tls_add(uint64_t cr3, uint32_t image_base, uint32_t image_size,
     uint32_t total = total64 ? (uint32_t)total64 : 1;
     uint32_t alloc_size = (total + 4095u) & ~4095u;
     uint32_t block = wow_tls_choose_base(cr3, alloc_size);
-    if (!block || wow_map_pages(cr3, block, alloc_size, PTE_U | PTE_W | PTE_NX)) return -1;
-    if (raw_size && wow_tls_copy(cr3, block, td.start, raw_size)) return -1;
+    if (!block) return -1;
+    if (wow_map_pages(cr3, block, alloc_size, PTE_U | PTE_W | PTE_NX)) {
+        for (uint32_t off = 0; off < alloc_size; off += WOW_PAGE)
+            if (vmm_virt_to_phys(cr3, block + off)) vmm_unmap(cr3, block + off);
+        return -1;
+    }
+    if (raw_size && wow_tls_copy(cr3, block, td.start, raw_size)) {
+        for (uint32_t off = 0; off < alloc_size; off += WOW_PAGE) vmm_unmap(cr3, block + off);
+        return -1;
+    }
     /* Preserve an immutable TLS template: later thread creation must not copy
        the main thread's already-mutated thread-local variables. */
     uint32_t template_block = wow_tls_choose_base(cr3, alloc_size);
-    if (!template_block || wow_map_pages(cr3, template_block, alloc_size, PTE_U | PTE_W | PTE_NX) ||
-        wow_tls_copy(cr3, template_block, block, alloc_size)) {
+    if (!template_block) {
         for (uint32_t off = 0; off < alloc_size; off += WOW_PAGE) vmm_unmap(cr3, block + off);
+        return -1;
+    }
+    if (wow_map_pages(cr3, template_block, alloc_size, PTE_U | PTE_W | PTE_NX) ||
+        wow_tls_copy(cr3, template_block, block, alloc_size)) {
+        for (uint32_t off = 0; off < alloc_size; off += WOW_PAGE) {
+            if (vmm_virt_to_phys(cr3, template_block + off)) vmm_unmap(cr3, template_block + off);
+            if (vmm_virt_to_phys(cr3, block + off)) vmm_unmap(cr3, block + off);
+        }
         return -1;
     }
     uint32_t src0 = 0, src1 = 0, dst0 = 0, dst1 = 0;
