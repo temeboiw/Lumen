@@ -213,7 +213,7 @@ void w32main(void) {
     cpp_frames[1].handler=(DWORD)(uintptr_t)cpp_plain_probe_handler;
     cpp_frames[1].state=-1;
     cpp_frames[1].saved_ebp=0;
-    expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
+    expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].previous;
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
     checkpoint=failures;
     RaiseException(0xE1234567u,0,0,0);
@@ -232,7 +232,7 @@ void w32main(void) {
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     if(cpp_gs_seen!=1) put("FAIL: plain C++ handler dispatch\n");
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
-    expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].saved_ebp;
+    expected_establisher=(DWORD)(uintptr_t)&cpp_frames[0].previous;
     cpp_gs_unwind_seen=0;
     checkpoint=failures;
     RtlUnwind(&cpp_frames[1].saved_ebp,0,0,0);
