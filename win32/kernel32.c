@@ -90,6 +90,7 @@ static int is_console(HANDLE h) { return h == HANDLE_STDIN || h == HANDLE_STDOUT
 #define THREAD_HANDLE_TAG 0x70000000u
 static int is_thread_handle(HANDLE h) { return ((uintptr_t)h & 0xF0000000u) == THREAD_HANDLE_TAG; }
 static DWORD thread_handle_id(HANDLE h) { return (DWORD)((uintptr_t)h & 0x0FFFFFFFu); }
+static DWORD thread_handle_tid(HANDLE h) { return thread_handle_id(h) & 63u; }
 static int is_file_handle(HANDLE h);                                         /* file/dir/find handles live in k32_file.inc */
 static int fh_kind_is_open(HANDLE h);
 static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped);
@@ -508,9 +509,10 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
     long long tid = sc_thread_create((uint64_t)(uintptr_t)start,
         (uint64_t)(uintptr_t)parameter, top, (uint64_t)(uintptr_t)k32_thread_return);
     if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
-    if (thread_id) *thread_id = (DWORD)tid;
+    DWORD handle = (DWORD)tid;
+    if (thread_id) *thread_id = handle & 63u;
     g_last_error = 0;
-    return (HANDLE)(uintptr_t)(0x70000000u | ((DWORD)tid & 0x0FFFFFFFu));
+    return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
 }
 EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
     DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);

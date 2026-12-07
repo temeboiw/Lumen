@@ -9,6 +9,7 @@ thread_t *current_thread;
 uint64_t user_fs_base;
 static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
+static uint32_t thread_generation[MAX_THREADS];
 
 static void idle_thread_entry(void) {
     for (;;) {
@@ -31,9 +32,10 @@ static int thread_runnable(thread_t *t) {
             return 1;
         }
         if (t->wait_kind == W_TID) {
-            uint32_t id = (uint32_t)t->wait_arg;
-            if (id < MAX_THREADS && threads[id].process == t->process &&
-                threads[id].state == T_ZOMBIE) return 1;
+            uint32_t handle = (uint32_t)t->wait_arg;
+            uint32_t id = handle & 63u, generation = handle >> 6;
+            if (id && id < MAX_THREADS && threads[id].generation == generation &&
+                threads[id].process == t->process && threads[id].state == T_ZOMBIE) return 1;
             return t->wait_deadline && ticks >= t->wait_deadline;
         }
         return 1;
@@ -143,8 +145,12 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_
         if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { slot = i; break; }
     if (slot < 0) return -2;
     thread_t *t = &threads[slot];
+    uint32_t generation = (thread_generation[slot] + 1) & 0x003FFFFFu;
+    if (!generation) generation = 1;
+    thread_generation[slot] = generation;
     memset(t, 0, sizeof *t);
     t->tid = (uint32_t)slot;
+    t->generation = generation;
     t->state = T_RUN;
     t->process = current;
     t->start_arg = arg;
@@ -155,13 +161,21 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_
     *--k = (uint64_t)first_entry;
     for (int i = 0; i < 8; i++) *--k = 0;
     t->ksp = (uint64_t)k;
-    return (int)t->tid;
+    return (int)((generation << 6) | (uint32_t)slot);
 }
 
-int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
-    if (!current || tid == 0 || tid >= MAX_THREADS) return -1;
-    thread_t *target = &threads[tid];
-    if (target->process != current || target == current_thread) return -1;
+static thread_t *thread_from_handle(uint32_t handle) {
+    uint32_t slot = handle & 63u, generation = handle >> 6;
+    if (!slot || slot >= MAX_THREADS || !generation) return 0;
+    thread_t *t = &threads[slot];
+    if (t->generation != generation || t->process != current ||
+        t->state == T_FREE || t->state == T_DEAD) return 0;
+    return t;
+}
+
+int proc_thread_wait(uint32_t handle, uint64_t timeout_ms) {
+    thread_t *target = thread_from_handle(handle);
+    if (!target || target == current_thread) return -1;
     if (target->state == T_DEAD || target->state == T_FREE) return -1;
     if (target->state != T_ZOMBIE && timeout_ms == 0) return -2;
     uint64_t deadline = (timeout_ms == UINT64_MAX || timeout_ms == 0xFFFFFFFFu) ? 0 : ticks + (timeout_ms + 9) / 10;
@@ -176,18 +190,16 @@ int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
     return 0;
 }
 
-int proc_thread_close(uint32_t tid) {
-    if (!current || tid == 0 || tid >= MAX_THREADS) return -1;
-    thread_t *t = &threads[tid];
-    if (t->process != current || t == current_thread) return -1;
+int proc_thread_close(uint32_t handle) {
+    thread_t *t = thread_from_handle(handle);
+    if (!t || t == current_thread) return -1;
     if (t->state == T_ZOMBIE) { t->state = T_DEAD; t->process = 0; return 0; }
     if (t->state == T_RUN || t->state == T_BLOCKED) { t->detached = 1; return 0; }
     return -1;
 }
-int proc_thread_query(uint32_t tid) {
-    if (!current || tid == 0 || tid >= MAX_THREADS) return -1;
-    thread_t *t = &threads[tid];
-    if (t->process != current) return -1;
+int proc_thread_query(uint32_t handle) {
+    thread_t *t = thread_from_handle(handle);
+    if (!t) return -1;
     return (t->state == T_ZOMBIE || t->state == T_DEAD) ? t->exit_code : 259;
 }
 

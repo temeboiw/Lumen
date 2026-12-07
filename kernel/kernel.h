@@ -120,7 +120,7 @@ typedef struct proc {
  * independent kernel stacks, saved contexts, wait state and user FS base. */
 enum { T_FREE = 0, T_RUN, T_BLOCKED, T_ZOMBIE, T_DEAD };
 typedef struct thread {
-    uint32_t tid;
+    uint32_t tid, generation;
     int state, wait_kind;
     uint64_t wait_arg, wait_deadline, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
     int exit_code, detached;
