@@ -11,7 +11,7 @@ typedef struct {
     DWORD code, flags, nested_record, address, parameter_count;
     uintptr_t information[15];
 } EXCEPTION_RECORD;
-typedef struct { DWORD opaque[0x4c]; } CONTEXT;
+typedef struct { DWORD opaque[0xB5]; } CONTEXT;
 
 IMP HANDLE STDCALL GetStdHandle(DWORD);
 IMP int STDCALL WriteFile(HANDLE,const void *,DWORD,DWORD *,void *);
