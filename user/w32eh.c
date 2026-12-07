@@ -36,7 +36,7 @@ static void fs_set(DWORD v) {
 }
 static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
                               CONTEXT *context,DWORD *dispatcher) {
-    if(!context || ((const DWORD *)context)[49]!=expected_esp)
+    if(!(rec->flags&2u) && (!context || ((const DWORD *)context)[49]!=expected_esp))
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     if(!dispatcher || *dispatcher!=(DWORD)(uintptr_t)frame) {
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
