@@ -30,6 +30,17 @@
 #define FK_FIND 3
 typedef struct { uint8_t kind; uint8_t root; int fd; int idx; uint32_t owner, recursion; char path[96]; char pat[48]; } FH;
 static FH fh[MAXH];
+static volatile uint32_t fh_table_lock;
+static void fh_table_acquire(void) {
+    while (__atomic_exchange_n(&fh_table_lock, 1, __ATOMIC_ACQUIRE))
+        sc(SYS_YIELD, 0, 0, 0);
+}
+static void fh_table_release(void) { __atomic_store_n(&fh_table_lock, 0, __ATOMIC_RELEASE); }
+static void fh_release(FH *f) {
+    fh_table_acquire();
+    memset(f, 0, sizeof *f);
+    fh_table_release();
+}
 static int is_file_handle(HANDLE h) { uintptr_t v = (uintptr_t)h; return v >= FH_BASE && v < FH_BASE + 4 * MAXH; }
 static FH *fh_get(HANDLE h, int kind) {
     uintptr_t v = (uintptr_t)h;
@@ -40,7 +51,15 @@ static FH *fh_get(HANDLE h, int kind) {
 }
 static int fh_kind_is_open(HANDLE h) { FH *f = fh_get(h, 0); return f && (f->kind == FK_FILE || f->kind == FK_DIR); }      /* files and directories are 'disk'; events etc. are not */
 static FH *fh_alloc(HANDLE *out) {
-    for (int i = 0; i < MAXH; i++) if (!fh[i].kind) { memset(&fh[i], 0, sizeof fh[i]); *out = (HANDLE)(uintptr_t)(FH_BASE + 4 * i); return &fh[i]; }
+    fh_table_acquire();
+    for (int i = 0; i < MAXH; i++) if (!fh[i].kind) {
+        memset(&fh[i], 0, sizeof fh[i]);
+        fh[i].kind = 0xFF;
+        *out = (HANDLE)(uintptr_t)(FH_BASE + 4 * i);
+        fh_table_release();
+        return &fh[i];
+    }
+    fh_table_release();
     g_last_error = ERROR_TOO_MANY_OPEN_FILES;
     return 0;
 }
@@ -157,7 +176,7 @@ EXPORT HANDLE CreateFileW(const WCHAR *name, DWORD access, DWORD share, void *sa
     HANDLE h; FH *f = fh_alloc(&h);
     if (!f) return INVALID_HANDLE_VALUE_;
     long long fd = sc(SYS_OPEN, (long long)lp, of, 0);
-    if (fd < 0) { g_last_error = ERROR_TOO_MANY_OPEN_FILES; return INVALID_HANDLE_VALUE_; }     /* descriptors exhausted or the filesystem is full */
+    if (fd < 0) { fh_release(f); g_last_error = ERROR_TOO_MANY_OPEN_FILES; return INVALID_HANDLE_VALUE_; }     /* descriptors exhausted or the filesystem is full */
     f->kind = FK_FILE; f->fd = (int)fd; memcpy(f->path, lp, k_strlen(lp) + 1);
     return h;
 }
@@ -166,7 +185,7 @@ static BOOL file_close(HANDLE h) {
     FH *f = fh_get(h, 0);
     if (!f || f->kind == FK_FIND) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     if (f->kind == FK_FILE) sc(SYS_CLOSE, f->fd, 0, 0);
-    memset(f, 0, sizeof *f);
+    fh_release(f);
     return 1;
 }
 static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped) {
@@ -364,10 +383,10 @@ EXPORT HANDLE FindFirstFileExW(const WCHAR *name, DWORD level, FINDDATAW *out, D
     memcpy(f->path, par, k_strlen(par) + 1);
     const char *pat = lp + k_strlen(par) + (par[1] ? 1 : 0);
     if (k_streq(pat, "*.*")) pat = "*";                                       /* Windows: *.* matches names without a dot too */
-    if (k_strlen(pat) > 47) { memset(f, 0, sizeof *f); g_last_error = ERROR_FILENAME_EXCED_RANGE; return INVALID_HANDLE_VALUE_; }
+    if (k_strlen(pat) > 47) { fh_release(f); g_last_error = ERROR_FILENAME_EXCED_RANGE; return INVALID_HANDLE_VALUE_; }
     memcpy(f->pat, pat, k_strlen(pat) + 1);
     dirent_t d;
-    if (find_step(f, &d)) { memset(f, 0, sizeof *f); g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
+    if (find_step(f, &d)) { fh_release(f); g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
     fill_find(out, &d);
     return h;
 }
@@ -383,6 +402,6 @@ EXPORT BOOL FindNextFileW(HANDLE h, FINDDATAW *out) {
 EXPORT BOOL FindClose(HANDLE h) {
     FH *f = fh_get(h, FK_FIND);
     if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    memset(f, 0, sizeof *f);
+    fh_release(f);
     return 1;
 }

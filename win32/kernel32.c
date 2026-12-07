@@ -76,8 +76,14 @@ static SIZE_T k_wcslen(const WCHAR *s) { SIZE_T n = 0; while (s[n]) n++; return 
 static SIZE_T k_strlen(const char *s) { SIZE_T n = 0; while (s[n]) n++; return n; }
 static int k_streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 
-/* ---- error state, console output ---- */
-static DWORD g_last_error;
+/* ---- per-thread error state and console output ---- */
+#define K32_THREAD_SLOTS 64
+static DWORD last_error_values[K32_THREAD_SLOTS];
+static DWORD *last_error_slot(void) {
+    DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);
+    return &last_error_values[tid < K32_THREAD_SLOTS ? tid : 0];
+}
+#define g_last_error (*last_error_slot())
 EXPORT DWORD GetLastError(void) { return g_last_error; }
 EXPORT void SetLastError(DWORD e) { g_last_error = e; }
 
