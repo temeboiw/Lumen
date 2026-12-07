@@ -10,7 +10,7 @@ uint64_t user_fs_base;
 static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
-static thread_t *deferred_stack_reap;
+static uint8_t thread_stack_reap_pending[MAX_THREADS];
 
 static void idle_thread_entry(void) {
     proc_thread_reap_deferred();
@@ -20,18 +20,20 @@ static void idle_thread_entry(void) {
     }
 }
 void proc_thread_reap_deferred(void) {
-    thread_t *t = deferred_stack_reap;
-    if (!t || t == current_thread) return;
-    deferred_stack_reap = 0;
-    if (t->user_stack_size) {
-        if (t->process) {
+    for (int i = 1; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (!thread_stack_reap_pending[i] || t == current_thread) continue;
+        thread_stack_reap_pending[i] = 0;
+        if (t->user_stack_size && t->process) {
             uint64_t cr3 = t->process->cr3;
             for (uint64_t off = 0; off < t->user_stack_size; off += 4096)
                 vmm_unmap(cr3, t->user_stack_base + off);
         }
         t->user_stack_base = t->user_stack_size = 0;
+        t->process = 0;
+        t->state = T_FREE;
+        t->detached = 0;
     }
-    t->process = 0;
 }
 
 static int thread_runnable(thread_t *t) {
@@ -218,7 +220,7 @@ int proc_thread_wait(uint32_t handle, uint64_t timeout_ms) {
     while (target->state != T_ZOMBIE) {
         if (target->state == T_DEAD || target->generation != (handle >> 6)) return -1;
         current_thread->wait_kind = W_TID;
-        current_thread->wait_arg = tid;
+        current_thread->wait_arg = handle;
         current_thread->wait_deadline = deadline;
         current_thread->state = T_BLOCKED;
         schedule();
@@ -236,6 +238,7 @@ int proc_thread_close(uint32_t handle) {
             vmm_unmap(current->cr3, t->user_stack_base + off);
         t->user_stack_base = t->user_stack_size = 0;
         t->process = 0;
+        t->state = T_FREE;
         return 0;
     }
     if (t->state == T_RUN || t->state == T_BLOCKED) { t->detached = 1; return 0; }
@@ -253,7 +256,7 @@ void proc_thread_exit(int code) {
     if (!t || !owner || t == &threads[0]) for (;;) __asm__ volatile("cli; hlt");
     t->exit_code = code;
     t->state = t->detached ? T_DEAD : T_ZOMBIE;
-    if (t->detached) deferred_stack_reap = t;
+    if (t->detached) thread_stack_reap_pending[t->tid] = 1;
     int live = 0;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == owner &&

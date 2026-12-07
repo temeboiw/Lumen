@@ -561,7 +561,11 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
         (uint64_t)(uintptr_t)parameter, stack_size, (uint64_t)(uintptr_t)k32_thread_return);
     if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
     DWORD handle = (DWORD)tid;
-    last_error_values[handle & 63u] = 0;
+    DWORD slot = handle & 63u;
+    tls_fls_acquire();
+    last_error_values[slot] = 0;
+    for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
+    tls_fls_release();
     if (thread_id) *thread_id = handle & 63u;
     g_last_error = 0;
     return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
