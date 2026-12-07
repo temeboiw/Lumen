@@ -27,7 +27,6 @@ __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n 
 static volatile DWORD caught, unwind_calls, failures, expected_esp, expected_unwind_esp;
 static volatile DWORD cpp_gs_seen, cpp_gs_unwind_seen, expected_establisher;
 static volatile DWORD target_unwind_failure;
-static volatile DWORD target_unwind_failure;
 static HANDLE output;
 
 static void put(const char *s) {
@@ -145,21 +144,21 @@ __asm__(
 "  popl %esi\n"
 "  popl %ebx\n"
 "  ret\n"
-".Ltarget_unwind_fail_eax:\\n"
-"  movl $1,_target_unwind_failure\\n"
-"  jmp .Ltarget_unwind_fail_common\\n"
-".Ltarget_unwind_fail_esp:\\n"
-"  movl $2,_target_unwind_failure\\n"
-"  jmp .Ltarget_unwind_fail_common\\n"
-".Ltarget_unwind_fail_ebx:\\n"
-"  movl $3,_target_unwind_failure\\n"
-"  jmp .Ltarget_unwind_fail_common\\n"
-".Ltarget_unwind_fail_esi:\\n"
-"  movl $4,_target_unwind_failure\\n"
-"  jmp .Ltarget_unwind_fail_common\\n"
-".Ltarget_unwind_fail_edi:\\n"
-"  movl $5,_target_unwind_failure\\n"
-".Ltarget_unwind_fail_common:\\n"
+".Ltarget_unwind_fail_eax:\n"
+"  movl $1,_target_unwind_failure\n"
+"  jmp .Ltarget_unwind_fail_common\n"
+".Ltarget_unwind_fail_esp:\n"
+"  movl $2,_target_unwind_failure\n"
+"  jmp .Ltarget_unwind_fail_common\n"
+".Ltarget_unwind_fail_ebx:\n"
+"  movl $3,_target_unwind_failure\n"
+"  jmp .Ltarget_unwind_fail_common\n"
+".Ltarget_unwind_fail_esi:\n"
+"  movl $4,_target_unwind_failure\n"
+"  jmp .Ltarget_unwind_fail_common\n"
+".Ltarget_unwind_fail_edi:\n"
+"  movl $5,_target_unwind_failure\n"
+".Ltarget_unwind_fail_common:\n"
 "  movl -12(%ebp),%eax\n"
 "  movl %eax,%fs:0\n"
 "  xorl %eax,%eax\n"
@@ -219,7 +218,7 @@ void w32main(void) {
     checkpoint=failures;
     RaiseException(0xE1234567u,0,0,0);
     if(cpp_gs_seen!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-    if(failures!=checkpoint) put("FAIL: C++ RaiseException GS dispatch\\n");
+    if(failures!=checkpoint) put("FAIL: C++ RaiseException GS dispatch\n");
     ntdll_record.code=0xE2345678u;
     cpp_gs_seen=0;
     checkpoint=failures;
@@ -240,7 +239,7 @@ void w32main(void) {
     if(cpp_gs_unwind_seen!=1 ||
        fs_head()!=(DWORD)(uintptr_t)&cpp_frames[1].previous)
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-    if(failures!=checkpoint) put("FAIL: C++ RtlUnwind target traversal\\n");
+    if(failures!=checkpoint) put("FAIL: C++ RtlUnwind target traversal\n");
     fs_set(previous);
 
     put(failures?"PHASE 2 X86 C++ EH ABI TEST FAIL\n":"PHASE 2 X86 C++ EH ABI TEST PASS\n");
