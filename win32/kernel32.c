@@ -734,6 +734,7 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID p
     tls_fls_acquire();
     last_error_values[slot] = 0;
     for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
+    thread_teb_bases[slot] = 0x7FF00000u - (uintptr_t)slot * 0x2000u;
     tls_fls_release();
     if (thread_id) *thread_id = handle;
     g_last_error = 0;
@@ -758,6 +759,7 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
     for (DWORD i = 0; i < SLOTS; i++) { tls_val[tid][i] = 0; fls_val[tid][i] = 0; }
     tls_fls_release();
     last_error_values[tid] = 0;
+    tls_fls_acquire(); thread_teb_bases[tid] = 0; tls_fls_release();
     sc(SYS_THREAD_EXIT, code, 0, 0);
     for (;;) __asm__ volatile("hlt");
 }
