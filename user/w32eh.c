@@ -92,9 +92,6 @@ static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
     }
     return 1; /* ExceptionContinueSearch */
 }
-void invoke_unwind(void *frame,void *ip,void *value) {
-    RtlUnwind(frame,ip,0,value);
-}
 extern int target_unwind_test(void);
 __asm__(
 ".text\n"
@@ -119,10 +116,11 @@ __asm__(
 "  movl $0x11223344,%ebx\n"
 "  movl $0x22334455,%esi\n"
 "  movl $0x33445566,%edi\n"
-"  pushl $0x12345678\n"
-"  pushl $.Ltarget_unwind_landing\n"
-"  pushl %eax\n"
-"  call _invoke_unwind\n"
+"  pushl $0x12345678\n"             
+"  pushl $0\n"                      
+"  pushl $.Ltarget_unwind_landing\n" 
+"  pushl %eax\n"                    
+"  call *__imp__RtlUnwind@16\n"
 "  ud2\n"
 ".Ltarget_unwind_landing:\n"
 "  cmpl $0x12345678,%eax\n"
