@@ -1042,22 +1042,9 @@ typedef struct {
 } LUMEN_X86_CONTEXT;
 
 typedef struct { DWORD record, handler; } LUMEN_SEH_FRAME;
-/* x86 language handlers receive a dispatcher context as their fourth
-   argument.  MSVC's __CxxFrameHandler3 uses it while interpreting EH3
-   FuncInfo; passing NULL can fault inside the language handler before it
-   returns an EXCEPTION_DISPOSITION. */
-typedef struct {
-    DWORD control_pc;
-    DWORD image_base;
-    DWORD function_entry;
-    DWORD establisher_frame;
-    DWORD target_ip;
-    DWORD context_record;
-    DWORD language_handler;
-    DWORD handler_data;
-    DWORD history_table;
-    DWORD scope_index;
-} LUMEN_X86_DISPATCHER_CONTEXT;
+/* On 32-bit Windows the fourth language-handler argument is a pointer
+   to the dispatcher frame pointer (used for nested/collided unwind), not
+   the x64 DISPATCHER_CONTEXT structure. */
 typedef int (__attribute__((stdcall)) *LUMEN_SEH_HANDLER)(
     LUMEN_EXCEPTION_RECORD *, LUMEN_SEH_FRAME *, LUMEN_X86_CONTEXT *, void *);
 typedef LONG (__attribute__((stdcall)) *LUMEN_FILTER)(void *);
@@ -1143,7 +1130,7 @@ static void x86_diag_eh(DWORD fi,DWORD ti) {
     }
 }
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
-    DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0;
+    DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0,nested_frame=0;
     say("\n========== WOW64 EXCEPTION BEGIN ==========\n");
     say("SEH: record=");say_hex((DWORD)(uintptr_t)rec);
     say(" context=");say_hex((DWORD)(uintptr_t)ctx);
@@ -1207,22 +1194,27 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
             }
         }
         say("SEH: CALL handler frame=");say_hex(frame);say(" context=");say_hex((DWORD)(uintptr_t)ctx);
-        say(" dispatcher-context=0\n");
-        LUMEN_X86_DISPATCHER_CONTEXT dispatcher;
-        memset(&dispatcher,0,sizeof dispatcher);
-        dispatcher.control_pc=ctx->eip;
-        dispatcher.establisher_frame=frame;
-        dispatcher.context_record=(DWORD)(uintptr_t)ctx;
-        dispatcher.language_handler=handler;
+        DWORD dispatcher_frame=frame;
+        say(" dispatcher-frame=");say_hex(dispatcher_frame);say("\n");
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
-        int d=fn(rec,f,ctx,&dispatcher);
+        int d=fn(rec,f,ctx,&dispatcher_frame);
         say("SEH: RETURN disposition=");say_hex((DWORD)d);
+        say(" dispatcher-frame=");say_hex(dispatcher_frame);
         say(" EIP=");say_hex(ctx->eip);say(" ESP=");say_hex(ctx->esp);say("\n");
         if(d==LUMEN_EXCEPTION_CONTINUE_EXECUTION){
             if(rec->flags&LUMEN_EXCEPTION_NONCONTINUABLE){say("SEH: continuation rejected: noncontinuable\n");return 0;}
             say("SEH: continuation accepted\n========== WOW64 EXCEPTION END ==========\n");return 1;
         }
-        if(d!=LUMEN_EXCEPTION_CONTINUE_SEARCH&&d!=1&&d!=2){say("SEH: invalid disposition\n");break;}
+        if(d==2){
+            if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u){
+                say("SEH: invalid nested dispatcher frame\n");break;
+            }
+            if(!nested_frame||nested_frame<dispatcher_frame)nested_frame=dispatcher_frame;
+            rec->flags|=LUMEN_EXCEPTION_NESTED_CALL;
+        }else if(d!=LUMEN_EXCEPTION_CONTINUE_SEARCH){
+            say("SEH: invalid disposition\n");break;
+        }
+        if(frame==nested_frame){nested_frame=0;rec->flags&=~LUMEN_EXCEPTION_NESTED_CALL;}
         last=frame;frame=next;
     }
     say("SEH: no handler accepted exception\n========== WOW64 EXCEPTION END ==========\n");
@@ -1266,8 +1258,8 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
 #endif
 }
 
-EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame, void *target_ip,
-                                                 void *exception_record, void *return_value) {
+EXPORT void RtlUnwind(void *target_frame, void *target_ip,
+                            void *exception_record, void *return_value) {
 #if defined(__i386__)
     DWORD frame=x86_fs_dword(0), target=(DWORD)(uintptr_t)target_frame;
     DWORD stack_limit=x86_fs_dword(8), stack_base=x86_fs_dword(4);
@@ -1280,42 +1272,53 @@ EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame, void *target
         rec=&local_rec;
     }
     rec->flags |= LUMEN_EXCEPTION_UNWINDING;
+    if (!target) rec->flags |= LUMEN_EXCEPTION_EXIT_UNWIND;
     x86_capture_context(&ctx);
-    /* RtlUnwind's target context is the landing point.  Frame handlers use
-       EIP plus the UNWINDING/TARGET_UNWIND flags to select cleanup states. */
-    ctx.eip=(DWORD)(uintptr_t)target_ip;
-    ctx.esp=target;
-    for (DWORD depth=0; frame!=0xFFFFFFFFu && depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
+    for (DWORD depth=0; frame!=0xFFFFFFFFu && frame!=target &&
+         depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
         if ((frame&3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u) break;
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
-        DWORD next=f->record, handler=f->handler;
+        DWORD next=f->record, handler=f->handler, dispatcher_frame=frame;
         if (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u)) break;
-        if (frame==target) rec->flags |= LUMEN_EXCEPTION_TARGET_UNWIND;
-        else rec->flags &= ~LUMEN_EXCEPTION_TARGET_UNWIND;
         if (handler) {
-            int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
-            /* A collided unwind is not a request to abandon the target walk. */
-            if (disposition!=LUMEN_EXCEPTION_CONTINUE_SEARCH &&
-                disposition!=LUMEN_EXCEPTION_EXECUTE_HANDLER && disposition!=2 &&
-                disposition!=3) {
+            int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,&dispatcher_frame);
+            if (disposition==3) {
+                if ((dispatcher_frame&3u)||dispatcher_frame<stack_limit||dispatcher_frame>stack_base-8u) break;
+                frame=dispatcher_frame;
+                f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
+                next=f->record;
+            } else if (disposition!=LUMEN_EXCEPTION_CONTINUE_SEARCH) {
                 say("RtlUnwind: invalid handler disposition\n");
-                break;
+                ExitProcess(0xC0000026u);
             }
         }
-        if (frame==target) {
-            __asm__ volatile("movl %0,%%fs:0" :: "r"(next) : "memory");
-            /* The target frame owns the landing pad. Restore its stack and
-               transfer to TargetIp with the caller-supplied return value. */
-            __asm__ volatile("movl %0,%%esp; movl %1,%%eax; jmp *%2"
-                :: "r"(target), "r"((DWORD)(uintptr_t)return_value), "r"(target_ip) : "eax","memory");
-            __builtin_unreachable();
-        }
-        if (next==0xFFFFFFFFu || next<=frame) break;
+        __asm__ volatile("movl %0,%%fs:0" :: "r"(next) : "memory");
+        if (next==0xFFFFFFFFu || next<=frame) { frame=next; break; }
         frame=next;
     }
-#endif
-    say("RtlUnwind: invalid or unreachable target frame; terminating process\n");
+    if (target && frame!=target) {
+        say("RtlUnwind: target frame is not reachable\n");
+        ExitProcess(0xC0000026u);
+    }
+    if (target) {
+        rec->flags |= LUMEN_EXCEPTION_TARGET_UNWIND;
+        /* The target registration remains installed. A NULL TargetIp is the
+           common C++ EH path: resume the language handler after RtlUnwind. */
+        __asm__ volatile("movl %0,%%fs:0" :: "r"(target) : "memory");
+    } else {
+        DWORD sentinel=0xFFFFFFFFu;
+        __asm__ volatile("movl %0,%%fs:0" :: "r"(sentinel) : "memory");
+    }
+    if (target_ip) {
+        __asm__ volatile("movl %0,%%eax; jmp *%1"
+            :: "r"((DWORD)(uintptr_t)return_value),"r"(target_ip) : "eax","memory");
+        __builtin_unreachable();
+    }
+    return;
+#else
+    (void)target_frame;(void)target_ip;(void)exception_record;(void)return_value;
     ExitProcess(0xC0000026u);
+#endif
 }
 
 #include "k32_file.inc"
