@@ -136,6 +136,7 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
         if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))return 0;
         DWORD dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if(cpp_gs&&frame>base-20u)return 0;
         void *establisher=(void *)(uintptr_t)(cpp_gs?frame+12u:frame);
         int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,ctx,&dispatcher_frame);
         if(d==0)return (rec->flags&1u)?0:1;
@@ -204,6 +205,7 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
         X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->previous,handler=f->handler,dispatcher_frame=frame;
         int cpp_gs=x86_is_cpp_gs_handler(handler);
+        if(cpp_gs&&frame>base-20u)break;
         if(target&&(frame==target||(cpp_gs&&frame+12u==target))){target_node=frame;target_found=1;break;}
         if(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))break;
         if(handler){
