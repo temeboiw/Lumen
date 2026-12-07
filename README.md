@@ -195,15 +195,21 @@ The build uses `set -e`, so a failed compile or image-building command stops the
 
 Lumen targets x86-64 UEFI environments. The repository includes an `OVMF.fd` firmware image, and the ISO build script creates UEFI boot media.
 
-For virtual-machine testing:
+For virtual-machine testing, the repository includes a Termux-friendly QEMU launcher:
 
-1. Use an x86-64 virtual machine.
-2. Configure UEFI firmware (OVMF).
-3. Attach the generated `lumen.iso` as boot media.
-4. Provide a framebuffer/GOP-compatible display device.
-5. Capture serial or emulator output when debugging boot failures.
+```sh
+sh tools/run-termux.sh
+```
 
-QEMU command-line options and OVMF firmware paths vary between host distributions and installations, so use the paths provided by your local QEMU/OVMF packages.
+The launcher connects the guest's COM1 serial port to the current terminal with `-serial stdio`, while keeping the graphical VNC display available at `127.0.0.1:5901`. The Lumen shell accepts normal text input, Enter, Backspace, Ctrl+C, and common terminal arrow/home/end keys through the serial port. You can therefore run commands directly in Termux without switching to the VNC viewer.
+
+The launcher looks for a system OVMF image and then the repository's `OVMF.fd`. Override paths or VM sizing when needed:
+
+```sh
+OVMF=/path/to/OVMF_CODE.fd LUMEN_ISO=./lumen.iso LUMEN_MEMORY=2048 LUMEN_CPUS=4 sh tools/run-termux.sh
+```
+
+QEMU and OVMF must be installed in the environment where the script runs.
 
 **Always test new kernel, memory-management, driver, and loader changes in a virtual machine before trying physical hardware.**
 
