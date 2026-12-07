@@ -455,15 +455,53 @@ static void *tls_val[MAX_THREADS][SLOTS], *fls_val[MAX_THREADS][SLOTS];
 static void *fls_callback[SLOTS];
 static uint8_t tls_used[SLOTS], fls_used[SLOTS];
 static DWORD current_tls_tid(void) { DWORD t = (DWORD)sc(SYS_GETTID, 0, 0, 0); return t < MAX_THREADS ? t : 0; }
-static DWORD slot_alloc(uint8_t *used) { for (DWORD i=0;i<SLOTS;i++) if(!used[i]) { used[i]=1; return i; } g_last_error=ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu; }
-static BOOL slot_set(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i, void *v) { if(i>=SLOTS||!used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} values[current_tls_tid()][i]=v; return 1; }
-static void *slot_get(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i) { if(i>=SLOTS||!used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} g_last_error=0; return values[current_tls_tid()][i]; }
-EXPORT DWORD TlsAlloc(void) { DWORD i=slot_alloc(tls_used); if(i!=0xFFFFFFFFu) for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0; return i; }
-EXPORT BOOL TlsFree(DWORD i) { if(i>=SLOTS||!tls_used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} tls_used[i]=0; for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0; return 1; }
+static volatile uint32_t tls_fls_lock;
+static void tls_fls_acquire(void) {
+    while (__atomic_exchange_n(&tls_fls_lock, 1, __ATOMIC_ACQUIRE))
+        sc(SYS_YIELD, 0, 0, 0);
+}
+static void tls_fls_release(void) { __atomic_store_n(&tls_fls_lock, 0, __ATOMIC_RELEASE); }
+static DWORD slot_alloc(uint8_t *used) {
+    tls_fls_acquire();
+    for (DWORD i=0;i<SLOTS;i++) if(!used[i]) { used[i]=1; tls_fls_release(); return i; }
+    tls_fls_release(); g_last_error=ERROR_NO_MORE_ITEMS; return 0xFFFFFFFFu;
+}
+static BOOL slot_set(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i, void *v) {
+    DWORD tid=current_tls_tid(); tls_fls_acquire();
+    if(i>=SLOTS||!used[i]){tls_fls_release();g_last_error=ERROR_INVALID_PARAMETER;return 0;}
+    values[tid][i]=v; tls_fls_release(); return 1;
+}
+static void *slot_get(uint8_t *used, void *values[MAX_THREADS][SLOTS], DWORD i) {
+    DWORD tid=current_tls_tid(); tls_fls_acquire();
+    if(i>=SLOTS||!used[i]){tls_fls_release();g_last_error=ERROR_INVALID_PARAMETER;return 0;}
+    void *v=values[tid][i]; tls_fls_release(); g_last_error=0; return v;
+}
+EXPORT DWORD TlsAlloc(void) {
+    DWORD i=slot_alloc(tls_used); if(i!=0xFFFFFFFFu) {
+        tls_fls_acquire(); for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0; tls_fls_release();
+    } return i;
+}
+EXPORT BOOL TlsFree(DWORD i) {
+    tls_fls_acquire();
+    if(i>=SLOTS||!tls_used[i]){tls_fls_release();g_last_error=ERROR_INVALID_PARAMETER;return 0;}
+    tls_used[i]=0; for(DWORD t=0;t<MAX_THREADS;t++) tls_val[t][i]=0;
+    tls_fls_release(); return 1;
+}
 EXPORT LPVOID TlsGetValue(DWORD i) { return slot_get(tls_used,tls_val,i); }
 EXPORT BOOL TlsSetValue(DWORD i, LPVOID v) { return slot_set(tls_used,tls_val,i,v); }
-EXPORT DWORD FlsAlloc(void *callback) { DWORD i=slot_alloc(fls_used); if(i!=0xFFFFFFFFu){fls_callback[i]=callback;for(DWORD t=0;t<MAX_THREADS;t++)fls_val[t][i]=0;} return i; }
-EXPORT BOOL FlsFree(DWORD i) { if(i>=SLOTS||!fls_used[i]){g_last_error=ERROR_INVALID_PARAMETER;return 0;} fls_used[i]=0;fls_callback[i]=0;for(DWORD t=0;t<MAX_THREADS;t++)fls_val[t][i]=0;return 1; }
+EXPORT DWORD FlsAlloc(void *callback) {
+    DWORD i=slot_alloc(fls_used); if(i!=0xFFFFFFFFu) {
+        tls_fls_acquire(); fls_callback[i]=callback;
+        for(DWORD t=0;t<MAX_THREADS;t++) fls_val[t][i]=0; tls_fls_release();
+    } return i;
+}
+EXPORT BOOL FlsFree(DWORD i) {
+    tls_fls_acquire();
+    if(i>=SLOTS||!fls_used[i]){tls_fls_release();g_last_error=ERROR_INVALID_PARAMETER;return 0;}
+    fls_used[i]=0; fls_callback[i]=0;
+    for(DWORD t=0;t<MAX_THREADS;t++) fls_val[t][i]=0;
+    tls_fls_release(); return 1;
+}
 EXPORT LPVOID FlsGetValue(DWORD i) { return slot_get(fls_used,fls_val,i); }
 EXPORT BOOL FlsSetValue(DWORD i, LPVOID v) { return slot_set(fls_used,fls_val,i,v); }
 
@@ -523,6 +561,7 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
         (uint64_t)(uintptr_t)parameter, stack_size, (uint64_t)(uintptr_t)k32_thread_return);
     if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
     DWORD handle = (DWORD)tid;
+    last_error_values[handle & 63u] = 0;
     if (thread_id) *thread_id = handle & 63u;
     g_last_error = 0;
     return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
@@ -532,16 +571,20 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
     for (DWORD pass = 0; pass < 4; pass++) {
         int called = 0;
         for (DWORD i = 0; i < SLOTS; i++) {
+            tls_fls_acquire();
             void *value = fls_val[tid][i];
-            if (value && fls_used[i] && fls_callback[i]) {
-                fls_val[tid][i] = 0;
-                ((void (*)(void *))fls_callback[i])(value);
-                called = 1;
-            }
+            void (*callback)(void *) = (void (*)(void *))fls_callback[i];
+            if (!fls_used[i] || !callback) value = 0;
+            if (value) fls_val[tid][i] = 0;
+            tls_fls_release();
+            if (value) { callback(value); called = 1; }
         }
         if (!called) break;
     }
+    tls_fls_acquire();
     for (DWORD i = 0; i < SLOTS; i++) { tls_val[tid][i] = 0; fls_val[tid][i] = 0; }
+    tls_fls_release();
+    last_error_values[tid] = 0;
     sc(SYS_THREAD_EXIT, code, 0, 0);
     for (;;) __asm__ volatile("hlt");
 }
