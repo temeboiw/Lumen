@@ -12,10 +12,14 @@ typedef struct {
  U8 tail[976];
 } CONTEXT;
 IMP void *RtlVirtualUnwind(U32,U64,U64,RUNTIME_FUNCTION *,CONTEXT *,U64 *,U64 *,void *);
+IMP int RtlAddFunctionTable(RUNTIME_FUNCTION *,U32,U64);
+IMP int RtlDeleteFunctionTable(RUNTIME_FUNCTION *);
+IMP RUNTIME_FUNCTION *RtlLookupFunctionEntry(U64,U64 *,void *);
 IMP HANDLE GetStdHandle(U32);
 IMP int WriteFile(HANDLE,const void *,U32,U32 *,void *);
 IMP __attribute__((noreturn)) void ExitProcess(U32);
 static void put(const char *s){U32 n=0;while(s[n])n++;WriteFile(GetStdHandle((U32)-11),s,n,&n,0);}
+__attribute__((noinline,used)) static void unwind_lookup_probe(void){__asm__ volatile(\"nop\");}
 void w32start(void){
  struct { U8 pad[0x100]; RUNTIME_FUNCTION fn; U32 align; U8 unwind[16]; } image={0};
  image.fn.BeginAddress=0x1000;image.fn.EndAddress=0x1100;
@@ -35,6 +39,11 @@ void w32start(void){
  void *lh=RtlVirtualUnwind(0,0,0,0,&leaf,&hd,&est,0);
  ok=ok&&!lh&&hd==0&&est==(U64)(uintptr_t)&leaf_stack[0]&&
     leaf.Rip==leaf_stack[0]&&leaf.Rsp==(U64)(uintptr_t)&leaf_stack[1];
+ RUNTIME_FUNCTION dyn={0x1000,0x2000,0};
+ U64 dyn_base=(U64)(uintptr_t)&unwind_lookup_probe-0x1000,found_base=0;
+ int added=RtlAddFunctionTable(&dyn,1,dyn_base);
+ RUNTIME_FUNCTION *found=added?RtlLookupFunctionEntry((U64)(uintptr_t)&unwind_lookup_probe,&found_base,0):0;
+ ok=ok&&added&&found==&dyn&&found_base==dyn_base&&RtlDeleteFunctionTable(&dyn);
  put(ok?"X64 UNWIND METADATA TEST PASS\n":"X64 UNWIND METADATA TEST FAIL\n");
  ExitProcess(ok?0:1);
 }
