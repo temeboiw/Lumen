@@ -43,14 +43,14 @@ static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
     }
     if(rec->flags&2u) {
         __atomic_add_fetch(&unwind_calls,1,__ATOMIC_RELAXED);
-        return 0;
+        return 1; /* ExceptionContinueSearch */
     }
     if(rec->code==0xE06D7363u && rec->parameter_count==3 &&
        rec->information[0]==0x19930520u) {
         __atomic_add_fetch(&caught,1,__ATOMIC_RELAXED);
-        return -1;
+        return 0; /* ExceptionContinueExecution */
     }
-    return 0;
+    return 1; /* ExceptionContinueSearch */
 }
 void w32main(void) {
     output=GetStdHandle((DWORD)-11);
