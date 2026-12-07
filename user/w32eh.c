@@ -54,6 +54,42 @@ static int CDECL test_handler(EXCEPTION_RECORD *rec,SEH_FRAME *frame,
     }
     return 1; /* ExceptionContinueSearch */
 }
+void invoke_unwind(void *frame,void *ip,void *value) {
+    RtlUnwind(frame,ip,0,value);
+}
+extern int target_unwind_test(void);
+__asm__(
+".text\\n"
+".globl _target_unwind_test\\n"
+"_target_unwind_test:\\n"
+"  pushl %ebp\\n"
+"  movl %esp,%ebp\\n"
+"  subl $8,%esp\\n"
+"  movl %fs:0,%eax\\n"
+"  movl %eax,-8(%ebp)\\n"
+"  movl $0,-4(%ebp)\\n"
+"  leal -8(%ebp),%eax\\n"
+"  movl %eax,%fs:0\\n"
+"  pushl $0x12345678\\n"
+"  pushl $.Ltarget_unwind_landing\\n"
+"  pushl %eax\\n"
+"  call _invoke_unwind\\n"
+"  ud2\\n"
+".Ltarget_unwind_landing:\\n"
+"  cmpl $0x12345678,%eax\\n"
+"  jne .Ltarget_unwind_fail\\n"
+"  movl -8(%ebp),%eax\\n"
+"  movl %eax,%fs:0\\n"
+"  movl $1,%eax\\n"
+"  leave\\n"
+"  ret\\n"
+".Ltarget_unwind_fail:\\n"
+"  movl -8(%ebp),%eax\\n"
+"  movl %eax,%fs:0\\n"
+"  xorl %eax,%eax\\n"
+"  leave\\n"
+"  ret\\n"
+);
 void w32main(void) {
     output=GetStdHandle((DWORD)-11);
     DWORD previous=fs_head();
@@ -74,6 +110,7 @@ void w32main(void) {
     if(unwind_calls!=1 || fs_head()!=(DWORD)(uintptr_t)&frames[1])
         __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     fs_set(previous);
+    if(!target_unwind_test()) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
 
     put(failures?"PHASE 2 X86 SEH ABI TEST FAIL\n":"PHASE 2 X86 SEH ABI TEST PASS\n");
     ExitProcess(failures?1:0);
