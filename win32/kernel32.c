@@ -1203,7 +1203,7 @@ static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD 
 #endif
 
 #if defined(__i386__)
-__attribute__((optimize("O0")))
+__attribute__((optnone))
 #endif
 EXPORT void RtlUnwind(void *target_frame, void *target_ip,
                             void *exception_record, void *return_value) {
