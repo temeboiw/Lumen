@@ -1261,6 +1261,21 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
 #endif
 }
 
+#if defined(__i386__)
+/* The x86 SEH registration node is at EBP-8. Resume a target funclet with
+   its owning function's frame restored, not on the temporary unwind stack. */
+static __attribute__((naked,noreturn)) void x86_unwind_resume(DWORD frame,DWORD ip,DWORD value) {
+    __asm__ volatile(
+        "movl 4(%esp),%edx\n"
+        "addl $8,%edx\n"
+        "movl 8(%esp),%ecx\n"
+        "movl 12(%esp),%eax\n"
+        "movl %edx,%esp\n"
+        "movl %edx,%ebp\n"
+        "jmp *%ecx\n");
+}
+#endif
+
 EXPORT void RtlUnwind(void *target_frame, void *target_ip,
                             void *exception_record, void *return_value) {
 #if defined(__i386__)
@@ -1313,9 +1328,8 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         __asm__ volatile("movl %0,%%fs:0" :: "r"(sentinel) : "memory");
     }
     if (target_ip) {
-        __asm__ volatile("movl %0,%%eax; jmp *%1"
-            :: "r"((DWORD)(uintptr_t)return_value),"r"(target_ip) : "eax","memory");
-        __builtin_unreachable();
+        if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\\n"); ExitProcess(0xC0000026u); }
+        x86_unwind_resume(target,(DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value);
     }
     return;
 #else
