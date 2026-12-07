@@ -309,8 +309,15 @@ EXPORT int lstrcmpW(const WCHAR *a, const WCHAR *b) {
 
 /* ---- memory: bump arena over sbrk; every heap block carries a 16-byte header so HeapSize/HeapReAlloc work ---- */
 static uintptr_t arena_cur, arena_end;
+static volatile uint32_t arena_lock;
+static void arena_lock_acquire(void) {
+    uint32_t expected;
+    do { expected = 0; if (!__atomic_compare_exchange_n(&arena_lock, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) sc(SYS_YIELD, 0, 0, 0); } while (expected != 0);
+}
+static void arena_lock_release(void) { __atomic_store_n(&arena_lock, 0, __ATOMIC_RELEASE); }
 static void *bump(SIZE_T n, SIZE_T align) {
     if (!n || n > 0x10000000ULL) return 0;
+    arena_lock_acquire();
     if (align < 16) align = 16;
     n = (n + 15) & ~(SIZE_T)15;
     for (;;) {
@@ -320,7 +327,7 @@ static void *bump(SIZE_T n, SIZE_T align) {
         if (need < 65536) need = 65536;
         need = (need + 4095) & ~(SIZE_T)4095;
         long long old = sc(SYS_SBRK, (long long)need, 0, 0);       /* fresh pages arrive zeroed */
-        if (old == -1 || old == 0) return 0;
+        if (old == -1 || old == 0) { arena_lock_release(); return 0; }
         if ((uintptr_t)old == arena_end) arena_end += need; else { arena_cur = (uintptr_t)old; arena_end = arena_cur + need; }
     }
 }
@@ -434,6 +441,7 @@ EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uin
 
 /* ---- per-thread TLS/FLS ---- */
 #define SLOTS 256
+#define MAX_THREADS 64
 static void *tls_val[MAX_THREADS][SLOTS], *fls_val[MAX_THREADS][SLOTS];
 static void *fls_callback[SLOTS];
 static uint8_t tls_used[SLOTS], fls_used[SLOTS];

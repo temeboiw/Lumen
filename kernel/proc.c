@@ -172,8 +172,6 @@ int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
         schedule();
         if (deadline && ticks >= deadline && target->state != T_ZOMBIE) return -2;
     }
-    target->state = T_DEAD;
-    target->process = 0;
     return 0;
 }
 
