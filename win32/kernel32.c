@@ -677,7 +677,7 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
 #if defined(__i386__)
     thread_teb_bases[slot] = 0x7FF00000u - (uintptr_t)slot * 0x2000u;
 #else
-    thread_teb_bases[slot] = 0x00006FFF00000000ULL - (uintptr_t)slot * 0x2000u;
+    thread_teb_bases[slot] = 0x00006F0000000000ULL - (uintptr_t)slot * 0x2000u;
 #endif
     tls_fls_release();
     if (thread_id) *thread_id = handle;
