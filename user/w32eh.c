@@ -17,6 +17,7 @@ IMP HANDLE STDCALL GetStdHandle(DWORD);
 IMP int STDCALL WriteFile(HANDLE,const void *,DWORD,DWORD *,void *);
 IMP void STDCALL RaiseException(DWORD,DWORD,DWORD,const uintptr_t *);
 IMP void STDCALL RtlUnwind(void *,void *,EXCEPTION_RECORD *,void *);
+IMP int CDECL RtlDispatchException(EXCEPTION_RECORD *,CONTEXT *);
 IMP __attribute__((noreturn)) void STDCALL ExitProcess(DWORD);
 
 __asm__(".text\n.globl _w32start\n_w32start:\n andl $-16,%esp\n subl $12,%esp\n call _w32main\n ud2\n");
@@ -165,6 +166,12 @@ void w32main(void) {
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
     RaiseException(0xE1234567u,0,0,0);
     if(cpp_gs_seen!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+    EXCEPTION_RECORD ntdll_record={0};
+    CONTEXT ntdll_context={{0}};
+    ntdll_record.code=0xE2345678u;
+    cpp_gs_seen=0;
+    if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
+        __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
     cpp_gs_unwind_seen=0;
     RtlUnwind(&cpp_frames[1].saved_ebp,0,0,0);
     if(cpp_gs_unwind_seen!=1 ||
