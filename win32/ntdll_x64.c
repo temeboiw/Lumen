@@ -144,8 +144,16 @@ static int unwind_one(U64 image,RUNTIME_FUNCTION *fn,U64 control,X64_CONTEXT *c,
         case UWOP_SET_FPREG:{U32 fr=frame&15u;if(!fr)return 0;c->Rsp=*reg_ptr(c,fr)-((U64)(frame>>4)*16u);i++;break;}
         case UWOP_SAVE_NONVOL:*rp=*(U64 *)(uintptr_t)(c->Rsp+(U64)codes[i+1]*8);i+=2;break;
         case UWOP_SAVE_NONVOL_FAR:*rp=*(U64 *)(uintptr_t)(c->Rsp+slot_u32(codes,i+1));i+=3;break;
-        case UWOP_SAVE_XMM128:i+=2;break;
-        case UWOP_SAVE_XMM128_FAR:i+=3;break;
+        case UWOP_SAVE_XMM128:{
+            U64 off=(U64)codes[i+1]*16u;
+            copy_bytes(c->tail+0xA0u+(U32)info*16u,(const void *)(uintptr_t)(c->Rsp+off),16);
+            i+=2;break;
+        }
+        case UWOP_SAVE_XMM128_FAR:{
+            U64 off=slot_u32(codes,i+1);
+            copy_bytes(c->tail+0xA0u+(U32)info*16u,(const void *)(uintptr_t)(c->Rsp+off),16);
+            i+=3;break;
+        }
         case UWOP_PUSH_MACHFRAME:{
             U64 sp=c->Rsp+(info?8u:0u);c->Rip=*(U64 *)(uintptr_t)sp;
             c->Rsp=*(U64 *)(uintptr_t)(sp+24u);i++;return 1;
