@@ -12,6 +12,8 @@ typedef struct {
     uintptr_t information[15];
 } EXCEPTION_RECORD;
 typedef struct { DWORD opaque[0xB5]; } CONTEXT;
+static EXCEPTION_RECORD ntdll_record;
+static CONTEXT ntdll_context;
 
 IMP HANDLE STDCALL GetStdHandle(DWORD);
 IMP int STDCALL WriteFile(HANDLE,const void *,DWORD,DWORD *,void *);
@@ -189,8 +191,6 @@ void w32main(void) {
     fs_set((DWORD)(uintptr_t)&cpp_frames[0].previous);
     RaiseException(0xE1234567u,0,0,0);
     if(cpp_gs_seen!=1) __atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-    EXCEPTION_RECORD ntdll_record={0};
-    CONTEXT ntdll_context={{0}};
     ntdll_record.code=0xE2345678u;
     cpp_gs_seen=0;
     if(!RtlDispatchException(&ntdll_record,&ntdll_context)||cpp_gs_seen!=1)
