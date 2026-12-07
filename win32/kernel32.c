@@ -914,11 +914,27 @@ EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame, void *target
     }
     rec->flags |= LUMEN_EXCEPTION_UNWINDING;
     x86_capture_context(&ctx);
+    /* RtlUnwind's target context is the landing point.  Frame handlers use
+       EIP plus the UNWINDING/TARGET_UNWIND flags to select cleanup states. */
+    ctx.eip=(DWORD)(uintptr_t)target_ip;
+    ctx.esp=target;
     for (DWORD depth=0; frame!=0xFFFFFFFFu && depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
         if ((frame&3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u) break;
         LUMEN_SEH_FRAME *f=(LUMEN_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->record, handler=f->handler;
-        if (handler) ((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
+        if (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u)) break;
+        if (frame==target) rec->flags |= LUMEN_EXCEPTION_TARGET_UNWIND;
+        else rec->flags &= ~LUMEN_EXCEPTION_TARGET_UNWIND;
+        if (handler) {
+            int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
+            /* A collided unwind is not a request to abandon the target walk. */
+            if (disposition!=LUMEN_EXCEPTION_CONTINUE_SEARCH &&
+                disposition!=LUMEN_EXCEPTION_EXECUTE_HANDLER && disposition!=2 &&
+                disposition!=3) {
+                say("RtlUnwind: invalid handler disposition\n");
+                break;
+            }
+        }
         if (frame==target) {
             __asm__ volatile("movl %0,%%fs:0" :: "r"(next) : "memory");
             /* The target frame owns the landing pad. Restore its stack and
