@@ -144,6 +144,8 @@ EXPORT BOOL SetStdHandle(DWORD which, HANDLE h) {
     return 1;                                              /* only the console handles exist, so there is nothing to redirect to */
 }
 EXPORT BOOL CloseHandle(HANDLE h) {
+    /* advapi32's current-process token is a fixed process-local pseudo-handle. */
+    if ((uintptr_t)h == 0x3000u) return 1;
     if (is_console(h)) return 1;
     if (is_thread_handle(h)) {
         if (sc(SYS_THREAD_CLOSE, thread_handle_id(h), 0, 0) == 0) return 1;
