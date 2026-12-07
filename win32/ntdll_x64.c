@@ -98,20 +98,16 @@ __declspec(dllexport) int __cdecl RtlDeleteFunctionTable(RUNTIME_FUNCTION *table
     }
     unlock_dynamic();return 0;
 }
-static U64 known_images[7];
+static U64 known_images[3];
 extern char __ImageBase;
 static void init_images(void){
     known_images[0]=0x140000000ULL;
-    known_images[1]=(U64)(uintptr_t)&__ImageBase;
-    known_images[2]=0x180100000ULL;
-    known_images[3]=0x180200000ULL;
-    known_images[4]=0x180300000ULL;
-    known_images[5]=0x180400000ULL;
-    known_images[6]=0x180500000ULL;
+    known_images[1]=0x180000000ULL; /* kernel32.dll is present for Win32 images */
+    known_images[2]=(U64)(uintptr_t)&__ImageBase; /* this ntdll.dll */
 }
 static U64 find_image(U64 pc,U32 *size,U32 *pr,U32 *ps){
     init_images();
-    for(U32 i=0;i<7;i++){
+    for(U32 i=0;i<3;i++){
         U32 z=0,r=0,n=0;
         if(image_headers(known_images[i],&z,&r,&n)&&pc>=known_images[i]&&pc-known_images[i]<z){
             *size=z;*pr=r;*ps=n;return known_images[i];
