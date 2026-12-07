@@ -11,6 +11,13 @@ static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
 static uint32_t next_tid = 1;
 
+static void idle_thread_entry(void) {
+    for (;;) {
+        __asm__ volatile("sti; hlt" ::: "memory");
+        schedule();
+    }
+}
+
 static int thread_runnable(thread_t *t) {
     if (!t || !t->process || t->process->state == P_ZOMBIE) return 0;
     switch (t->state) {
@@ -37,6 +44,10 @@ void proc_init(void) {
     thread_t *t = &threads[0];
     t->tid = 0; t->state = T_RUN; t->process = &procs[0];
     t->kstack_top = (uint64_t)kstacks[0] + sizeof kstacks[0];
+    uint64_t *ik = (uint64_t *)t->kstack_top;
+    *--ik = (uint64_t)idle_thread_entry;
+    for (int i = 0; i < 8; i++) *--ik = 0;
+    t->ksp = (uint64_t)ik;
     procs[0].kstack_top = t->kstack_top;
     current = &procs[0]; current_thread = t;
     tss_set_rsp0(t->kstack_top);

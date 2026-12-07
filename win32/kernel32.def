@@ -6,6 +6,7 @@ EXPORTS
     CloseHandle
     CreateDirectoryW
     CreateEventW
+    CreateThread
     CreateFileW
     CreateMutexW
     DebugBreak
@@ -15,6 +16,7 @@ EXPORTS
     EncodePointer
     EnterCriticalSection
     ExitProcess
+    ExitThread
     ExpandEnvironmentStringsW
     FindClose
     FindFirstFileExW
