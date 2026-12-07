@@ -1313,7 +1313,26 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         if (!target) { say("RtlUnwind: TargetIp requires TargetFrame\n"); ExitProcess(0xC0000026u); }
         say("RtlUnwind: resume ip=");say_hex((DWORD)(uintptr_t)target_ip);
         say(" value=");say_hex((DWORD)(uintptr_t)return_value);
-        say(" ebp=");say_hex(resume_ebp);say(" esp=");say_hex(resume_esp);say("\n");
+        say(" ebp=");say_hex(resume_ebp);say(" esp=");say_hex(resume_esp);
+        if(resume_ebp>=stack_limit && resume_ebp<=stack_base-8u){
+            DWORD caller_ret=*(volatile DWORD *)(uintptr_t)(resume_ebp+4u);
+            say(" caller-ret=");say_hex(caller_ret);
+            say(" saved-fs=");say_hex(*(volatile DWORD *)(uintptr_t)(resume_ebp-8u));
+            say(" saved-ip=");say_hex(*(volatile DWORD *)(uintptr_t)(resume_ebp-4u));
+            say(" saved-ebx=");say_hex(*(volatile DWORD *)(uintptr_t)(resume_ebp-12u));
+            say(" saved-esi=");say_hex(*(volatile DWORD *)(uintptr_t)(resume_ebp-16u));
+            say(" saved-edi=");say_hex(*(volatile DWORD *)(uintptr_t)(resume_ebp-20u));
+            if(caller_ret>=0x10000u && caller_ret<0x70000000u){
+                say(" ret-code=");
+                for(DWORD bi=0;bi<12u;bi++){say_hex(*(volatile BYTE *)(uintptr_t)(caller_ret+bi));say(" ");}
+            }
+        }
+        say("\n");
+        if((DWORD)(uintptr_t)target_ip>=0x10000u && (DWORD)(uintptr_t)target_ip<0x70000000u){
+            say("RtlUnwind: target-code=");
+            for(DWORD bi=0;bi<16u;bi++){say_hex(*(volatile BYTE *)((uintptr_t)target_ip+bi));say(" ");}
+            say("\n");
+        }
         x86_unwind_resume((DWORD)(uintptr_t)target_ip,(DWORD)(uintptr_t)return_value,resume_ebx,resume_esi,resume_edi,resume_ebp,resume_esp);
     }
     return;
