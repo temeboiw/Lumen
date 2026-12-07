@@ -118,15 +118,21 @@ typedef int (__attribute__((stdcall)) *X86_SEH_HANDLER)(X86_EXCEPTION_RECORD *,X
 static DWORD x86_fs_read(DWORD off){DWORD v;__asm__ volatile("movl %%fs:(%1),%0":"=r"(v):"r"(off));return v;}
 EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
     if(!rec||!ctx)return 0;
-    DWORD frame=x86_fs_read(0),limit=x86_fs_read(8),base=x86_fs_read(4),last=0;
+    DWORD frame=x86_fs_read(0),limit=x86_fs_read(8),base=x86_fs_read(4),last=0,nested=0;
     for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
         if((frame&3u)||frame<limit||base<8u||frame>base-8u||frame<=last)return 0;
+        if(frame==nested){nested=0;rec->flags&=~0x10u;}
         X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
         DWORD next=f->previous,handler=f->handler;
         if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))return 0;
-        int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,ctx,0);
+        DWORD dispatcher_frame=frame;
+        int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,ctx,&dispatcher_frame);
         if(d==-1)return (rec->flags&1u)?0:1;
-        if(d!=0&&d!=1&&d!=2)return 0;
+        if(d==2){
+            if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)return 0;
+            if(!nested||nested<dispatcher_frame)nested=dispatcher_frame;
+            rec->flags|=0x10u;
+        }else if(d!=0)return 0;
         last=frame;frame=next;
     }
     return 0;
@@ -152,31 +158,41 @@ EXPORT void RtlRaiseException(X86_EXCEPTION_RECORD *rec){
     if(RtlDispatchException(rec,&ctx))return;
     sc(SYS_EXIT,rec->code,0,0);for(;;){}
 }
-EXPORT __attribute__((noreturn)) void RtlUnwind(void *target_frame,void *target_ip,
-                                                X86_EXCEPTION_RECORD *rec,void *return_value){
+EXPORT void RtlUnwind(void *target_frame,void *target_ip,
+                       X86_EXCEPTION_RECORD *rec,void *return_value){
     DWORD frame=x86_fs_read(0),target=(DWORD)(uintptr_t)target_frame;
     DWORD limit=x86_fs_read(8),base=x86_fs_read(4);
     X86_EXCEPTION_RECORD local;X86_CONTEXT ctx;zero(&ctx,sizeof ctx);
     if(!rec){zero(&local,sizeof local);local.code=0xC0000026u;rec=&local;}
     rec->flags|=2u;
+    if(!target)rec->flags|=4u;
     __asm__ volatile("movl %%esp,%0":"=m"(ctx.esp));
     __asm__ volatile("movl %%ebp,%0":"=m"(ctx.ebp));
     ctx.eip=(DWORD)(uintptr_t)__builtin_return_address(0);
-    for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu;depth++){
+    for(uint32_t depth=0;depth<128&&frame!=0xFFFFFFFFu&&frame!=target;depth++){
         if((frame&3u)||frame<limit||base<8u||frame>base-8u)break;
         X86_SEH_FRAME *f=(X86_SEH_FRAME *)(uintptr_t)frame;
-        DWORD next=f->previous,handler=f->handler;
-        if(handler)((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,0);
-        if(frame==target){
-            __asm__ volatile("movl %0,%%fs:0"::"r"(next):"memory");
-            __asm__ volatile("movl %0,%%esp; movl %1,%%eax; jmp *%2"
-                ::"r"(target),"r"((DWORD)(uintptr_t)return_value),"r"(target_ip):"eax","memory");
-            __builtin_unreachable();
+        DWORD next=f->previous,handler=f->handler,dispatcher_frame=frame;
+        if(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u))break;
+        if(handler){
+            int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,&ctx,&dispatcher_frame);
+            if(d==3){
+                if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)break;
+                frame=dispatcher_frame;f=(X86_SEH_FRAME *)(uintptr_t)frame;next=f->previous;
+            }else if(d!=0){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
         }
-        if(next==0xFFFFFFFFu||next<=frame)break;
+        __asm__ volatile("movl %0,%%fs:0"::"r"(next):"memory");
+        if(next==0xFFFFFFFFu||next<=frame){frame=next;break;}
         frame=next;
     }
-    sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}
+    if(target&&frame!=target){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
+    if(target)__asm__ volatile("movl %0,%%fs:0"::"r"(target):"memory");
+    else {DWORD sentinel=0xFFFFFFFFu;__asm__ volatile("movl %0,%%fs:0"::"r"(sentinel):"memory");}
+    if(target_ip){
+        __asm__ volatile("movl %0,%%eax; jmp *%1"
+            ::"r"((DWORD)(uintptr_t)return_value),"r"(target_ip):"eax","memory");
+        __builtin_unreachable();
+    }
 }
 static int wlower(WCHAR c){return c>='A'&&c<='Z'?c+32:c;}
 static int weq(const WCHAR *a,const WCHAR *b){if(!a||!b)return 0;while(*a&&*b&&wlower(*a)==wlower(*b)){a++;b++;}return !*a&&!*b;}
