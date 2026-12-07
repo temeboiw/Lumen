@@ -1176,8 +1176,6 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
     rec.parameter_count=nargs;
     for (DWORD i=0;i<nargs;i++) rec.information[i]=args?args[i]:0;
     x86_capture_context(&ctx);
-    /* Caller's EBP and post-return ESP, saved before handlers can touch ctx. */
-    DWORD resume_ebp=ctx.ebp, resume_esp=ctx.esp;
     pointers.record=&rec; pointers.context=&ctx;
     if (x86_dispatch_exception(&rec,&ctx)) {
         say("SEH: handler requested continuation\n");
@@ -1241,6 +1239,8 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
     rec->flags |= LUMEN_EXCEPTION_UNWINDING;
     if (!target) rec->flags |= LUMEN_EXCEPTION_EXIT_UNWIND;
     x86_capture_context(&ctx);
+    /* Preserve RtlUnwind caller's frame and post-return stack for TargetIp. */
+    DWORD resume_ebp=ctx.ebp, resume_esp=ctx.esp;
     for (DWORD depth=0; frame!=0xFFFFFFFFu &&
          depth<LUMEN_EXCEPTION_MAX_FRAMES; depth++) {
         if ((frame&3u) || stack_base<8u || frame<stack_limit || frame>stack_base-8u) break;
