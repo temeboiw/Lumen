@@ -127,12 +127,12 @@ EXPORT BOOL RtlDispatchException(X86_EXCEPTION_RECORD *rec,X86_CONTEXT *ctx){
         if(!handler||(next!=0xFFFFFFFFu&&(next<=frame||next>base-8u)))return 0;
         DWORD dispatcher_frame=frame;
         int d=((X86_SEH_HANDLER)(uintptr_t)handler)(rec,f,ctx,&dispatcher_frame);
-        if(d==-1)return (rec->flags&1u)?0:1;
+        if(d==0)return (rec->flags&1u)?0:1;
         if(d==2){
             if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)return 0;
             if(!nested||nested<dispatcher_frame)nested=dispatcher_frame;
             rec->flags|=0x10u;
-        }else if(d!=0)return 0;
+        }else if(d!=1)return 0;
         last=frame;frame=next;
     }
     return 0;
@@ -179,7 +179,7 @@ EXPORT void RtlUnwind(void *target_frame,void *target_ip,
             if(d==3){
                 if((dispatcher_frame&3u)||dispatcher_frame<limit||dispatcher_frame>base-8u)break;
                 frame=dispatcher_frame;f=(X86_SEH_FRAME *)(uintptr_t)frame;next=f->previous;
-            }else if(d!=0){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
+            }else if(d!=1){sc(SYS_EXIT,0xC0000026u,0,0);for(;;){}}
         }
         __asm__ volatile("movl %0,%%fs:0"::"r"(next):"memory");
         if(next==0xFFFFFFFFu||next<=frame){frame=next;break;}
