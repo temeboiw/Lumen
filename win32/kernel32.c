@@ -672,16 +672,8 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTIN
         (uint64_t)(uintptr_t)parameter, stack_size, (uint64_t)(uintptr_t)k32_thread_return);
     if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
     DWORD handle = (DWORD)tid;
-    DWORD slot = handle & 63u;
-    tls_fls_acquire();
-    last_error_values[slot] = 0;
-    for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
-#if defined(__i386__)
-    thread_teb_bases[slot] = 0x7FF00000u - (uintptr_t)slot * 0x2000u;
-#else
-    thread_teb_bases[slot] = 0x00006F0000000000ULL - (uintptr_t)slot * 0x2000u;
-#endif
-    tls_fls_release();
+    /* Child is runnable before this syscall returns. ExitThread clears its
+       TLS/FLS slot; resetting it here can erase values already set by child. */
     if (thread_id) *thread_id = handle;
     g_last_error = 0;
     return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
@@ -732,12 +724,9 @@ EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID p
         (uint32_t)(uintptr_t)parameter, (uint32_t)stack_size,
         (uint32_t)(uintptr_t)k32_thread_return_x86);
     if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
-    DWORD handle = (DWORD)tid, slot = handle & 63u;
-    tls_fls_acquire();
-    last_error_values[slot] = 0;
-    for (DWORD i=0;i<SLOTS;i++) { tls_val[slot][i]=0; fls_val[slot][i]=0; }
-    thread_teb_bases[slot] = 0x7FF00000u - (uintptr_t)slot * 0x2000u;
-    tls_fls_release();
+    DWORD handle = (DWORD)tid;
+    /* Child is runnable before this syscall returns. ExitThread clears its
+       TLS/FLS slot; resetting it here can erase values already set by child. */
     if (thread_id) *thread_id = handle;
     g_last_error = 0;
     return (HANDLE)(uintptr_t)(THREAD_HANDLE_TAG | handle);
