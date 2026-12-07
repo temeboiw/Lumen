@@ -1087,10 +1087,10 @@ static __attribute__((always_inline)) inline void x86_capture_context(LUMEN_X86_
     __asm__ volatile("movl %%edi,%0; movl %%esi,%1; movl %%ebx,%2; movl %%edx,%3; movl %%ecx,%4; movl %%eax,%5"
         :"=m"(c->edi),"=m"(c->esi),"=m"(c->ebx),"=m"(c->edx),"=m"(c->ecx),"=m"(c->eax)::"memory");
     /* With a frame pointer, [EBP] and [EBP+4] are the caller's EBP and EIP.
-       RaiseException is stdcall with four 32-bit parameters. */
+       RaiseException is stdcall with four 32-bit parameters. The caller's post-return ESP is EBP+24 (saved EBP + return address + 16 argument bytes). */
     c->ebp=*(volatile DWORD *)(uintptr_t)frame;
     c->eip=*(volatile DWORD *)(uintptr_t)(frame+4u);
-    c->esp=frame+20u;
+    c->esp=frame+24u;
     c->seg_cs=cs; c->seg_ss=ss; c->seg_ds=ds; c->seg_es=es; c->seg_fs=fs; c->seg_gs=gs;
     c->eflags=flags;
 }
