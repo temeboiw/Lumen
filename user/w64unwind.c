@@ -48,6 +48,8 @@ void w32start(void){
  int added=RtlAddFunctionTable(&dyn,1,dyn_base);
  RUNTIME_FUNCTION *found=added?RtlLookupFunctionEntry((U64)(uintptr_t)&unwind_lookup_probe,&found_base,0):0;
  ok=ok&&added&&found==&dyn&&found_base==dyn_base&&RtlDeleteFunctionTable(&dyn);
+ RUNTIME_FUNCTION overlap[2]={{0x1000,0x2000,0},{0x1fff,0x3000,0}};
+ ok=ok&&!RtlAddFunctionTable(overlap,2,dyn_base)&&!RtlAddFunctionTable(0,1,dyn_base);
  CONTEXT captured={0};RtlCaptureContext(&captured);
  ok=ok&&captured.Rip!=0&&captured.Rsp!=0&&captured.ContextFlags==0x00100007u;
  put(ok?"X64 UNWIND METADATA TEST PASS\n":"X64 UNWIND METADATA TEST FAIL\n");
