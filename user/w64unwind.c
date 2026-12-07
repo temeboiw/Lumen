@@ -1,6 +1,6 @@
 /* Native x64 table-based unwind regression. Run: w64unwind.exe */
 #include <stdint.h>
-typedef uint8_t U8; typedef uint32_t U32; typedef uint64_t U64;
+typedef uint8_t U8; typedef uint16_t U16; typedef uint32_t U32; typedef uint64_t U64;
 typedef void *HANDLE;
 #define IMP __declspec(dllimport)
 typedef struct { U32 BeginAddress,EndAddress,UnwindData; } RUNTIME_FUNCTION;
