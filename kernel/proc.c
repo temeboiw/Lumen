@@ -3,18 +3,43 @@
 #include "../include/wow64.h"
 
 proc_t procs[MAX_PROC];
+thread_t threads[MAX_THREADS];
 proc_t *current;
+thread_t *current_thread;
 uint64_t user_fs_base;
-static uint8_t kstacks[MAX_PROC][16384] __attribute__((aligned(16)));
+static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
 static int next_pid = 1;
+static uint32_t next_tid = 1;
+
+static int thread_runnable(thread_t *t) {
+    if (!t || !t->process || t->process->state == P_ZOMBIE) return 0;
+    switch (t->state) {
+    case T_RUN: return 1;
+    case T_BLOCKED:
+        if (t->wait_kind == W_KEY) return kbd_available();
+        if (t->wait_kind == W_SLEEP) return ticks >= t->wait_arg;
+        if (t->wait_kind == W_PID) {
+            for (int i = 1; i < MAX_PROC; i++)
+                if (procs[i].state != P_FREE && procs[i].pid == (int)t->wait_arg)
+                    return procs[i].state == P_ZOMBIE;
+            return 1;
+        }
+        return 1;
+    default: return 0;
+    }
+}
 
 void proc_init(void) {
     memset(procs, 0, sizeof procs);
+    memset(threads, 0, sizeof threads);
     procs[0].pid = 0; procs[0].state = P_RUN; procs[0].cr3 = kernel_pml4;
-    procs[0].kstack_top = (uint64_t)kstacks[0] + sizeof kstacks[0];
     memcpy(procs[0].name, "idle", 5);
-    current = &procs[0];
-    tss_set_rsp0(procs[0].kstack_top);
+    thread_t *t = &threads[0];
+    t->tid = 0; t->state = T_RUN; t->process = &procs[0];
+    t->kstack_top = (uint64_t)kstacks[0] + sizeof kstacks[0];
+    procs[0].kstack_top = t->kstack_top;
+    current = &procs[0]; current_thread = t;
+    tss_set_rsp0(t->kstack_top);
 }
 
 int proc_alive(int pid) {
@@ -23,47 +48,36 @@ int proc_alive(int pid) {
 }
 int proc_count(void) { int n = 0; for (int i = 0; i < MAX_PROC; i++) if (procs[i].state != P_FREE) n++; return n; }
 
-static int runnable(proc_t *p) {
-    switch (p->state) {
-    case P_RUN: return 1;
-    case P_BLOCKED:
-        if (p->wait_kind == W_KEY) return kbd_available();
-        if (p->wait_kind == W_SLEEP) return ticks >= p->wait_arg;
-        if (p->wait_kind == W_PID) {
-            for (int i = 1; i < MAX_PROC; i++)
-                if (procs[i].state != P_FREE && procs[i].pid == (int)p->wait_arg) return procs[i].state == P_ZOMBIE;
-            return 1;
-        }
-        return 1;
-    default: return 0;
-    }
-}
-
 void schedule(void) {
-    proc_t *prev = current, *next = &procs[0];
-    int start = (int)(prev - procs);
-    for (int k = 1; k <= MAX_PROC; k++) {
-        int i = (start + k) % MAX_PROC;
+    thread_t *prev = current_thread, *next = &threads[0];
+    int start = prev ? (int)(prev - threads) : 0;
+    for (int k = 1; k <= MAX_THREADS; k++) {
+        int i = (start + k) % MAX_THREADS;
         if (i == 0) continue;
-        if (procs[i].state != P_FREE && runnable(&procs[i])) { next = &procs[i]; break; }
+        if (thread_runnable(&threads[i])) { next = &threads[i]; break; }
     }
     if (next == prev) return;
-    if (next->state == P_BLOCKED) { next->state = P_RUN; next->wait_kind = W_NONE; }
-    current = next;
-    if (next->cr3 != prev->cr3) __asm__ volatile("mov %0,%%cr3" :: "r"(next->cr3) : "memory");
+    if (next->state == T_BLOCKED) { next->state = T_RUN; next->wait_kind = W_NONE; }
+    current_thread = next;
+    current = next->process;
+    if (next->process->cr3 != prev->process->cr3)
+        __asm__ volatile("mov %0,%%cr3" :: "r"(next->process->cr3) : "memory");
     tss_set_rsp0(next->kstack_top);
-    uint64_t fsbase = next->wow64 ? next->wow64_teb : 0;
-    user_fs_base = fsbase;
-    __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)fsbase), "d"((uint32_t)(fsbase >> 32)));
+    user_fs_base = next->fs_base;
+    __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)next->fs_base), "d"((uint32_t)(next->fs_base >> 32)));
     switch_context(&prev->ksp, next->ksp);
 }
 
 void proc_block(int kind, uint64_t arg) {
-    current->wait_kind = kind; current->wait_arg = arg; current->state = P_BLOCKED;
+    current_thread->wait_kind = kind;
+    current_thread->wait_arg = arg;
+    current_thread->state = T_BLOCKED;
     schedule();
 }
 
 static void reap(proc_t *p) {
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].process == p) memset(&threads[i], 0, sizeof threads[i]);
     vmm_destroy(p->cr3);
     memset(p, 0, sizeof *p);
 }
@@ -91,6 +105,8 @@ void proc_exit(int code) {
     }
     if (console_gfx_owner_get() == current->pid) console_gfx_owner(0);
     current->exit_code = code; current->state = P_ZOMBIE;
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].process == current) threads[i].state = T_DEAD;
     for (int i = 1; i < MAX_PROC; i++) if (procs[i].state != P_FREE && procs[i].parent == current->pid) procs[i].parent = 0;
     schedule();
     for (;;) __asm__ volatile("hlt");
@@ -365,18 +381,27 @@ int proc_spawn(const char *cmdline, int parent) {
         copy_to_space(cr3, sp, &ac, 8);
     }
 
+    int ti = -1;
+    for (int i = 1; i < MAX_THREADS; i++) if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { ti = i; break; }
+    if (ti < 0) { vmm_destroy(cr3); return -3; }
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
     p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64; p->wow64_peb = wow_peb; p->wow64_teb = wow_teb;
     const char *bn = base_name(path);
     size_t nl = strlen(bn); if (nl > 31) nl = 31;
     memcpy(p->name, bn, nl);
-    p->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
-    uint64_t *k = (uint64_t *)p->kstack_top;
+    thread_t *t = &threads[ti];
+    memset(t, 0, sizeof *t);
+    t->tid = next_tid++; t->state = T_RUN; t->process = p;
+    t->kstack_top = (uint64_t)kstacks[ti] + sizeof kstacks[ti];
+    t->fs_base = is_wow64 ? wow_teb : 0;
+    uint64_t *k = (uint64_t *)t->kstack_top;
     *--k = is_wow64 ? 0x3B : 0x1B; *--k = sp; *--k = 0x202; *--k = is_wow64 ? 0x43 : 0x23; *--k = entry;
     *--k = (uint64_t)first_entry;
     for (int i = 0; i < 8; i++) *--k = 0;      /* rbp rbx rdi rsi r12-r15 (see switch_context) */
-    p->ksp = (uint64_t)k;
+    t->ksp = (uint64_t)k;
+    p->kstack_top = t->kstack_top;
+    p->ksp = t->ksp;
     p->state = P_RUN;
     return p->pid;
 }

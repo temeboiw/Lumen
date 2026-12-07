@@ -10,6 +10,7 @@
 #define USER_STACK_TOP 0x7FFFF000ULL
 #define USER_STACK_PAGES 16
 #define MAX_PROC 16
+#define MAX_THREADS 64
 
 typedef struct regs {
     uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
@@ -113,8 +114,21 @@ typedef struct proc {
     fd_t fds[MAX_FD];
     char name[32];
 } proc_t;
+
+/* A schedulable execution context is separate from its owning process.
+ * Threads share the owner's address space and process resources, but have
+ * independent kernel stacks, saved contexts, wait state and user FS base. */
+enum { T_FREE = 0, T_RUN, T_BLOCKED, T_DEAD };
+typedef struct thread {
+    uint32_t tid;
+    int state, wait_kind;
+    uint64_t wait_arg, ksp, kstack_top, fs_base, cpu_ticks;
+    proc_t *process;
+} thread_t;
 extern proc_t *current;
 extern proc_t procs[MAX_PROC];
+extern thread_t *current_thread;
+extern thread_t threads[MAX_THREADS];
 void proc_init(void);
 int  proc_spawn(const char *cmdline, int parent);
 void proc_exit(int code) __attribute__((noreturn));
