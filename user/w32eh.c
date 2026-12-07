@@ -92,7 +92,7 @@ __asm__(
 "  subl $16,%esp\n"
 "  movl %fs:0,%eax\n"
 "  movl %eax,-12(%ebp)\n"
-"  movl $0,-8(%ebp)\n"
+"  movl $_cpp_gs_probe_handler,-8(%ebp)\n"
 "  movl $-1,-4(%ebp)\n"
 "  leal -16(%ebp),%ecx\n"
 "  movl %ecx,-16(%ebp)\n"
