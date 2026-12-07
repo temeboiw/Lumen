@@ -1132,7 +1132,9 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         if(cpp_gs && frame>base-20u)break;
         DWORD dispatcher_frame=frame;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
-        void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
+        /* Ordinary SEH handlers receive the registration node. Only the
+           recognized non-GS C++ thunk expects the EBP establisher. */
+        void *establisher=(void *)(uintptr_t)(cpp_gs==2?frame+12u:frame);
         int d=fn(rec,establisher,ctx,&dispatcher_frame);
 
         if(d==LUMEN_EXCEPTION_CONTINUE_EXECUTION){
@@ -1261,7 +1263,9 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
         }
         if (next!=0xFFFFFFFFu && (next<=frame || next>stack_base-8u)) break;
         if (handler) {
-            void *establisher=(void *)(uintptr_t)(cpp_gs==1?frame:frame+12u);
+            /* Ordinary SEH handlers receive the registration node. Only the
+           recognized non-GS C++ thunk expects the EBP establisher. */
+        void *establisher=(void *)(uintptr_t)(cpp_gs==2?frame+12u:frame);
             int disposition=((LUMEN_SEH_HANDLER)(uintptr_t)handler)(rec,establisher,&ctx,&dispatcher_frame);
             if (disposition==3) {
                 if ((dispatcher_frame&3u)||dispatcher_frame<stack_limit||dispatcher_frame>stack_base-8u) break;
