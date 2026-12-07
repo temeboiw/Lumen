@@ -412,7 +412,42 @@ EXPORT LPVOID DecodePointer(LPVOID p) { return (LPVOID)((uintptr_t)p ^ PTR_COOKI
 
 /* ---- process, system, time ---- */
 EXPORT DWORD GetCurrentProcessId(void) { return (DWORD)sc(SYS_GETPID, 0, 0, 0); }
-EXPORT DWORD GetCurrentThreadId(void) { return (DWORD)sc(SYS_GETPID, 0, 0, 0); }            /* single thread: its id is the process id */
+EXPORT DWORD GetCurrentThreadId(void) { return (DWORD)sc(SYS_GETTID, 0, 0, 0); }
+#if !defined(__i386__)
+typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
+static __attribute__((naked, noreturn)) void k32_thread_return(void) {
+    __asm__ volatile("mov %rax, %rdi\n\tmov $35, %rax\n\tsyscall\n\tud2");
+}
+static long long sc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack, uint64_t retstub) {
+    register uint64_t r10 __asm__("r10") = retstub;
+    long long result;
+    __asm__ volatile("syscall" : "=a"(result) : "a"((uint64_t)SYS_THREAD_CREATE),
+        "D"(entry), "S"(arg), "d"(stack), "r"(r10) : "rcx", "r11", "memory", "cc");
+    return result;
+}
+EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, LPTHREAD_START_ROUTINE start,
+                           LPVOID parameter, DWORD flags, DWORD *thread_id) {
+    (void)attrs;
+    if (!start || flags) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (!stack_size) stack_size = 1024u * 1024u;
+    if (stack_size < 16384u) stack_size = 16384u;
+    if (stack_size > 8u * 1024u * 1024u) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    LPVOID stack = VirtualAlloc(0, stack_size, 0x3000u, 0x04u);
+    if (!stack) return 0;
+    uint64_t top = ((uint64_t)(uintptr_t)stack + stack_size) & ~15ULL;
+    long long tid = sc_thread_create((uint64_t)(uintptr_t)start,
+        (uint64_t)(uintptr_t)parameter, top, (uint64_t)(uintptr_t)k32_thread_return);
+    if (tid <= 0) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    if (thread_id) *thread_id = (DWORD)tid;
+    g_last_error = 0;
+    return (HANDLE)(uintptr_t)(0x70000000u | ((DWORD)tid & 0x0FFFFFFFu));
+}
+EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
+    sc(SYS_THREAD_EXIT, code, 0, 0);
+    for (;;) __asm__ volatile("hlt");
+}
+#endif
+
 EXPORT HANDLE GetCurrentProcess(void) { return PSEUDO_PROCESS; }
 EXPORT BOOL IsDebuggerPresent(void) { return 0; }
 EXPORT __attribute__((noreturn)) void DebugBreak(void) { say("DebugBreak: no debugger on Lumen, terminating\n"); ExitProcess(0x80000003u); }

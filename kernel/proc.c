@@ -64,6 +64,7 @@ void schedule(void) {
         __asm__ volatile("mov %0,%%cr3" :: "r"(next->process->cr3) : "memory");
     tss_set_rsp0(next->kstack_top);
     user_fs_base = next->fs_base;
+    user_thread_arg = next->start_arg;
     __asm__ volatile("wrmsr" :: "c"(0xC0000100u), "a"((uint32_t)next->fs_base), "d"((uint32_t)(next->fs_base >> 32)));
     switch_context(&prev->ksp, next->ksp);
 }
@@ -110,6 +111,56 @@ void proc_exit(int code) {
     for (int i = 1; i < MAX_PROC; i++) if (procs[i].state != P_FREE && procs[i].parent == current->pid) procs[i].parent = 0;
     schedule();
     for (;;) __asm__ volatile("hlt");
+}
+
+int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub) {
+    if (!current || current->wow64 || current->state != P_RUN) return -1;
+    if (!entry || !return_stub || entry >= USER_LIMIT || return_stub >= USER_LIMIT) return -1;
+    if ((stack_top & 15u) || stack_top < 16 || stack_top >= USER_LIMIT) return -1;
+    uint64_t user_sp = stack_top - 8;
+    if (!vmm_user_ok(current->cr3, entry, 1, 0) ||
+        !vmm_user_ok(current->cr3, return_stub, 1, 0) ||
+        !vmm_user_ok(current->cr3, user_sp, 8, 1)) return -1;
+    int slot = -1;
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].state == T_FREE || threads[i].state == T_DEAD) { slot = i; break; }
+    if (slot < 0) return -2;
+    thread_t *t = &threads[slot];
+    memset(t, 0, sizeof *t);
+    t->tid = next_tid++;
+    if (!next_tid) next_tid = 1;
+    t->state = T_RUN;
+    t->process = current;
+    t->start_arg = arg;
+    t->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
+    memcpy((void *)(uintptr_t)user_sp, &return_stub, sizeof return_stub);
+    uint64_t *k = (uint64_t *)t->kstack_top;
+    *--k = 0x1B; *--k = user_sp; *--k = 0x202; *--k = 0x23; *--k = entry;
+    *--k = (uint64_t)first_entry;
+    for (int i = 0; i < 8; i++) *--k = 0;
+    t->ksp = (uint64_t)k;
+    return (int)t->tid;
+}
+
+void proc_thread_exit(int code) {
+    thread_t *t = current_thread;
+    proc_t *owner = current;
+    if (!t || !owner || t == &threads[0]) for (;;) __asm__ volatile("cli; hlt");
+    t->exit_code = code;
+    t->state = T_DEAD;
+    int live = 0;
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].process == owner &&
+            (threads[i].state == T_RUN || threads[i].state == T_BLOCKED)) { live = 1; break; }
+    if (!live) {
+        owner->exit_code = code;
+        owner->state = P_ZOMBIE;
+        for (int i = 1; i < MAX_PROC; i++)
+            if (procs[i].state != P_FREE && procs[i].parent == owner->pid) procs[i].parent = 0;
+        if (console_gfx_owner_get() == owner->pid) console_gfx_owner(0);
+    }
+    schedule();
+    for (;;) __asm__ volatile("cli; hlt");
 }
 
 static void copy_to_space(uint64_t pml4, uint64_t va, const void *src, uint64_t n) {

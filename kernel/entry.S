@@ -158,6 +158,8 @@ first_entry:
     xor r13d, r13d
     xor r14d, r14d
     xor r15d, r15d
+    /* New native threads enter their Win64 start routine with RCX=parameter. */
+    mov rcx, qword ptr [rip + user_thread_arg]
     iretq
 
 .data
@@ -173,6 +175,8 @@ isr_table:
 user_rsp_save: .skip 8
 .global kernel_rsp0
 kernel_rsp0: .skip 8
+.global user_thread_arg
+user_thread_arg: .skip 8
 .balign 4096
 boot_stack: .skip 65536
 boot_stack_top:

@@ -83,7 +83,7 @@ void isr_handler(regs_t *r) {
             ticks++;
             if (current) current->cpu_ticks++;
             VidBlink();
-            if (r->cs & 3) schedule();
+            if ((r->cs & 3) || current_thread == &threads[0]) schedule();
         } else irq_dispatch(irq);
         return;
     }

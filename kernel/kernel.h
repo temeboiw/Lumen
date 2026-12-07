@@ -122,13 +122,17 @@ enum { T_FREE = 0, T_RUN, T_BLOCKED, T_DEAD };
 typedef struct thread {
     uint32_t tid;
     int state, wait_kind;
-    uint64_t wait_arg, ksp, kstack_top, fs_base, cpu_ticks;
+    uint64_t wait_arg, ksp, kstack_top, fs_base, start_arg, cpu_ticks;
+    int exit_code;
     proc_t *process;
 } thread_t;
 extern proc_t *current;
 extern proc_t procs[MAX_PROC];
 extern thread_t *current_thread;
 extern thread_t threads[MAX_THREADS];
+extern uint64_t user_thread_arg;
+int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_top, uint64_t return_stub);
+void proc_thread_exit(int code) __attribute__((noreturn));
 void proc_init(void);
 int  proc_spawn(const char *cmdline, int parent);
 void proc_exit(int code) __attribute__((noreturn));
