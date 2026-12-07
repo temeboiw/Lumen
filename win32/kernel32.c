@@ -697,6 +697,22 @@ typedef struct {
 } LUMEN_X86_CONTEXT;
 
 typedef struct { DWORD record, handler; } LUMEN_SEH_FRAME;
+/* x86 language handlers receive a dispatcher context as their fourth
+   argument.  MSVC's __CxxFrameHandler3 uses it while interpreting EH3
+   FuncInfo; passing NULL can fault inside the language handler before it
+   returns an EXCEPTION_DISPOSITION. */
+typedef struct {
+    DWORD control_pc;
+    DWORD image_base;
+    DWORD function_entry;
+    DWORD establisher_frame;
+    DWORD target_ip;
+    DWORD context_record;
+    DWORD language_handler;
+    DWORD handler_data;
+    DWORD history_table;
+    DWORD scope_index;
+} LUMEN_X86_DISPATCHER_CONTEXT;
 typedef int (__attribute__((stdcall)) *LUMEN_SEH_HANDLER)(
     LUMEN_EXCEPTION_RECORD *, LUMEN_SEH_FRAME *, LUMEN_X86_CONTEXT *, void *);
 typedef LONG (__attribute__((stdcall)) *LUMEN_FILTER)(void *);
@@ -847,8 +863,14 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         }
         say("SEH: CALL handler frame=");say_hex(frame);say(" context=");say_hex((DWORD)(uintptr_t)ctx);
         say(" dispatcher-context=0\n");
+        LUMEN_X86_DISPATCHER_CONTEXT dispatcher;
+        memset(&dispatcher,0,sizeof dispatcher);
+        dispatcher.control_pc=ctx->eip;
+        dispatcher.establisher_frame=frame;
+        dispatcher.context_record=(DWORD)(uintptr_t)ctx;
+        dispatcher.language_handler=handler;
         LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
-        int d=fn(rec,f,ctx,0);
+        int d=fn(rec,f,ctx,&dispatcher);
         say("SEH: RETURN disposition=");say_hex((DWORD)d);
         say(" EIP=");say_hex(ctx->eip);say(" ESP=");say_hex(ctx->esp);say("\n");
         if(d==LUMEN_EXCEPTION_CONTINUE_EXECUTION){
