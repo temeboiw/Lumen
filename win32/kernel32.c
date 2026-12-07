@@ -814,7 +814,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
             uint64_t at=(uint64_t)frame+(int64_t)off;
             if(at<limit||at+4>base)continue;
             if(!(off&15))say("\n  ");
-            say("[");say_hex((DWORD)off);say"]=");say_hex(*(volatile DWORD *)(uintptr_t)at);say(" ");
+            say("[");say_hex((DWORD)off);say("]=");say_hex(*(volatile DWORD *)(uintptr_t)at);say(" ");
         }
         say("\nSEH: handler bytes:");
         const volatile BYTE *hb=(const volatile BYTE *)(uintptr_t)handler;
@@ -847,6 +847,7 @@ static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT 
         }
         say("SEH: CALL handler frame=");say_hex(frame);say(" context=");say_hex((DWORD)(uintptr_t)ctx);
         say(" dispatcher-context=0\n");
+        LUMEN_SEH_HANDLER fn=(LUMEN_SEH_HANDLER)(uintptr_t)handler;
         int d=fn(rec,f,ctx,0);
         say("SEH: RETURN disposition=");say_hex((DWORD)d);
         say(" EIP=");say_hex(ctx->eip);say(" ESP=");say_hex(ctx->esp);say("\n");
