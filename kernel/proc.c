@@ -177,12 +177,28 @@ int proc_thread_wait(uint32_t tid, uint64_t timeout_ms) {
     return 0;
 }
 
+int proc_thread_close(uint32_t tid) {
+    if (!current || tid == 0 || tid >= MAX_THREADS) return -1;
+    thread_t *t = &threads[tid];
+    if (t->process != current || t == current_thread) return -1;
+    if (t->state == T_ZOMBIE) { t->state = T_DEAD; t->process = 0; return 0; }
+    if (t->state == T_RUN || t->state == T_BLOCKED) { t->detached = 1; return 0; }
+    return -1;
+}
+int proc_thread_query(uint32_t tid) {
+    if (!current || tid == 0 || tid >= MAX_THREADS) return -1;
+    thread_t *t = &threads[tid];
+    if (t->process != current) return -1;
+    return (t->state == T_ZOMBIE || t->state == T_DEAD) ? t->exit_code : 259;
+}
+
 void proc_thread_exit(int code) {
     thread_t *t = current_thread;
     proc_t *owner = current;
     if (!t || !owner || t == &threads[0]) for (;;) __asm__ volatile("cli; hlt");
     t->exit_code = code;
-    t->state = T_ZOMBIE;
+    t->state = t->detached ? T_DEAD : T_ZOMBIE;
+    if (t->detached) t->process = 0;
     int live = 0;
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == owner &&
