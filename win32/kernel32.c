@@ -423,8 +423,8 @@ EXPORT void AcquireSRWLockShared(SRWLOCK *l) {
 EXPORT void ReleaseSRWLockShared(SRWLOCK *l) { __atomic_fetch_sub(&l->state, 1, __ATOMIC_RELEASE); }
 EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flags) {
     if (!cv || !l) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    volatile uint64_t *seq = (volatile uint64_t *)cv;
-    uint64_t observed = __atomic_load_n(seq, __ATOMIC_ACQUIRE);
+    volatile uintptr_t *seq = (volatile uintptr_t *)cv;
+    uintptr_t observed = __atomic_load_n(seq, __ATOMIC_ACQUIRE);
     if (flags & 1) ReleaseSRWLockShared(l); else ReleaseSRWLockExclusive(l);
     ULONGLONG start = (ULONGLONG)sc(SYS_TICKS, 0, 0, 0);
     while (__atomic_load_n(seq, __ATOMIC_ACQUIRE) == observed) {
@@ -437,9 +437,9 @@ EXPORT BOOL SleepConditionVariableSRW(void *cv, SRWLOCK *l, DWORD ms, DWORD flag
     if (flags & 1) AcquireSRWLockShared(l); else AcquireSRWLockExclusive(l);
     return 1;
 }
-EXPORT void InitializeConditionVariable(void *cv) { if (cv) __atomic_store_n((uint64_t *)cv, 0, __ATOMIC_RELAXED); }
-EXPORT void WakeConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uint64_t *)cv, 1, __ATOMIC_RELEASE); }
-EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uint64_t *)cv, 1, __ATOMIC_RELEASE); }
+EXPORT void InitializeConditionVariable(void *cv) { if (cv) __atomic_store_n((uintptr_t *)cv, 0, __ATOMIC_RELAXED); }
+EXPORT void WakeConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uintptr_t *)cv, 1, __ATOMIC_RELEASE); }
+EXPORT void WakeAllConditionVariable(void *cv) { if (cv) __atomic_add_fetch((uintptr_t *)cv, 1, __ATOMIC_RELEASE); }
 
 /* ---- per-thread TLS/FLS ---- */
 #define SLOTS 256
@@ -486,7 +486,7 @@ EXPORT BOOL GetExitCodeThread(HANDLE thread, DWORD *code) {
 #if !defined(__i386__)
 typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
 static __attribute__((naked, noreturn)) void k32_thread_return(void) {
-    __asm__ volatile("mov %eax, %ecx\n\tsub $40, %rsp\n\tcall ExitThread\n\tud2");
+    __asm__ volatile("mov %eax, %ecx\n\tsub $32, %rsp\n\tcall ExitThread\n\tud2");
 }
 static long long sc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack, uint64_t retstub) {
     register uint64_t r10 __asm__("r10") = retstub;
@@ -530,6 +530,12 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
     sc(SYS_THREAD_EXIT, code, 0, 0);
     for (;;) __asm__ volatile("hlt");
 }
+#else
+EXPORT HANDLE CreateThread(void *attrs, SIZE_T stack_size, void *start, LPVOID parameter, DWORD flags, DWORD *thread_id) {
+    (void)attrs; (void)stack_size; (void)start; (void)parameter; (void)flags; (void)thread_id;
+    g_last_error = ERROR_NOT_SUPPORTED; return 0;
+}
+EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) { ExitProcess(code); }
 #endif
 
 EXPORT HANDLE GetCurrentProcess(void) { return PSEUDO_PROCESS; }
