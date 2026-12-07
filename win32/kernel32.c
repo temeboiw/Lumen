@@ -678,7 +678,7 @@ EXPORT __attribute__((noreturn)) void ExitThread(DWORD code) {
         for (DWORD i = 0; i < SLOTS; i++) {
             tls_fls_acquire();
             void *value = fls_val[tid][i];
-            void (*callback)(void *) = (void (*)(void *))fls_callback[i];
+            K32_FLS_CALLBACK callback = fls_callback[i];
             if (!fls_used[i] || !callback) value = 0;
             if (value) fls_val[tid][i] = 0;
             tls_fls_release();
