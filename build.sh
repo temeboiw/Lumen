@@ -68,7 +68,7 @@ $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
 
-# x86 exception-dispatch ABI and RtlUnwind regression test (runs under SysWOW64).
+# x86 C++ EH establisher, ntdll dispatch and RtlUnwind regression test (SysWOW64).
 $CLANG $WF -c user/w32eh.c -o $B/syswow/w32eh.o
 $LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x14000000 /fixed \
   /alternatename:__imp__GetStdHandle@4=__imp__GetStdHandle \
