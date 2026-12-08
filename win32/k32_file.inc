@@ -243,7 +243,7 @@ EXPORT BOOL AreFileApisANSI(void) { return 1; }
 EXPORT DWORD GetFileAttributesW(const WCHAR *name) {
     char lp[96]; dirent_t d;
     if (wpath_to_lumen(name, lp)) return INVALID_FILE_ATTRIBUTES_;
-    if (lstat_(lp, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_FILE_ATTRIBUTES_; }
+    if (lstat_(lp, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; miss_w("GetFileAttributesW", name); return INVALID_FILE_ATTRIBUTES_; }
     return d.type == 2 ? 0x10u : 0x80u;                                       /* FILE_ATTRIBUTE_DIRECTORY / _NORMAL */
 }
 EXPORT BOOL CreateDirectoryW(const WCHAR *name, void *sa) {

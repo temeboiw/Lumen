@@ -151,6 +151,17 @@ for f in extras/*; do
   fi
 done
 
+# directories in extras/ (e.g. extras/NVI2/) are copied to \\Windows\\System32\\<dir> and every file inside is preloaded too
+if [ -d extras ]; then
+  find extras -mindepth 2 -type f 2>/dev/null | sort | while IFS= read -r f; do
+    rel=${f#extras/}
+    bp="\\Windows\\System32\\$(printf '%s' "$rel" | tr '/' '\\')"
+    [ ${#bp} -gt 90 ] && echo "WARNING: $bp is longer than 90 characters; Lumen paths are limited to 95"
+    sz=$(wc -c < "$f"); [ "$sz" -gt 8388608 ] && echo "WARNING: $f is $sz bytes; Lumen keeps at most 8388608 bytes per file"
+    printf '%s\n' "$bp" >> $B/config/bootfiles.txt
+  done
+fi
+
 # 5. boot volume image + ISO
 echo "== [5/5] boot volume + ISO"
 sh tools/mkiso.sh

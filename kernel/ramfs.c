@@ -2,7 +2,7 @@
  * preloaded (config\bootfiles.txt), so the tree looks like C:\Windows\System32\... Names are case-insensitive. */
 #include "kernel.h"
 
-#define RF_MAX 128
+#define RF_MAX 192
 #define RF_PAGES 2048                       /* 8 MiB per file (was 1 MiB: larger boot files were silently cut) */
 typedef struct { char path[96]; int type; uint64_t size; uint64_t pages[RF_PAGES]; } rnode_t;
 static rnode_t nodes[RF_MAX];

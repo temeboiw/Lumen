@@ -85,9 +85,16 @@ static DWORD *last_error_slot(void) {
     DWORD tid = (DWORD)sc(SYS_GETTID, 0, 0, 0);
     return &last_error_values[tid & (K32_THREAD_SLOTS - 1)];
 }
-#define g_last_error (*last_error_slot())
-EXPORT DWORD GetLastError(void) { return g_last_error; }
-EXPORT void SetLastError(DWORD e) { g_last_error = e; }
+/* LUMEN_DIAG_MARK: remember which API last touched the error slot, so a C++ throw can say what failed just before it. */
+static const char *k32_err_ring[12];
+static DWORD k32_err_pos;
+static DWORD *last_error_slot_tr(const char *fn) {
+    if (!k32_err_pos || k32_err_ring[(k32_err_pos - 1) % 12] != fn) k32_err_ring[k32_err_pos++ % 12] = fn;
+    return last_error_slot();
+}
+#define g_last_error (*last_error_slot_tr(__func__))
+EXPORT DWORD GetLastError(void) { return *last_error_slot(); }
+EXPORT void SetLastError(DWORD e) { *last_error_slot() = e; }
 
 #define HANDLE_STDIN  ((HANDLE)(uintptr_t)3)
 #define HANDLE_STDOUT ((HANDLE)(uintptr_t)7)
@@ -118,6 +125,24 @@ static long out_bytes(const char *p, DWORD n) {
 static void say(const char *s) { out_bytes(s, (DWORD)k_strlen(s)); }
 static void say_hex(DWORD v) { char b[11] = "0x00000000"; for (int i = 0; i < 8; i++) b[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15]; out_bytes(b, 10); }
 
+#if defined(__i386__)
+static void miss_w(const char *what, const WCHAR *w) {
+    say("MISS: "); say(what); say(" ");
+    if (!w) { say("(null)\n"); return; }
+    for (int i = 0; w[i] && i < 200; i++) { char c = (w[i] < 127 && w[i] >= 32) ? (char)w[i] : '?'; out_bytes(&c, 1); }
+    say("\n");
+}
+static void miss_a(const char *what, const char *s) {
+    say("MISS: "); say(what); say(" ");
+    if (!s) { say("(null)\n"); return; }
+    if ((uintptr_t)s < 0x10000u) { say("ordinal "); say_hex((DWORD)(uintptr_t)s); say("\n"); return; }
+    for (int i = 0; s[i] && i < 200; i++) out_bytes(&s[i], 1);
+    say("\n");
+}
+#else
+#define miss_w(a,b) ((void)0)
+#define miss_a(a,b) ((void)0)
+#endif
 EXPORT __attribute__((noreturn)) void ExitProcess(DWORD code) {
 #if defined(__i386__)
     say("WOWEXIT: ExitProcess code="); say_hex(code);
@@ -921,7 +946,7 @@ static HANDLE module_by_name(const WCHAR *n) {
         }
         memcpy(&node,(const void *)(uintptr_t)node,4);
     }
-    g_last_error=ERROR_MOD_NOT_FOUND;return 0;
+    g_last_error=ERROR_MOD_NOT_FOUND;miss_w("module", n);return 0;
 }
 #else
 static HANDLE module_by_name(const WCHAR *n) {
@@ -1010,7 +1035,7 @@ EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
     if (mod != (HANDLE)EXE_BASE && mod != (HANDLE)SELF_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
 #endif    /* never walk an arbitrary pointer */
     void *p = name ? pe_export((uintptr_t)mod, name) : 0;
-    if (!p) g_last_error = ERROR_PROC_NOT_FOUND;
+    if (!p) { g_last_error = ERROR_PROC_NOT_FOUND; miss_a("GetProcAddress", name); }
     return p;
 }
 EXPORT HANDLE LoadLibraryW(const WCHAR *name) { return module_by_name(name); }
@@ -1116,6 +1141,69 @@ static int x86_is_cpp_handler(DWORD handler) {
     int plain=h[0]==0xB8 && h[5]==0xE9;
     return (gs8 || gs32) ? 1 : (plain ? 2 : 0);
 }
+static int x86_rd_ok(DWORD p,DWORD n,DWORD lim,DWORD base) {
+    if(p+n<p) return 0;
+    if(p>=0x10000u && p+n<=0x70000000u) return 1;
+    return p>=lim && p+n<=base;
+}
+static DWORD x86_rd(DWORD p) { return *(volatile DWORD *)(uintptr_t)p; }
+static void x86_say_str(DWORD p,DWORD max,DWORD lim,DWORD base) {
+    char b[2];
+    for(DWORD i=0;i<max && x86_rd_ok(p+i,1,lim,base);i++){
+        BYTE c=*(volatile BYTE *)(uintptr_t)(p+i);
+        if(c<32||c>126) break;
+        b[0]=(char)c; out_bytes(b,1);
+    }
+}
+static void x86_dump_cpp_throw(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
+    DWORD lim=x86_fs_dword(8),base=x86_fs_dword(4);
+    DWORD obj=(DWORD)rec->information[1],ti=(DWORD)rec->information[2];
+    say("CXXTHROW: object=");say_hex(obj);say(" throwinfo=");say_hex(ti);say("\n");
+    if(x86_rd_ok(ti,16,lim,base)){
+        DWORD cta=x86_rd(ti+12);
+        if(x86_rd_ok(cta,4,lim,base)){
+            DWORD n=x86_rd(cta); if(n>8)n=8;
+            for(DWORD i=0;i<n && x86_rd_ok(cta+4+4*i,4,lim,base);i++){
+                DWORD ct=x86_rd(cta+4+4*i);
+                if(!x86_rd_ok(ct,8,lim,base)) break;
+                DWORD td=x86_rd(ct+4);
+                say("CXXTHROW: type[");say_hex(i);say("]=");
+                if(x86_rd_ok(td,8,lim,base)) x86_say_str(td+8,120,lim,base);
+                say("\n");
+            }
+        }
+    }
+    if(x86_rd_ok(obj,64,lim,base)){
+        say("CXXTHROW: obj dwords:");
+        for(DWORD i=0;i<16;i++){say(" ");say_hex(x86_rd(obj+4*i));}
+        say("\n");
+        for(DWORD i=1;i<6;i++){
+            DWORD p=x86_rd(obj+4*i);
+            if(x86_rd_ok(p,4,lim,base)){
+                BYTE c=*(volatile BYTE *)(uintptr_t)p;
+                if(c>=32&&c<=126){
+                    say("CXXTHROW: obj+");say_hex(4*i);say(" -> \"");x86_say_str(p,200,lim,base);say("\"\n");
+                }
+            }
+        }
+    }
+    say("CXXTHROW: stack:");say(" ");say_hex(ctx->eip);
+    DWORD ebp=ctx->ebp,last=0;
+    for(DWORD d=0;d<14;d++){
+        if((ebp&3u)||ebp<lim||ebp+8u>base||ebp<=last) break;
+        say(" ");say_hex(x86_rd(ebp+4u));
+        last=ebp; ebp=x86_rd(ebp);
+    }
+    say("\n");
+    say("CXXTHROW: recent APIs touching last-error (oldest first):");
+    for(DWORD i=0;i<12;i++){
+        DWORD idx=k32_err_pos>=12?(k32_err_pos+i)%12:i;
+        if(k32_err_pos<12 && i>=k32_err_pos) break;
+        const char *fn=k32_err_ring[idx];
+        if(fn){say(" ");say(fn);}
+    }
+    say(" lasterr=");say_hex(*last_error_slot());say("\n");
+}
 static int x86_dispatch_exception(LUMEN_EXCEPTION_RECORD *rec,LUMEN_X86_CONTEXT *ctx) {
     DWORD frame=x86_fs_dword(0),limit=x86_fs_dword(8),base=x86_fs_dword(4),last=0,nested_frame=0;
     say("SEH: dispatch code=");say_hex(rec->code);
@@ -1188,6 +1276,7 @@ EXPORT void RaiseException(DWORD code, DWORD flags, DWORD nargs, const uintptr_t
     for (DWORD i=0;i<nargs;i++) rec.information[i]=args?args[i]:0;
     x86_capture_context(&ctx);
     pointers.record=&rec; pointers.context=&ctx;
+    if (code==0xE06D7363u && nargs>=3 && rec.information[0]==0x19930520u) x86_dump_cpp_throw(&rec,&ctx);
     if (x86_dispatch_exception(&rec,&ctx)) {
         say("SEH: handler requested continuation\n");
         return;

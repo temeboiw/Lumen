@@ -150,6 +150,39 @@ void isr_handler(regs_t *r) {
                     memcpy(&word, P2V(fpa), 4);
                     kprintf(" [%lx]=%08x", va, word);
                 }
+                {
+                    /* Decode the CALL that was just executed: [esp] is its return address. */
+                    uint32_t ret = 0;
+                    uint64_t rpa = vmm_virt_to_phys(current->cr3, (uint32_t)r->rsp);
+                    if (rpa) memcpy(&ret, P2V(rpa), 4);
+                    kprintf("\n  CALLSITE ret=%08x bytes-before:", ret);
+                    uint8_t cb[16]; int have = 0;
+                    for (int i = 0; i < 16; i++) {
+                        uint64_t bpa = ret ? vmm_virt_to_phys(current->cr3, (uint64_t)ret - 16 + i) : 0;
+                        if (!bpa) { cb[i] = 0; kprintf(" ??"); continue; }
+                        cb[i] = *(const uint8_t *)P2V(bpa); have = 1;
+                        kprintf(" %02x", cb[i]);
+                    }
+                    if (have) {
+                        uint32_t slot = 0; int kind = 0;
+                        if (cb[10] == 0xFF && cb[11] == 0x15) { memcpy(&slot, cb + 12, 4); kind = 1; }              /* call [abs32] (IAT / global fn ptr) */
+                        else if (cb[14] == 0xFF && cb[15] >= 0xD0 && cb[15] <= 0xD7) kind = 2;                      /* call reg */
+                        else if (cb[13] == 0xFF && (cb[14] & 0xF8) == 0x50) {                                       /* call [reg+disp8] */
+                            const uint64_t rv[] = { r->rax, r->rcx, r->rdx, r->rbx, 0, r->rbp, r->rsi, r->rdi };
+                            slot = (uint32_t)rv[cb[14] & 7] + (int32_t)(int8_t)cb[15]; kind = 3;
+                        } else if (cb[10] == 0xFF && (cb[11] & 0xF8) == 0x90) {                                     /* call [reg+disp32] */
+                            const uint64_t rv[] = { r->rax, r->rcx, r->rdx, r->rbx, 0, r->rbp, r->rsi, r->rdi };
+                            int32_t d32; memcpy(&d32, cb + 12, 4);
+                            slot = (uint32_t)rv[cb[11] & 7] + d32; kind = 3;
+                        }
+                        if (kind == 1 || kind == 3) {
+                            uint32_t val = 0xDEADBEEF;
+                            uint64_t spa = vmm_virt_to_phys(current->cr3, slot);
+                            if (spa) memcpy(&val, P2V(spa), 4);
+                            kprintf("\n  CALLSITE target-slot=%08x value=%08x kind=%d", slot, val, kind);
+                        } else kprintf("\n  CALLSITE kind=%d (reg call or unrecognised; use the bytes above)", kind);
+                    }
+                }
                 kprintf("\n  INDIRECT:");
                 const uint64_t regs[] = { r->rax, r->rcx, r->rdx, r->rsi, r->rdi };
                 const char *names[] = { "RAX", "RCX", "RDX", "RSI", "RDI" };

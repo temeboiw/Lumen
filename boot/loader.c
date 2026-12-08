@@ -184,7 +184,7 @@ static int next_line(const char **p, char *out, int max) {
         if (out[0] != '#' && out[0]) return 1;
     }
 }
-static char listbuf[4096];
+static char listbuf[8192];
 static uint64_t load_list(EFI_FILE_PROTOCOL *root, const char *path) {
     uint64_t ph, sz, pg;
     read_file(root, path, &ph, &sz, &pg);
@@ -278,11 +278,11 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
 
     /* ---- files preloaded into the RAM disk (config\bootfiles.txt) ---- */
     load_list(root, "\\Windows\\System32\\config\\bootfiles.txt");
-    BootFile *bf = (BootFile *)alloc_pages(2);
+    BootFile *bf = (BootFile *)alloc_pages(5);
     uint64_t nfiles = 0;
     {
         const char *p = listbuf; char line[96];
-        while (next_line(&p, line, sizeof line) && nfiles < 64) {
+        while (next_line(&p, line, sizeof line) && nfiles < 160) {
             uint64_t ph, sz, pg;
             read_file(root, line, &ph, &sz, &pg);
             size_t o = 0; if (line[0] != '\\' && line[0] != '/') bf[nfiles].path[o++] = '/';

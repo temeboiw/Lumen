@@ -10,7 +10,9 @@ check_iso_tools
 rm -rf iso && mkdir -p iso/EFI
 IMG=$B/efiboot.img
 rm -f $IMG
-dd if=/dev/zero of=$IMG bs=1048576 count=16 2>/dev/null
+EXTRA_KB=$(du -sk extras 2>/dev/null | cut -f1); [ -n "$EXTRA_KB" ] || EXTRA_KB=0
+IMG_MB=$(( 16 + EXTRA_KB / 512 + 8 ))              # room for everything in extras/ (twice: ESP copy + slack)
+dd if=/dev/zero of=$IMG bs=1048576 count=$IMG_MB 2>/dev/null
 mformat -i $IMG -v LUMENESP ::
 for d in EFI EFI/BOOT EFI/LUMEN Windows Windows/System32 Windows/System32/drivers Windows/System32/config Windows/SysWOW64; do mmd -i $IMG ::/$d; done
 mc() { mcopy -i $IMG "$@" </dev/null; }      # stdin closed: mtools can never block on an overwrite prompt
@@ -26,6 +28,7 @@ mc $B/syswow/ntdll.dll $B/syswow/kernel32.dll $B/syswow/advapi32.dll $B/syswow/o
 mc user/readme.txt ::/readme.txt
 for f in extras/*; do
   if [ -f "$f" ]; then mc "$f" $S/; fi
+  if [ -d "$f" ]; then mc -s "$f" $S/; fi
 done
 cp $IMG iso/EFI/efiboot.img
 if ! $XORRISO -as mkisofs -R -J -V LUMEN_OS \
