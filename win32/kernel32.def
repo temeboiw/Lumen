@@ -55,6 +55,8 @@ EXPORTS
     GetModuleFileNameA
     GetModuleFileNameW
     GetModuleHandleA
+    GetModuleHandleExA
+    GetNativeSystemInfo
     GetModuleHandleExW
     GetModuleHandleW
     GetOEMCP
@@ -87,10 +89,14 @@ EXPORTS
     InterlockedPushEntrySList
     IsDebuggerPresent
     IsProcessorFeaturePresent
+    IsWow64Process
+    IsWow64Process2
     IsValidCodePage
     LCMapStringW
     LeaveCriticalSection
+    LoadLibraryExA
     LoadLibraryExW
+    LoadLibraryA
     LoadLibraryW
     LoadResource
     LocalAlloc
@@ -131,6 +137,8 @@ EXPORTS
     VerSetConditionMask
     VerifyVersionInfoW
     VirtualAlloc
+    Wow64DisableWow64FsRedirection
+    Wow64RevertWow64FsRedirection
     VirtualFree
     VirtualProtect
     WaitForSingleObject

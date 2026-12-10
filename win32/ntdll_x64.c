@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stddef.h>
+#include "../include/abi.h"
 
 typedef uint8_t U8;
 typedef uint16_t U16;
@@ -261,3 +262,8 @@ __declspec(dllexport) __attribute__((naked)) void RtlCaptureContext(X64_CONTEXT 
       "movw %ss,%ax; movw %ax,0x42(%rcx)\n"
       "ret\n");
 }
+
+/* run-time loader entry points (LdrLoadDll & co) */
+#define LDRNT_EXPORT __declspec(dllexport)
+#include "ldr_user.inc"
+#include "ldr_nt.inc"

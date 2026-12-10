@@ -563,6 +563,12 @@ static int pe_map_user(uint64_t cr3, const uint8_t *img, uint64_t fsz, uint64_t 
     return pe_resolve_imports(cr3, img, fsz, 0);
 }
 
+int ProcStaticDll64(int index, const char **name, uint64_t *base) {
+    if (index < 0 || index >= ldr_n) return 0;
+    *name = ldr_dll[index].name; *base = ldr_dll[index].base;
+    return 1;
+}
+
 static const char *base_name(const char *p) { const char *b = p; for (; *p; p++) if (*p == '/' || *p == '\\') b = p + 1; return b; }
 
 int proc_spawn(const char *cmdline, int parent) {
@@ -651,6 +657,11 @@ int proc_spawn(const char *cmdline, int parent) {
     memset(p, 0, sizeof *p);
     p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64; p->wow64_peb = wow_peb; p->wow64_teb = wow_teb;
     if (is_wow64) Wow64CaptureTls(p);
+    {   /* run-time loader bookkeeping: EXE + the DLLs bound at creation */
+        uint64_t exe_base = 0;
+        if (!is_wow64) { const IMAGE_NT_HEADERS64 *xnt = (const IMAGE_NT_HEADERS64 *)(spawn_buf + ((const IMAGE_DOS_HEADER *)spawn_buf)->e_lfanew); exe_base = xnt->OptionalHeader.ImageBase; }
+        LdrInitProcess(p, is_wow64, exe_base, base_name(path));
+    }
     const char *bn = base_name(path);
     size_t nl = strlen(bn); if (nl > 31) nl = 31;
     memcpy(p->name, bn, nl);

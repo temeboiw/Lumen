@@ -5,7 +5,7 @@
  * implemented in this module. Remaining unsupported Win32 APIs fail explicitly at their call sites.
  *   - GetVersionExW reports Windows 10.0 build 19045 (what installers expect); Lumen is not Windows
  *   - HeapFree/VirtualFree release nothing (bump arena); VirtualProtect refuses to make memory executable
- *   - LoadLibrary only "finds" kernel32.dll (already loaded); there is no run-time loader yet
+ *   - LoadLibrary/GetProcAddress/FreeLibrary use the kernel run-time loader (SYS_LDR_*, see ldr_user.inc); DllMain runs here
  *   - x86 synchronous SEH walks the TEB registration chain; hardware fault dispatch and x64 SEH remain separate work */
 #include <stdint.h>
 #include <stddef.h>
@@ -910,144 +910,134 @@ static int wide_eq_ascii_nocase(const WCHAR *w, const char *a) {
     for (; *a; a++, w++) { WCHAR c = *w; if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + 32); if (c != (WCHAR)*a) return 0; }
     return *w == 0;
 }
-#if defined(__i386__)
-static int wow_module_valid(uint32_t wanted, uint32_t *image_base) {
-    uint32_t peb=wow_peb(), ldr=0, head, node;
-    if(!peb) return 0;
-    memcpy(&ldr,(const void *)(uintptr_t)(peb+0x0C),4);
-    if(!ldr) return 0;
-    head=ldr+0x0C; memcpy(&node,(const void *)(uintptr_t)head,4);
-    for(uint32_t guard=0;node && node!=head && guard<32;guard++){
-        uint32_t base=0; memcpy(&base,(const void *)(uintptr_t)(node+0x18),4);
-        if(base==wanted){if(image_base)*image_base=base;return 1;}
-        memcpy(&node,(const void *)(uintptr_t)node,4);
+#include "ldr_user.inc"
+static int k32_w2a(const WCHAR *w, char *out, SIZE_T cap) {
+    SIZE_T i = 0;
+    for (; w[i]; i++) { if (i + 1 >= cap || w[i] > 0x7F) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; } out[i] = (char)w[i]; }
+    out[i] = 0; return 1;
+}
+static HANDLE k32_module_a(const char *name) {
+    long long r = ldru_sc(SYS_LDR_QUERY, 0, (long long)(uintptr_t)name, 0, 0);
+    if (r <= 0) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+    return (HANDLE)(uintptr_t)r;
+}
+EXPORT HANDLE GetModuleHandleW(const WCHAR *name) {
+    char a[128];
+    if (!name) return k32_module_a(0);
+    return k32_w2a(name, a, sizeof a) ? k32_module_a(a) : 0;
+}
+EXPORT HANDLE GetModuleHandleA(const char *name) { return name ? k32_module_a(name) : k32_module_a(0); }
+static BOOL k32_module_ex(DWORD flags, HANDLE found, const char *name, HANDLE *out) {
+    if (!found) return 0;
+    if (!(flags & 1) && name) ldru_sc(SYS_LDR_LOAD, (long long)(uintptr_t)name, LDR_F_NOLOAD, 0, 0);   /* add a reference unless UNCHANGED_REFCOUNT */
+    *out = found; return 1;
+}
+EXPORT BOOL GetModuleHandleExA(DWORD flags, const char *name, HANDLE *out) {
+    if (!out) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    *out = 0;
+    if (flags & 4) {
+        long long r = ldru_sc(SYS_LDR_QUERY, 1, (long long)(uintptr_t)name, 0, 0);
+        if (r <= 0) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+        *out = (HANDLE)(uintptr_t)r; return 1;
     }
-    return 0;
-}
-static HANDLE module_by_name(const WCHAR *n) {
-    uint32_t peb=wow_peb(), ldr=0, head, node, exe=0;
-    if(!peb)return 0;
-    if(!n){memcpy(&exe,(const void *)(uintptr_t)(peb+8),4);return (HANDLE)(uintptr_t)exe;}
-    memcpy(&ldr,(const void *)(uintptr_t)(peb+0x0C),4);
-    if(!ldr)return 0; head=ldr+0x0C; memcpy(&node,(const void *)(uintptr_t)head,4);
-    for(uint32_t guard=0;node && node!=head && guard<32;guard++){
-        uint32_t base=0, nameptr=0; uint16_t nlen=0;
-        memcpy(&base,(const void *)(uintptr_t)(node+0x18),4);
-        memcpy(&nlen,(const void *)(uintptr_t)(node+0x2C),2);
-        memcpy(&nameptr,(const void *)(uintptr_t)(node+0x30),4);
-        if(nameptr && nlen>=2 && nlen<128){
-            WCHAR tmp[64]; uint32_t chars=nlen/2; if(chars>63)chars=63;
-            memcpy(tmp,(const void *)(uintptr_t)nameptr,chars*2);tmp[chars]=0;
-            const WCHAR *query=n; for(const WCHAR *q=n;*q;q++)if(*q=='\\'||*q=='/')query=q+1;
-            uint32_t qchars=0;while(query[qchars]&&qchars<63)qchars++;
-            int eq=(qchars==chars);
-            for(uint32_t i=0;eq&&i<chars;i++){WCHAR x=tmp[i],y=query[i];if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)eq=0;}
-            if(eq && query[chars]==0)return (HANDLE)(uintptr_t)base;
-        }
-        memcpy(&node,(const void *)(uintptr_t)node,4);
-    }
-    g_last_error=ERROR_MOD_NOT_FOUND;miss_w("module", n);return 0;
-}
-#else
-static HANDLE module_by_name(const WCHAR *n) {
-    if (!n) return (HANDLE)EXE_BASE;
-    if (wide_eq_ascii_nocase(n, "kernel32.dll") || wide_eq_ascii_nocase(n, "kernel32")) return (HANDLE)SELF_BASE;
-    g_last_error = ERROR_MOD_NOT_FOUND;
-    return 0;
-}
-#endif
-EXPORT HANDLE GetModuleHandleW(const WCHAR *name) { return module_by_name(name); }
-EXPORT HANDLE GetModuleHandleA(const char *name) {
-    WCHAR w[64]; SIZE_T i;
-    if (!name) return module_by_name(0);
-    for (i = 0; name[i] && i < 63; i++) w[i] = (BYTE)name[i];
-    w[i] = 0;
-    return module_by_name(w);
+    return k32_module_ex(flags, name ? k32_module_a(name) : k32_module_a(0), name, out);
 }
 EXPORT BOOL GetModuleHandleExW(DWORD flags, const WCHAR *name, HANDLE *out) {
+    char a[128];
     if (!out) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-#if defined(__i386__)
-    if (flags & 4) {
-        uint32_t peb=wow_peb(),ldr=0,head,node; uintptr_t a=(uintptr_t)name;
-        if(!peb){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
-        memcpy(&ldr,(const void *)(uintptr_t)(peb+0x0C),4); if(!ldr){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
-        head=ldr+0x0C;memcpy(&node,(const void *)(uintptr_t)head,4);
-        for(uint32_t guard=0;node&&node!=head&&guard<32;guard++){
-            uint32_t base=0,size=0;memcpy(&base,(const void *)(uintptr_t)(node+0x18),4);
-            memcpy(&size,(const void *)(uintptr_t)(node+0x20),4);
-            if(a>=base&&a<(uintptr_t)base+size){*out=(HANDLE)(uintptr_t)base;return 1;}
-            memcpy(&node,(const void *)(uintptr_t)node,4);
-        }
-        g_last_error=ERROR_MOD_NOT_FOUND;return 0;
-    }
-#else
-    if (flags & 4) { uintptr_t a = (uintptr_t)name; *out = (HANDLE)((a >= SELF_BASE && a < SELF_BASE + 0x100000) ? SELF_BASE : EXE_BASE); return 1; }
-#endif
-    HANDLE h = module_by_name(name);
-    *out = h;
-    return h != 0;
+    *out = 0;
+    if (flags & 4) return GetModuleHandleExA(flags, (const char *)name, out);
+    if (!name) return k32_module_ex(flags, k32_module_a(0), 0, out);
+    if (!k32_w2a(name, a, sizeof a)) return 0;
+    return k32_module_ex(flags, k32_module_a(a), a, out);
 }
-#if !defined(__i386__)
-static const char exe_path[] = "C:\\lumen\\program.exe";
-#endif
-#if defined(__i386__)
-static const WCHAR *wow_image_path(void) { return wow_unicode_buffer(0x38); }
-#endif
+static DWORD k32_module_path(HANDLE mod, char *tmp, DWORD cap) {
+    long long r = ldru_sc(SYS_LDR_QUERY, 2, (long long)(uintptr_t)(mod ? mod : k32_module_a(0)), (long long)(uintptr_t)tmp, cap);
+    if (r <= 0) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+    return (DWORD)r;
+}
 EXPORT DWORD GetModuleFileNameA(HANDLE mod, char *buf, DWORD size) {
-#if defined(__i386__)
-    if(mod && !wow_module_valid((uint32_t)(uintptr_t)mod,0)){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
-    const WCHAR *wp=wow_image_path(); if(!wp){g_last_error=ERROR_INVALID_PARAMETER;return 0;}
-    WCHAR tmp[512]; DWORD n16=0; while(wp[n16]&&n16<511){tmp[n16]=wp[n16];n16++;} tmp[n16]=0;
-    DWORD n=(DWORD)WideCharToMultiByte(65001,0,tmp,-1,0,0,0,0)-1;
-    if(!buf||!size){g_last_error=ERROR_INSUFFICIENT_BUFFER;return 0;}
-    if(size<=n){WideCharToMultiByte(65001,0,tmp,-1,buf,(int)size,0,0);g_last_error=ERROR_INSUFFICIENT_BUFFER;return size;}
-    return (DWORD)WideCharToMultiByte(65001,0,tmp,-1,buf,(int)size,0,0)-1;
-#else
-    if (mod && mod != (HANDLE)EXE_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
-    DWORD n = (DWORD)sizeof exe_path - 1;
-    if (!buf || size == 0) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
-    if (size <= n) { memcpy(buf, exe_path, size); buf[size - 1] = 0; g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
-    memcpy(buf, exe_path, n + 1);
+    char tmp[128];
+    if (!buf || !size) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    DWORD n = k32_module_path(mod, tmp, sizeof tmp);
+    if (!n) return 0;
+    if (size <= n) { memcpy(buf, tmp, size); buf[size - 1] = 0; g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
+    memcpy(buf, tmp, n + 1);
     return n;
-#endif
 }
 EXPORT DWORD GetModuleFileNameW(HANDLE mod, WCHAR *buf, DWORD size) {
-#if defined(__i386__)
-    if(mod && !wow_module_valid((uint32_t)(uintptr_t)mod,0)){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
-    const WCHAR *wp=wow_image_path(); if(!wp||!buf||!size){g_last_error=ERROR_INVALID_PARAMETER;return 0;}
-    DWORD n=0;while(wp[n]&&n<4095)n++;DWORD take=n<size-1?n:size-1;memcpy(buf,wp,take*2);buf[take]=0;
-    if(take<n)g_last_error=ERROR_INSUFFICIENT_BUFFER;return take;
-#else
-    if (mod && mod != (HANDLE)EXE_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
-    DWORD n = (DWORD)sizeof exe_path - 1;
-    if (!buf || size == 0) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    char tmp[128];
+    if (!buf || !size) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    DWORD n = k32_module_path(mod, tmp, sizeof tmp);
+    if (!n) return 0;
     DWORD lim = size <= n ? size - 1 : n;
-    for (DWORD i = 0; i < lim; i++) buf[i] = (BYTE)exe_path[i];
+    for (DWORD i = 0; i < lim; i++) buf[i] = (BYTE)tmp[i];
     buf[lim] = 0;
     if (size <= n) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return size; }
     return n;
-#endif
 }
 EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
-#if defined(__i386__)
-    if(!mod || !wow_module_valid((uint32_t)(uintptr_t)mod,0)){g_last_error=ERROR_MOD_NOT_FOUND;return 0;}
-#else
-    if (mod != (HANDLE)EXE_BASE && mod != (HANDLE)SELF_BASE) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
-#endif    /* never walk an arbitrary pointer */
-    void *p = name ? pe_export((uintptr_t)mod, name) : 0;
-    if (!p) { g_last_error = ERROR_PROC_NOT_FOUND; miss_a("GetProcAddress", name); }
+    uint32_t err = 0;
+    if (!mod || !name) { g_last_error = mod ? ERROR_INVALID_PARAMETER : ERROR_MOD_NOT_FOUND; return 0; }
+    void *p = ldru_proc((uintptr_t)mod, name, &err);
+    if (!p) g_last_error = err;
     return p;
 }
-EXPORT HANDLE LoadLibraryW(const WCHAR *name) { return module_by_name(name); }
-EXPORT HANDLE LoadLibraryExW(const WCHAR *name, HANDLE file, DWORD flags) { (void)file; (void)flags; return module_by_name(name); }
-EXPORT BOOL FreeLibrary(HANDLE mod) {
-#if defined(__i386__)
-    if(wow_module_valid((uint32_t)(uintptr_t)mod,0))return 1;
-#else
-    if (mod == (HANDLE)EXE_BASE || mod == (HANDLE)SELF_BASE) return 1;
-#endif
-    g_last_error = ERROR_INVALID_HANDLE; return 0;
+static HANDLE k32_load_a(const char *name, DWORD flags) {
+    uint32_t err = 0, lf = 0;
+    if (!name || !*name) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (flags & (0x1u | 0x2u | 0x10u | 0x20u)) lf |= LDR_F_IMAGEONLY;      /* DONT_RESOLVE_DLL_REFERENCES, *_AS_DATAFILE, *_AS_IMAGE_RESOURCE */
+    uintptr_t b = ldru_load(name, lf, &err);
+    if (!b) g_last_error = err;
+    return (HANDLE)b;
 }
+EXPORT HANDLE LoadLibraryA(const char *name) { return k32_load_a(name, 0); }
+EXPORT HANDLE LoadLibraryExA(const char *name, HANDLE file, DWORD flags) { (void)file; return k32_load_a(name, flags); }
+EXPORT HANDLE LoadLibraryW(const WCHAR *name) {
+    char a[128];
+    if (!name) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    return k32_w2a(name, a, sizeof a) ? k32_load_a(a, 0) : 0;
+}
+EXPORT HANDLE LoadLibraryExW(const WCHAR *name, HANDLE file, DWORD flags) {
+    char a[128]; (void)file;
+    if (!name) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    return k32_w2a(name, a, sizeof a) ? k32_load_a(a, flags) : 0;
+}
+EXPORT BOOL FreeLibrary(HANDLE mod) {
+    if (!mod || !ldru_free((uintptr_t)mod)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    return 1;
+}
+
+/* ---- WOW64 identification (installers probe these with GetProcAddress) ---- */
+EXPORT void GetNativeSystemInfo(SYSINFO *si) {
+    GetSystemInfo(si);
+    si->arch = 9; si->type = 8664;
+#if defined(__i386__)
+    si->max_addr = 0x7FFEFFFFu;
+#endif
+}
+EXPORT BOOL IsWow64Process(HANDLE process, BOOL *wow64) {
+    if (!wow64 || process != PSEUDO_PROCESS) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+#if defined(__i386__)
+    *wow64 = 1;
+#else
+    *wow64 = 0;
+#endif
+    return 1;
+}
+EXPORT BOOL IsWow64Process2(HANDLE process, WORD *process_machine, WORD *native_machine) {
+    if (!process_machine || !native_machine || process != PSEUDO_PROCESS) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+#if defined(__i386__)
+    *process_machine = 0x014C;                  /* IMAGE_FILE_MACHINE_I386 */
+#else
+    *process_machine = 0;                       /* IMAGE_FILE_MACHINE_UNKNOWN: not running under WOW64 */
+#endif
+    *native_machine = 0x8664;                   /* IMAGE_FILE_MACHINE_AMD64 */
+    return 1;
+}
+/* Lumen has no file-system redirection layer: SysWOW64 is addressed explicitly by the loader. */
+EXPORT BOOL Wow64DisableWow64FsRedirection(LPVOID *old) { if (old) *old = 0; return 1; }
+EXPORT BOOL Wow64RevertWow64FsRedirection(LPVOID old) { (void)old; return 1; }
 
 /* ---- x86 structured exception handling ----
  * The PE32 TEB begins with the NT_TIB.ExceptionList pointer. Frames are the

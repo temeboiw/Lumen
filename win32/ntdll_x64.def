@@ -5,3 +5,7 @@ EXPORTS
     RtlDeleteFunctionTable
     RtlLookupFunctionEntry
     RtlVirtualUnwind
+    LdrGetDllHandle
+    LdrGetProcedureAddress
+    LdrLoadDll
+    LdrUnloadDll

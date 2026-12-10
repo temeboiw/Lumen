@@ -14,8 +14,20 @@ enum {
     SYS_GETTIME,
     SYS_SBRK, SYS_MOUSE, SYS_OPEN, SYS_READ, SYS_FWRITE, SYS_CLOSE, SYS_UNLINK, SYS_MKDIR,
     SYS_READDIR, SYS_STAT, SYS_PCIINFO, SYS_GFXINFO, SYS_GFXPRESENT, SYS_GFXMODE, SYS_SEEK,
-    SYS_THREAD_CREATE, SYS_THREAD_EXIT, SYS_GETTID, SYS_THREAD_WAIT, SYS_THREAD_CLOSE, SYS_THREAD_QUERY, SYS_COUNT
+    SYS_THREAD_CREATE, SYS_THREAD_EXIT, SYS_GETTID, SYS_THREAD_WAIT, SYS_THREAD_CLOSE, SYS_THREAD_QUERY,
+    SYS_LDR_LOAD, SYS_LDR_INIT, SYS_LDR_PROC, SYS_LDR_UNLOAD, SYS_LDR_QUERY, SYS_COUNT
 };
+
+/* ---- run-time loader (LoadLibrary): same numbers for x64 SYSCALL and x86 int 0x80 ----
+ * SYS_LDR_LOAD   a=ASCII name/path, b=LDR_F_*            -> module base, or -(Win32 error)
+ * SYS_LDR_INIT   a=ldrent_t[] out, b=max                 -> number of modules whose DllMain must run now (dependencies first)
+ * SYS_LDR_PROC   a=module base, b=name pointer or ordinal (<0x10000) -> address, or -(Win32 error)
+ * SYS_LDR_UNLOAD a=base, b=0 plan (ldrent_t[] out in c, max in d) / 1 release -> count / 0
+ * SYS_LDR_QUERY  a=0 name in b (0 = EXE) / 1 address in b / 2 path of base b into buffer c (size d) */
+#define LDR_F_NOLOAD    1u   /* only find an already loaded module (adds a reference) */
+#define LDR_F_IMAGEONLY 2u   /* map only: no imports, no DllMain (LOAD_LIBRARY_AS_DATAFILE / DONT_RESOLVE_DLL_REFERENCES) */
+typedef struct { uint32_t base_lo, base_hi, entry_lo, entry_hi; } ldrent_t;
+_Static_assert(sizeof(ldrent_t) == 16, "ldrent_t ABI");
 
 #define KEY_UP    256
 #define KEY_DOWN  257

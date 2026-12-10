@@ -157,6 +157,14 @@ void proc_reap_orphans(void);
 int  proc_count(void);
 int  proc_alive(int pid);
 const BootInfo *boot_info(void);
+/* run-time loader (kernel/ldr.c) */
+void LdrInitProcess(proc_t *p, int wow, uint64_t exe_base, const char *exe_name);
+int64_t LdrSysLoad(const char *name, uint32_t flags);
+int64_t LdrSysInit(uint64_t out, uint32_t max);
+int64_t LdrSysProc(uint64_t base, const char *name, uint32_t ord);
+int64_t LdrSysUnload(uint64_t base, uint32_t mode, uint64_t out, uint32_t max);
+int64_t LdrSysQuery(uint32_t mode, const char *name, uint64_t v, uint64_t buf, uint64_t cap);
+int ProcStaticDll64(int index, const char **name, uint64_t *base);   /* proc.c: DLLs bound at process creation */
 
 /* ---- file system: writable RAM disk populated from the boot volume ---- */
 void vfs_init_boot(const BootInfo *bi);

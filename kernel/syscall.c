@@ -186,6 +186,19 @@ void syscall_dispatch(regs_t *r) {
             if (DxgkRestoreBootMode() == DXGK_OK) ret = 0;
         }
         break; }
+    case SYS_LDR_LOAD: { char nm[128]; if (user_str(nm, a, sizeof nm)) break; ret = LdrSysLoad(nm, (uint32_t)b); break; }
+    case SYS_LDR_INIT: ret = LdrSysInit(a, (uint32_t)b); break;
+    case SYS_LDR_PROC:
+        if (b < 0x10000) ret = LdrSysProc(a, 0, (uint32_t)b);
+        else { char nm[128]; if (user_str(nm, b, sizeof nm)) break; ret = LdrSysProc(a, nm, 0); }
+        break;
+    case SYS_LDR_UNLOAD: ret = LdrSysUnload(a, (uint32_t)b, c, (uint32_t)d); break;
+    case SYS_LDR_QUERY:
+        if (a == 0) {
+            if (!b) ret = LdrSysQuery(0, 0, 0, 0, 0);
+            else { char nm[128]; if (user_str(nm, b, sizeof nm)) break; ret = LdrSysQuery(0, nm, 0, 0, 0); }
+        } else ret = LdrSysQuery((uint32_t)a, 0, b, c, d);
+        break;
     default: break;
     }
 done:

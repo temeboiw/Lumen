@@ -3,7 +3,7 @@ xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.
 Drive current: -outdev 'stdio:lumen.iso'
 Media current: stdio file, overwriteable
 Media status : is blank
-Media summary: 0 sessions, 0 data blocks, 0 data, 29.9g free
+Media summary: 0 sessions, 0 data blocks, 0 data, 22.5g free
 Added to ISO image: directory '/'='/root/lumen/iso'
 xorriso : UPDATE :       2 files added in 1 seconds
 xorriso : UPDATE :       2 files added in 1 seconds
@@ -12,7 +12,7 @@ xorriso : WARNING : EFI boot equipment is provided but no directory /EFI/BOOT
 xorriso : WARNING : will emerge in the ISO filesystem. A popular method to
 xorriso : WARNING : prepare a USB stick on MS-Windows relies on having in the
 xorriso : WARNING : ISO filesystem a copy of the EFI System Partition tree.
-xorriso : UPDATE :  22.58% done
+xorriso : UPDATE :  12.73% done
 ISO image produced: 81096 sectors
 Written to medium : 81096 sectors at LBA 0
 Writing to 'stdio:lumen.iso' completed successfully.

@@ -22,8 +22,10 @@ S=::/Windows/System32
 mc $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $S/
 mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $S/drivers/
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
-for e in smss cmd explorer systeminfo hello plasma stars lspci dxdiag w32hello w32crt w32fs w32res w32adv w32bad w32thread w32eh w64unwind; do mc $B/user/$e.exe $S/; done
+for e in smss cmd explorer systeminfo hello plasma stars lspci dxdiag w32hello w32crt w32fs w32res w32adv w32bad w32thread w32eh w32ldr w32ldr32 w64unwind; do mc $B/user/$e.exe $S/; done
 mc $B/win32/kernel32.dll $B/win32/ntdll.dll $B/win32/advapi32.dll $B/win32/ole32.dll $B/win32/oleaut32.dll $B/win32/user32.dll $S/
+mc $B/win32/w32ldrdll.dll $B/win32/w32ldrdll2.dll $B/win32/w32ldrdll3.dll $S/
+mc $B/syswow/w32ldrdll.dll $B/syswow/w32ldrdll2.dll $B/syswow/w32ldrdll3.dll ::/Windows/SysWOW64/
 mc $B/syswow/ntdll.dll $B/syswow/kernel32.dll $B/syswow/advapi32.dll $B/syswow/ole32.dll $B/syswow/oleaut32.dll $B/syswow/user32.dll ::/Windows/SysWOW64/
 mc user/readme.txt ::/readme.txt
 for f in extras/*; do

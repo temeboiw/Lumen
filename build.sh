@@ -88,6 +88,54 @@ $LLD_LINK /lib /machine:x64 /def:win32/oleaut32_ord.def /out:$B/win32/oleaut32_o
 $CLANG $UF -c user/w32adv.c -o $B/win32/w32adv.o
 $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w32adv.exe $B/win32/w32adv.o $B/win32/kernel32.lib $B/win32/advapi32.lib $B/win32/ole32.lib $B/win32/user32.lib $B/win32/oleaut32_ord.lib
 
+# 3e. run-time loader (LoadLibrary) self-test: w32ldr.exe + three test DLLs, for x64 and for I386 (SysWOW64)
+echo "== [3e] run-time loader tests"
+cat > $B/win32/w32ldrdll1.def <<'EOT'
+LIBRARY w32ldrdll.dll
+EXPORTS
+    W32LdrAdd
+    W32LdrAttaches
+    W32LdrFwd = kernel32.GetCurrentProcessId
+EOT
+cat > $B/win32/w32ldrdll2.def <<'EOT'
+LIBRARY w32ldrdll2.dll
+EXPORTS
+    W32LdrAdd3
+EOT
+cat > $B/win32/w32ldrdll3.def <<'EOT'
+LIBRARY w32ldrdll3.dll
+EXPORTS
+    DllMain
+EOT
+for v in 1:w32ldrdll 2:w32ldrdll2 3:w32ldrdll3; do
+  id=${v%%:*}; n=${v##*:}
+  $CLANG $UF -DDLL_ID=$id -c user/w32ldrdll.c -o $B/win32/$n.o
+  extra=""; [ "$id" = 2 ] && extra="$B/win32/w32ldrdll.lib"
+  $LLD_LINK /dll /entry:DllMain /nodefaultlib /subsystem:console /fixed:no /dynamicbase /base:0x180600000 /def:$B/win32/w32ldrdll$id.def /out:$B/win32/$n.dll /implib:$B/win32/$n.lib $B/win32/$n.o $B/win32/kernel32.lib $extra
+done
+$CLANG $UF -c user/w32ldr.c -o $B/win32/w32ldr.o
+$LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w32ldr.exe $B/win32/w32ldr.o $B/win32/kernel32.lib
+# I386 flavour. Stdcall imports of the undecorated import libraries are bound with /alternatename, like w32eh above.
+ALT=""; for f in GetStdHandle:4 WriteFile:20 ExitProcess:4 LoadLibraryA:4 GetProcAddress:8 FreeLibrary:4 GetModuleHandleA:4 GetModuleFileNameA:12 GetLastError:0 GetCurrentProcessId:0 W32LdrAdd:8; do
+  ALT="$ALT /alternatename:__imp__${f%%:*}@${f##*:}=__imp__${f%%:*}"
+done
+$LLD_LINK /lib /machine:x86 /def:$B/win32/w32ldrdll1.def /out:$B/syswow/w32ldrdll.lib >/dev/null
+$LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32_all.lib >/dev/null
+for v in 1:w32ldrdll 2:w32ldrdll2 3:w32ldrdll3; do
+  id=${v%%:*}; n=${v##*:}
+  $CLANG $WF -DDLL_ID=$id -c user/w32ldrdll.c -o $B/syswow/$n.o
+  extra=""; [ "$id" = 2 ] && extra="$B/syswow/w32ldrdll.lib"
+  $LLD_LINK /machine:x86 /dll /entry:DllMain@12 /nodefaultlib /subsystem:console /base:0x10000000 /kill-at $ALT /def:$B/win32/w32ldrdll$id.def /out:$B/syswow/$n.dll $B/syswow/$n.o $B/syswow/kernel32_all.lib $extra
+done
+# lld prefixes the forwarder of an I386 export with "_" ("_kernel32.X"); Windows tools do not. Patch the test DLL in place.
+python3 - $B/syswow/w32ldrdll.dll <<'EOT'
+import sys
+p=sys.argv[1]; d=open(p,"rb").read(); o=b"_kernel32.GetCurrentProcessId\0"
+open(p,"wb").write(d.replace(o,o[1:]+b"\0"))
+EOT
+$CLANG $WF -c user/w32ldr.c -o $B/syswow/w32ldr.o
+$LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x14000000 /fixed $ALT /out:$B/user/w32ldr32.exe $B/syswow/w32ldr.o $B/syswow/kernel32_all.lib
+
 # 4. boot configuration files
 echo "== [4/5] boot configuration"
 mkdir -p $B/config
@@ -140,6 +188,14 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\w32bad.exe
 \Windows\System32\w32thread.exe
 \Windows\System32\w32eh.exe
+\Windows\System32\w32ldr.exe
+\Windows\System32\w32ldr32.exe
+\Windows\System32\w32ldrdll.dll
+\Windows\System32\w32ldrdll2.dll
+\Windows\System32\w32ldrdll3.dll
+\Windows\SysWOW64\w32ldrdll.dll
+\Windows\SysWOW64\w32ldrdll2.dll
+\Windows\SysWOW64\w32ldrdll3.dll
 \readme.txt
 EOT
 

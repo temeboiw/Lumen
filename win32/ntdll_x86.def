@@ -3,12 +3,14 @@ EXPORTS
     NtClose
     NtDelayExecution
     NtQueryInformationProcess
+    NtQueryKey
     NtQuerySystemInformation
     NtTerminateProcess
     NtWaitForSingleObject
     LdrGetDllHandle
     LdrGetProcedureAddress
     LdrLoadDll
+    LdrUnloadDll
     RtlAllocateHeap
     RtlEnterCriticalSection
     RtlFreeHeap

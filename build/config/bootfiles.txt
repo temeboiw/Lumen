@@ -38,6 +38,14 @@
 \Windows\System32\w32bad.exe
 \Windows\System32\w32thread.exe
 \Windows\System32\w32eh.exe
+\Windows\System32\w32ldr.exe
+\Windows\System32\w32ldr32.exe
+\Windows\System32\w32ldrdll.dll
+\Windows\System32\w32ldrdll2.dll
+\Windows\System32\w32ldrdll3.dll
+\Windows\SysWOW64\w32ldrdll.dll
+\Windows\SysWOW64\w32ldrdll2.dll
+\Windows\SysWOW64\w32ldrdll3.dll
 \readme.txt
 \Windows\System32\setup.exe
 \Windows\System32\NVI2\0000.ui.forms

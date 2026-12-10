@@ -700,6 +700,12 @@ int Wow64LoadProcess(uint64_t cr3, const void *image, uint64_t file_size,
     return 0;
 }
 
+int Wow64StaticModule(int index, const char **name, uint32_t *base, uint32_t *size, uint32_t *entry) {
+    if (index < 0 || index >= wow_dll_count || wow_dlls[index].state != 2) return 0;
+    *name = wow_dlls[index].name; *base = wow_dlls[index].base; *size = wow_dlls[index].size; *entry = wow_dlls[index].entry;
+    return 1;
+}
+
 void Wow64CaptureTls(proc_t *process) {
     if (!process) return;
     process->wow_tls_count = wow_tls_next_index;

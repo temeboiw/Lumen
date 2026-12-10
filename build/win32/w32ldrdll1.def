@@ -1,0 +1,5 @@
+LIBRARY w32ldrdll.dll
+EXPORTS
+    W32LdrAdd
+    W32LdrAttaches
+    W32LdrFwd = kernel32.GetCurrentProcessId
