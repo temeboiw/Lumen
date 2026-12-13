@@ -34,7 +34,7 @@ typedef struct {
     char name[64];                 /* normalised stem: lower case, no ".dll" */
     char path[96];                 /* Windows path shown by GetModuleFileName */
     uint64_t base, entry;
-    uint32_t size, seq, exp_rva, exp_size;
+    uint32_t size, seq, exp_rva, exp_size, tls_index;
     int32_t  ref;
     uint32_t deps;                 /* bit i = this module holds one reference on module i */
     uint8_t  state, is64, fixed, imageonly;
@@ -255,6 +255,7 @@ static void ldr_deref(int idx);
 static void ldr_destroy(int idx) {
     ldr_mod_t *m = &S->m[idx];
     uint32_t deps = m->deps;
+    if (m->tls_index && current && current->wow64) Wow64UnregisterDynamicTls(current, m->tls_index - 1u);
     ldr_unmap(m->base, m->size);
     DbgPrint("LDR: unloaded %s base=%lx\n", m->name, m->base);
     memset(m, 0, sizeof *m);
@@ -456,10 +457,12 @@ static int ldr_load_name(const char *name, uint32_t flags, int depth) {
     }
     if (!m->imageonly && im.dir_rva[9] && im.dir_size[9]) {
         if (S->wow) {
-            if (Wow64RegisterDynamicTls(current, (uint32_t)base, im.size, im.dir_rva[9], im.dir_size[9])) {
+            int tls_slot = Wow64RegisterDynamicTls(current, (uint32_t)base, im.size, im.dir_rva[9], im.dir_size[9]);
+            if (tls_slot < 0) {
                 DbgPrint("LDR: dynamic static TLS registration failed for %s\\n", file);
-                ldr_unmap(base, sz); memset(m, 0, sizeof *m); return -E_BADEXE;
+                ldr_destroy(slot); return -E_BADEXE;
             }
+            m->tls_index = (uint32_t)tls_slot;
         } else {
             DbgPrint("LDR: native x64 dynamic static TLS is not supported for %s\\n", file);
         }
