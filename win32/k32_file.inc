@@ -265,6 +265,40 @@ EXPORT BOOL GetFileSizeEx(HANDLE h, int64_t *size) {
     *size = (int64_t)d.size;
     return 1;
 }
+/* GetFileInformationByHandleEx supports the metadata classes the RAM
+   filesystem can represent. Unsupported classes fail explicitly. */
+typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_FILE_BASIC_INFO;
+typedef struct { int64_t AllocationSize, EndOfFile; DWORD NumberOfLinks; uint8_t DeletePending, Directory; } K32_FILE_STANDARD_INFO;
+typedef struct { DWORD FileAttributes, ReparseTag; } K32_FILE_ATTRIBUTE_TAG_INFO;
+typedef struct { uint64_t VolumeSerialNumber; uint8_t FileId[16]; } K32_FILE_ID_INFO;
+EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD size) {
+    FH *f = fh_get(h, 0);
+    dirent_t d;
+    if (!f || (f->kind != FK_FILE && f->kind != FK_DIR)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (!buffer || lstat_(f->path, &d)) { g_last_error = buffer ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER; return 0; }
+    DWORD need = cls == 0 ? (DWORD)sizeof(K32_FILE_BASIC_INFO) :
+                 cls == 1 ? (DWORD)sizeof(K32_FILE_STANDARD_INFO) :
+                 cls == 9 ? (DWORD)sizeof(K32_FILE_ATTRIBUTE_TAG_INFO) :
+                 cls == 18 ? (DWORD)sizeof(K32_FILE_ID_INFO) : 0;
+    if (!need) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
+    if (size < need) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+    DWORD attr = d.type == 2 ? 0x10u : 0x80u;
+    if (cls == 0) {
+        K32_FILE_BASIC_INFO *o = buffer; memset(o, 0, sizeof *o); o->FileAttributes = attr;
+    } else if (cls == 1) {
+        K32_FILE_STANDARD_INFO *o = buffer; memset(o, 0, sizeof *o);
+        o->AllocationSize = (int64_t)d.size; o->EndOfFile = (int64_t)d.size;
+        o->NumberOfLinks = 1; o->Directory = d.type == 2;
+    } else if (cls == 9) {
+        K32_FILE_ATTRIBUTE_TAG_INFO *o = buffer; o->FileAttributes = attr; o->ReparseTag = 0;
+    } else {
+        K32_FILE_ID_INFO *o = buffer; memset(o, 0, sizeof *o); o->VolumeSerialNumber = 1;
+        uint32_t hash = 2166136261u;
+        for (const unsigned char *p = (const unsigned char *)f->path; *p; ++p) hash = (hash ^ *p) * 16777619u;
+        memcpy(o->FileId, &hash, sizeof hash);
+    }
+    return 1;
+}
 EXPORT BOOL FlushFileBuffers(HANDLE h) { if (is_console(h) || fh_get(h, FK_FILE)) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* RAM filesystem: always flushed */
 EXPORT BOOL AreFileApisANSI(void) { return 1; }
 
