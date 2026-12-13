@@ -33,6 +33,4 @@ EXPORT intptr_t UnmapViewOfFile(uintptr_t a0) { (void)a0; STUB_SETERR(50); retur
 EXPORT intptr_t VirtualQuery(uintptr_t a0, uintptr_t a1, uintptr_t a2) { (void)a0; (void)a1; (void)a2; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t SetThreadPriority(uintptr_t a0, uintptr_t a1) { (void)a0; (void)a1; return 1; }   /* one */
 EXPORT intptr_t SetEnvironmentVariableW(uintptr_t a0, uintptr_t a1) { (void)a0; (void)a1; STUB_SETERR(50); return 0; }   /* ns */
-EXPORT intptr_t GetDateFormatW(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; STUB_SETERR(50); return 0; }   /* ns */
-EXPORT intptr_t GetTimeFormatW(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t LCMapStringEx(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5, uintptr_t a6, uintptr_t a7, uintptr_t a8) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7; (void)a8; STUB_SETERR(50); return 0; }   /* ns */
