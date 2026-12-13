@@ -14,7 +14,6 @@ EXPORT intptr_t DeviceIoControl(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintpt
 EXPORT intptr_t DuplicateHandle(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5, uintptr_t a6) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t GetDiskFreeSpaceW(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t GetExitCodeProcess(uintptr_t a0, uintptr_t a1) { (void)a0; (void)a1; STUB_SETERR(50); return 0; }   /* ns */
-EXPORT intptr_t GetFileInformationByHandle(uintptr_t a0, uintptr_t a1) { (void)a0; (void)a1; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t GetFileTime(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) { (void)a0; (void)a1; (void)a2; (void)a3; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t GetOverlappedResult(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) { (void)a0; (void)a1; (void)a2; (void)a3; STUB_SETERR(50); return 0; }   /* ns */
 EXPORT intptr_t GetProcessTimes(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; STUB_SETERR(50); return 0; }   /* ns */
