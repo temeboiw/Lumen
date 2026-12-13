@@ -20,6 +20,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld xorriso mtools python3
       - name: Build kernel, Windows compatibility layers, and ISO
-        run: ./build.sh
+        run: bash ./build.sh
       - name: Verify generated ISO
         run: test -s lumen.iso
