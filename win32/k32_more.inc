@@ -111,6 +111,74 @@ EXPORT int LCIDToLocaleName(DWORD lcid, WCHAR *name, int cch, DWORD flags) {
 EXPORT int GetUserDefaultLocaleName(WCHAR *name, int cch) {
     return LCIDToLocaleName(0x0409, name, cch, 0);
 }
+
+static int k32_fmt_num(WCHAR *o, int p, unsigned v, unsigned width) {
+    WCHAR t[12]; unsigned n=0; do { t[n++]=(WCHAR)('0'+v%10); v/=10; } while(v && n<11);
+    while(n<width && n<11) t[n++]='0';
+    while(n) o[p++]=t[--n]; return p;
+}
+static int k32_format_date(const SYSTEMTIME *s, const WCHAR *fmt, WCHAR *out, int cap) {
+    WCHAR tmp[96]; int p=0;
+    if (!fmt) fmt=u"M/d/yyyy";
+    for (int i=0; fmt[i] && p<90;) {
+        WCHAR c=fmt[i++];
+        if (c=='\'') { while(fmt[i] && fmt[i]!='\'') { tmp[p++]=fmt[i++]; if(p>=90) return -1; } if(fmt[i]) i++; continue; }
+        if (c=='M' || c=='d' || c=='y') {
+            int n=1; while(fmt[i]==c) { n++; i++; }
+            unsigned v=c=='M'?s->mo:c=='d'?s->d:s->y;
+            if ((c=='M' || c=='d') && n>2) return -1;
+            if (c=='y' && n==2) v%=100;
+            p=k32_fmt_num(tmp,p,v,n==1?1:n==2?2:4);
+        } else tmp[p++]=c;
+        if(p>=90) return -1;
+    }
+    tmp[p]=0; if(!out || !cap) return p+1; if(cap<=p) return 0;
+    for(int i=0;i<=p;i++) out[i]=tmp[i]; return p+1;
+}
+static int k32_format_time(const SYSTEMTIME *s, const WCHAR *fmt, DWORD flags, WCHAR *out, int cap) {
+    WCHAR tmp[96]; int p=0, h=s->h; int force24=(flags&8u)!=0, nosec=(flags&2u)!=0, nomark=(flags&4u)!=0;
+    if(!fmt) fmt=force24?u"HH:mm:ss":u"h:mm:ss tt";
+    for(int i=0;fmt[i] && p<90;) {
+        WCHAR c=fmt[i++];
+        if(c=='\'') { while(fmt[i] && fmt[i]!='\'') { tmp[p++]=fmt[i++]; if(p>=90)return -1; } if(fmt[i])i++; continue; }
+        if(c=='h'||c=='H'||c=='m'||c=='s'||c=='t') {
+            int n=1; while(fmt[i]==c){n++;i++;}
+            if(c=='s' && nosec) continue;
+            if(c=='t' && nomark) continue;
+            if(c=='h'||c=='H') { unsigned v=(c=='h'&&!force24)?(h%12?h%12:12):h; p=k32_fmt_num(tmp,p,v,n>1?2:1); }
+            else if(c=='m') p=k32_fmt_num(tmp,p,s->mi,n>1?2:1);
+            else if(c=='s') p=k32_fmt_num(tmp,p,s->s,n>1?2:1);
+            else { WCHAR a=(h<12)?'A':'P'; tmp[p++]=a; if(n>1)tmp[p++]='M'; }
+        } else tmp[p++]=c;
+        if(p>=90)return -1;
+    }
+    tmp[p]=0; if(!out||!cap)return p+1; if(cap<=p)return 0;
+    for(int i=0;i<=p;i++)out[i]=tmp[i]; return p+1;
+}
+EXPORT int GetDateFormatW(DWORD lcid,DWORD flags,const SYSTEMTIME *st,const WCHAR *fmt,WCHAR *out,int cch) {
+    SYSTEMTIME now; if(!st){GetLocalTime(&now);st=&now;}
+    if(lcid && lcid!=0x0409){SetLastError(ERROR_INVALID_PARAMETER);return 0;}
+    if(flags&~(1u|2u|8u)){SetLastError(ERROR_INVALID_FLAGS);return 0;}
+    if(!fmt) fmt=(flags&2u)?u"dddd, MMMM d, yyyy":(flags&8u)?u"MMMM yyyy":u"M/d/yyyy";
+    if((flags&2u)||(flags&8u)){SetLastError(ERROR_NOT_SUPPORTED);return 0;}
+    int n=k32_format_date(st,fmt,out,cch); if(n<0){SetLastError(ERROR_INVALID_PARAMETER);return 0;}
+    if(!n){SetLastError(ERROR_INSUFFICIENT_BUFFER);return 0;} return n;
+}
+EXPORT int GetTimeFormatW(DWORD lcid,DWORD flags,const SYSTEMTIME *st,const WCHAR *fmt,WCHAR *out,int cch) {
+    SYSTEMTIME now; if(!st){GetLocalTime(&now);st=&now;}
+    if(lcid && lcid!=0x0409){SetLastError(ERROR_INVALID_PARAMETER);return 0;}
+    if(flags&~(2u|4u|8u)){SetLastError(ERROR_INVALID_FLAGS);return 0;}
+    int n=k32_format_time(st,fmt,flags,out,cch); if(n<0){SetLastError(ERROR_INVALID_PARAMETER);return 0;}
+    if(!n){SetLastError(ERROR_INSUFFICIENT_BUFFER);return 0;} return n;
+}
+EXPORT int GetDateFormatEx(const WCHAR *locale,DWORD flags,const SYSTEMTIME *st,const WCHAR *fmt,WCHAR *out,int cch,const WCHAR *cal) {
+    (void)cal; if(locale && !locale_is_en_us(locale)){SetLastError(ERROR_INVALID_PARAMETER);return 0;}
+    return GetDateFormatW(0x0409,flags,st,fmt,out,cch);
+}
+EXPORT int GetTimeFormatEx(const WCHAR *locale,DWORD flags,const SYSTEMTIME *st,const WCHAR *fmt,WCHAR *out,int cch) {
+    if(locale && !locale_is_en_us(locale)){SetLastError(ERROR_INVALID_PARAMETER);return 0;}
+    return GetTimeFormatW(0x0409,flags,st,fmt,out,cch);
+}
 EXPORT BOOL EnumSystemLocalesEx(K32_ENUMLOCALESEXPROC callback, DWORD flags, K32_LPARAM param, void *reserved) {
     (void)flags;
     if (!callback || reserved) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
