@@ -56,8 +56,11 @@ static int ldru_init_pending(void) {
         for (long long i = 0; i < n; i++) {
             ldru_tls_notify((uintptr_t)ldru_ent_base(&list[i]), 1);
             if (!((ldru_dllmain_t)ldru_ent_entry(&list[i]))((void *)ldru_ent_base(&list[i]), 1, 0)) {
-                for (long long j = i - 1; j >= 0; j--)
+                ldru_tls_notify((uintptr_t)ldru_ent_base(&list[i]), 0);
+                for (long long j = i - 1; j >= 0; j--) {
                     ((ldru_dllmain_t)ldru_ent_entry(&list[j]))((void *)ldru_ent_base(&list[j]), 0, 0);
+                    ldru_tls_notify((uintptr_t)ldru_ent_base(&list[j]), 0);
+                }
                 return 0;
             }
         }
