@@ -103,6 +103,7 @@ EXPORTS
     GetSystemInfo
     GetSystemTime
     GetSystemTimeAsFileTime
+    GetSystemTimePreciseAsFileTime
     GetSystemWindowsDirectoryW
     GetTempFileNameW
     GetTempPathW
