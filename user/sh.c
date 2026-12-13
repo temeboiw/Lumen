@@ -242,7 +242,7 @@ int main(void) {
         memcpy(cmd, s, cl); cmd[cl] = 0;
         for (size_t ci=0; cmd[ci]; ci++) if (cmd[ci]>='A' && cmd[ci]<='Z') cmd[ci]=(char)(cmd[ci]+32);
 
-        if (!kstr_ieq(cmd, "clear") && !kstr_ieq(cmd, "cls")) { clear_screen(); continue; }
+        if (kstr_ieq(cmd, "clear") && kstr_ieq(cmd, "cls")) { clear_screen(); continue; }
         if (!kstr_ieq(cmd, "desk")) { memcpy(cmd, "explorer", 9); }
         if (!kstr_ieq(cmd, "sysinfo")) { memcpy(cmd, "systeminfo", 11); }
         if (!strcmp(cmd, "reboot")) reboot();
