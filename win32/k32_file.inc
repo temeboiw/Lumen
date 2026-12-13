@@ -339,6 +339,9 @@ static const WCHAR w_sysdir[] = u"C:\\Windows\\System32", w_windir[] = u"C:\\Win
 EXPORT DWORD GetSystemDirectoryW(WCHAR *buf, DWORD size) { return give_wide(w_sysdir, (DWORD)k_wcslen(w_sysdir), buf, size); }
 EXPORT DWORD GetWindowsDirectoryW(WCHAR *buf, DWORD size) { return give_wide(w_windir, (DWORD)k_wcslen(w_windir), buf, size); }
 EXPORT DWORD GetTempPathW(DWORD size, WCHAR *buf) { return give_wide(w_temp, (DWORD)k_wcslen(w_temp), buf, size); }
+/* Windows 10+ uses GetTempPath2W to select the per-user temp directory. Lumen has
+   no per-user profile directory yet, so its process-independent temp root is C:\\Temp. */
+EXPORT DWORD GetTempPath2W(DWORD size, WCHAR *buf) { return GetTempPathW(size, buf); }
 
 /* ---- directory enumeration. Windows returns "." and ".." for every directory except the root; so do we. ---- */
 typedef struct { DWORD attr, ct[2], at[2], wt[2], size_hi, size_lo, res0, res1; WCHAR name[260]; WCHAR alt[14]; } FINDDATAW;   /* 592 bytes */
