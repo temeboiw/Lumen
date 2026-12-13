@@ -706,6 +706,73 @@ int Wow64StaticModule(int index, const char **name, uint32_t *base, uint32_t *si
     return 1;
 }
 
+/* Dynamic DLL static TLS: retain an immutable template and publish independent
+   blocks to the process's primary thread and all extant WOW64 threads. */
+static uint32_t wow_tls_dynamic_base(uint64_t cr3, uint32_t size) {
+    for (uint32_t p = WOW_TLS_ALLOC_BASE; (uint64_t)p + size < WOW_TLS_ALLOC_LIMIT; p += WOW_TLS_ALLOC_STRIDE)
+        if (wow_base_free(cr3, p, size)) return p;
+    return 0;
+}
+int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image_size,
+                            uint32_t tls_rva, uint32_t tls_size) {
+    if (!process || !process->wow64 || !tls_rva || !tls_size) return 0;
+    if (process->wow_tls_count >= WOW_TLS_SLOTS || tls_size < sizeof(wow_tls_directory_t)) return -1;
+    uint64_t cr3 = process->cr3;
+    wow_tls_directory_t td;
+    if (wow_read_user(cr3, (uint64_t)image_base + tls_rva, &td, sizeof td)) return -1;
+    if ((td.start == 0) != (td.end == 0) ||
+        (td.start && (td.start < image_base || td.end < td.start ||
+         (uint64_t)td.end > (uint64_t)image_base + image_size)) ||
+        !td.index || td.index < image_base ||
+        (uint64_t)td.index + 4 > (uint64_t)image_base + image_size) return -1;
+    uint32_t raw = td.end - td.start;
+    uint64_t total64 = (uint64_t)raw + td.zero_fill;
+    if (total64 > WOW_TLS_BLOCK_MAX) return -1;
+    uint32_t alloc = (uint32_t)((total64 ? total64 : 1) + 4095u) & ~4095u;
+    uint32_t index = process->wow_tls_count;
+    uint32_t templ = wow_tls_dynamic_base(cr3, alloc);
+    if (!templ || wow_map_pages(cr3, templ, alloc, PTE_U | PTE_W | PTE_NX)) return -1;
+    if (raw && wow_tls_copy(cr3, templ, td.start, raw)) goto fail_template;
+    uint32_t main_block = wow_tls_dynamic_base(cr3, alloc);
+    if (!main_block || wow_map_pages(cr3, main_block, alloc, PTE_U | PTE_W | PTE_NX) ||
+        wow_tls_copy(cr3, main_block, templ, alloc)) goto fail_template;
+    uint32_t thread_blocks[MAX_THREADS] = {0};
+    for (int i = 1; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->process != process || t->state == T_FREE || t->state == T_DEAD || !t->wow64_tls_vector) continue;
+        uint32_t block = wow_tls_dynamic_base(cr3, alloc);
+        if (!block || wow_map_pages(cr3, block, alloc, PTE_U | PTE_W | PTE_NX) ||
+            wow_tls_copy(cr3, block, templ, alloc) ||
+            wow_write_user(cr3, (uint64_t)t->wow64_tls_vector + index * 4u, &block, 4)) {
+            for (int j = 1; j < MAX_THREADS; j++) if (thread_blocks[j])
+                for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, thread_blocks[j] + off);
+            for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, main_block + off);
+            goto fail_template;
+        }
+        thread_blocks[i] = block;
+    }
+    if (wow_write_user(cr3, td.index, &index, 4) ||
+        wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &main_block, 4)) {
+        for (int j = 1; j < MAX_THREADS; j++) if (thread_blocks[j])
+            for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, thread_blocks[j] + off);
+        for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, main_block + off);
+        goto fail_template;
+    }
+    process->wow_tls_blocks[index] = templ;
+    process->wow_tls_sizes[index] = alloc;
+    process->wow_tls_count++;
+    for (int i = 1; i < MAX_THREADS; i++) if (thread_blocks[i]) {
+        threads[i].wow_tls_blocks[index] = thread_blocks[i];
+        threads[i].wow_tls_sizes[index] = alloc;
+        threads[i].wow_tls_count = process->wow_tls_count;
+    }
+    return 0;
+fail_template:
+    for (uint32_t off = 0; off < alloc; off += WOW_PAGE)
+        if (vmm_virt_to_phys(cr3, templ + off)) vmm_unmap(cr3, templ + off);
+    return -1;
+}
+
 void Wow64CaptureTls(proc_t *process) {
     if (!process) return;
     process->wow_tls_count = wow_tls_next_index;
