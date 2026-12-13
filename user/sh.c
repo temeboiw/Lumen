@@ -62,7 +62,11 @@ static void cmd_help(void) {
     printf("\x1b[1;38;2;187;154;247mBuilt-in commands\x1b[0m  (classic names work too: dir type copy del md cls tasklist)\n"
            "  ls [dir]  cd <dir>  pwd  mkdir <dir>  touch <f>  rm <f|dir>  cp <a> <b>\n"
            "  cat <file>   echo <text> [> file | >> file]   clear   ps   mem\n"
-           "  uptime  date  ver  reboot  shutdown\n"
+           "  uptime  date  time  ver  reboot  shutdown  whoami  hostname  where\n"
+           "  NT: dir type copy xcopy move del erase ren mkdir md rmdir rd cls tasklist taskkill\n"
+           "  Unix: ls cat cp mv rm touch pwd head tail wc uname free top which sleep true false\n"
+           "  Network stubs: ipconfig ping tracert pathping nslookup netstat route arp curl wget\n"
+           "    ftp tftp telnet ssh scp net netsh bitsadmin getmac whois (not implemented)\n"
            "\x1b[1;38;2;187;154;247mPrograms\x1b[0m  (green .exe files in C:\\Windows\\System32)\n"
            "  explorer (desktop, needs a PS/2 mouse)  systeminfo  hello [crash|priv]  plasma  stars\n"
            "Everything lives on a RAM disk for now and vanishes on reboot.\n");
@@ -102,6 +106,15 @@ static void cmd_cp(const char *args) {
     long long n; while ((n = sys_read(in, filebuf, sizeof filebuf)) > 0) sys_fwrite(out, filebuf, n);
     sys_close(in); sys_close(out);
 }
+
+static void cmd_network_stub(const char *cmd) {
+    printf("%s: network support is not implemented in this build; this command is a stub.\\n", cmd);
+}
+static int is_network_command(const char *cmd) {
+    static const char *names[] = {"ipconfig","ping","tracert","traceroute","pathping","nslookup","netstat","route","arp","curl","wget","ftp","tftp","telnet","ssh","scp","sftp","net","netsh","bitsadmin","getmac","whois","winhttp","certutil"};
+    for (unsigned i=0;i<sizeof names/sizeof names[0];i++) if (!kstr_ieq(cmd,names[i])) return 1;
+    return 0;
+}
 static void cmd_ps(void) {
     psinfo_t p; static const char *st[] = { "free", "run ", "wait", "zomb" };
     printf("\x1b[1m  PID  PPID  STATE  CPU(ticks)  NAME\x1b[0m\n");
@@ -120,13 +133,43 @@ static void cmd_mem(void) {
 /* run a builtin; returns 1 if it was one */
 static int builtin(const char *cmd_in, char *rest) {
     char p[96];
-    static const char *al[][2] = { {"dir","ls"}, {"type","cat"}, {"copy","cp"}, {"del","rm"}, {"erase","rm"}, {"md","mkdir"}, {"tasklist","ps"}, {"chdir","cd"} };
+    static const char *al[][2] = { {"dir","ls"}, {"type","cat"}, {"copy","cp"}, {"xcopy","cp"}, {"del","rm"}, {"erase","rm"}, {"md","mkdir"}, {"rmdir","rm"}, {"rd","rm"}, {"tasklist","ps"}, {"chdir","cd"}, {"cls","clear"}, {"which","where"}, {"free","mem"}, {"uname","ver"} };
     const char *cmd = cmd_in;
     for (unsigned i = 0; i < sizeof al / sizeof *al; i++) if (!kstr_ieq(cmd_in, al[i][0])) cmd = al[i][1];
+
+    if (is_network_command(cmd)) { cmd_network_stub(cmd); return 1; }
     if (!strcmp(cmd, "help")) cmd_help();
+    else if (!strcmp(cmd, "clear")) clear_screen();
+    else if (!strcmp(cmd, "where")) {
+        if (!*rest) printf("usage: where <program>\\n");
+        else {
+            char q[96]; dirent_t d;
+            snprintf(q,sizeof q,"/Windows/System32/%s",rest);
+            if (!sys_stat(q,&d) && d.type==1) printf("C:\\\\Windows\\\\System32\\\\%s\\n",rest);
+            else { size_t n=strlen(q); if(n+4<sizeof q){memcpy(q+n,".exe",5); if(!sys_stat(q,&d)&&d.type==1) printf("C:\\\\Windows\\\\System32\\\\%s.exe\\n",rest); else printf("INFO: Could not find files for the given pattern(s).\\n");} }
+        }
+    }
+    else if (!strcmp(cmd, "whoami")) printf("LUMEN\\\\SYSTEM\\n");
+    else if (!strcmp(cmd, "hostname")) printf("LUMEN\\n");
+    else if (!strcmp(cmd, "top")) cmd_ps();
+    else if (!strcmp(cmd, "true")) { }
+    else if (!strcmp(cmd, "false")) printf("false\\n");
     else if (!strcmp(cmd, "ls")) cmd_ls(rest);
     else if (!strcmp(cmd, "cat")) cmd_cat(rest);
+
     else if (!strcmp(cmd, "cp")) cmd_cp(rest);
+    else if (!strcmp(cmd, "mv")) {
+        char src[96], *sp=rest; while(*sp && *sp!=' ') sp++;
+        if (!*sp) printf("usage: mv <src> <dst>\\n");
+        else {
+            size_t n=(size_t)(sp-rest); if(n>95)n=95; memcpy(src,rest,n); src[n]=0;
+            while(*sp==' ')sp++; abspath(src,p); char dp[96]; abspath(sp,dp);
+            int in=sys_open(p,O_READ),out=sys_open(dp,O_WRITE|O_CREATE|O_TRUNC);
+            if(in<0||out<0) printf("mv: cannot move %s\\n",src);
+            else { long long z; while((z=sys_read(in,filebuf,sizeof filebuf))>0) sys_fwrite(out,filebuf,z); sys_close(in);sys_close(out);sys_unlink(p); }
+            if(in>=0&&out<0)sys_close(in);
+        }
+    }
     else if (!strcmp(cmd, "echo")) printf("%s\n", rest);
     else if (!strcmp(cmd, "ps")) cmd_ps();
     else if (!strcmp(cmd, "mem")) cmd_mem();
@@ -176,6 +219,7 @@ int main(void) {
         char *rest = arg; while (*rest == ' ') rest++;
         char cmd[32]; size_t cl = (size_t)(arg - s); if (cl > 31) cl = 31;
         memcpy(cmd, s, cl); cmd[cl] = 0;
+        for (size_t ci=0; cmd[ci]; ci++) if (cmd[ci]>='A' && cmd[ci]<='Z') cmd[ci]=(char)(cmd[ci]+32);
 
         if (!kstr_ieq(cmd, "clear") && !kstr_ieq(cmd, "cls")) { clear_screen(); continue; }
         if (!kstr_ieq(cmd, "desk")) { memcpy(cmd, "explorer", 9); }
