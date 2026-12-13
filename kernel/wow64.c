@@ -729,35 +729,26 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
     uint64_t total64 = (uint64_t)raw + td.zero_fill;
     if (total64 > WOW_TLS_BLOCK_MAX) return -1;
     uint32_t alloc = (uint32_t)((total64 ? total64 : 1) + 4095u) & ~4095u;
-    uint32_t index = process->wow_tls_count;
-    uint32_t templ = wow_tls_dynamic_base(cr3, alloc);
-    if (!templ || wow_map_pages(cr3, templ, alloc, PTE_U | PTE_W | PTE_NX)) return -1;
-    if (raw && wow_tls_copy(cr3, templ, td.start, raw)) goto fail_template;
-    uint32_t main_block = wow_tls_dynamic_base(cr3, alloc);
+    uint32_t index = process->wow_tls_count, templ = 0, main_block = 0;
+    uint32_t thread_blocks[MAX_THREADS] = {0}, zero = 0;
+    templ = wow_tls_dynamic_base(cr3, alloc);
+    if (!templ || wow_map_pages(cr3, templ, alloc, PTE_U | PTE_W | PTE_NX)) goto fail;
+    if (raw && wow_tls_copy(cr3, templ, td.start, raw)) goto fail;
+    main_block = wow_tls_dynamic_base(cr3, alloc);
     if (!main_block || wow_map_pages(cr3, main_block, alloc, PTE_U | PTE_W | PTE_NX) ||
-        wow_tls_copy(cr3, main_block, templ, alloc)) goto fail_template;
-    uint32_t thread_blocks[MAX_THREADS] = {0};
+        wow_tls_copy(cr3, main_block, templ, alloc)) goto fail;
     for (int i = 1; i < MAX_THREADS; i++) {
         thread_t *t = &threads[i];
         if (t->process != process || t->state == T_FREE || t->state == T_DEAD || !t->wow64_tls_vector) continue;
         uint32_t block = wow_tls_dynamic_base(cr3, alloc);
-        if (!block || wow_map_pages(cr3, block, alloc, PTE_U | PTE_W | PTE_NX) ||
-            wow_tls_copy(cr3, block, templ, alloc) ||
-            wow_write_user(cr3, (uint64_t)t->wow64_tls_vector + index * 4u, &block, 4)) {
-            for (int j = 1; j < MAX_THREADS; j++) if (thread_blocks[j])
-                for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, thread_blocks[j] + off);
-            for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, main_block + off);
-            goto fail_template;
-        }
+        if (!block) goto fail;
         thread_blocks[i] = block;
+        if (wow_map_pages(cr3, block, alloc, PTE_U | PTE_W | PTE_NX) ||
+            wow_tls_copy(cr3, block, templ, alloc) ||
+            wow_write_user(cr3, (uint64_t)t->wow64_tls_vector + index * 4u, &block, 4)) goto fail;
     }
     if (wow_write_user(cr3, td.index, &index, 4) ||
-        wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &main_block, 4)) {
-        for (int j = 1; j < MAX_THREADS; j++) if (thread_blocks[j])
-            for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, thread_blocks[j] + off);
-        for (uint32_t off = 0; off < alloc; off += WOW_PAGE) vmm_unmap(cr3, main_block + off);
-        goto fail_template;
-    }
+        wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &main_block, 4)) goto fail;
     process->wow_tls_blocks[index] = templ;
     process->wow_tls_sizes[index] = alloc;
     process->wow_tls_count++;
@@ -767,12 +758,19 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
         threads[i].wow_tls_count = process->wow_tls_count;
     }
     return 0;
-fail_template:
-    for (uint32_t off = 0; off < alloc; off += WOW_PAGE)
+fail:
+    for (int i = 1; i < MAX_THREADS; i++) if (thread_blocks[i]) {
+        if (threads[i].wow64_tls_vector)
+            wow_write_user(cr3, (uint64_t)threads[i].wow64_tls_vector + index * 4u, &zero, 4);
+        for (uint32_t off = 0; off < alloc; off += WOW_PAGE)
+            if (vmm_virt_to_phys(cr3, thread_blocks[i] + off)) vmm_unmap(cr3, thread_blocks[i] + off);
+    }
+    if (main_block) for (uint32_t off = 0; off < alloc; off += WOW_PAGE)
+        if (vmm_virt_to_phys(cr3, main_block + off)) vmm_unmap(cr3, main_block + off);
+    if (templ) for (uint32_t off = 0; off < alloc; off += WOW_PAGE)
         if (vmm_virt_to_phys(cr3, templ + off)) vmm_unmap(cr3, templ + off);
     return -1;
 }
-
 void Wow64CaptureTls(proc_t *process) {
     if (!process) return;
     process->wow_tls_count = wow_tls_next_index;
