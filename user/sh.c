@@ -174,7 +174,8 @@ static int builtin(const char *cmd_in, char *rest) {
     else if (!strcmp(cmd, "top")) cmd_ps();
     else if (!strcmp(cmd, "true")) { }
     else if (!strcmp(cmd, "false")) printf("false\n");
-    else if (!strcmp(cmd, "dir")) cmd_dir(rest);\n    else if (!strcmp(cmd, "ls")) cmd_ls(rest);
+    else if (!strcmp(cmd, "dir")) cmd_dir(rest);
+    else if (!strcmp(cmd, "ls")) cmd_ls(rest);
     else if (!strcmp(cmd, "cat")) cmd_cat(rest);
 
     else if (!strcmp(cmd, "cp")) cmd_cp(rest);
