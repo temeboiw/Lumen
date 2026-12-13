@@ -198,6 +198,7 @@ EXPORTS
     SetEvent
     SetFileAttributesW
     SetFilePointer
+    SetFileInformationByHandle
     SetFilePointerEx
     SetFileTime
     SetLastError
