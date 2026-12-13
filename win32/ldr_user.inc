@@ -26,12 +26,35 @@ static uintptr_t ldru_ent_entry(const ldrent_t *e) { return (uintptr_t)(((uint64
 
 /* Run DllMain(DLL_PROCESS_ATTACH) for every module the kernel just linked, dependencies first.
  * Returns 1 on success; 0 if a DllMain failed (already attached ones of this batch are detached). */
+/* Dynamic PE32 TLS callbacks execute in user mode with the module's FS/TEB
+   already installed. */
+static void ldru_tls_notify(uintptr_t base, uint32_t reason) {
+#if defined(__i386__)
+    const uint8_t *image = (const uint8_t *)base;
+    uint32_t pe = *(const uint32_t *)(image + 0x3c);
+    if (*(const uint32_t *)(image + pe) != 0x00004550u) return;
+    const uint8_t *opt = image + pe + 24;
+    if (*(const uint16_t *)opt != 0x10bu || *(const uint32_t *)(opt + 92) <= 9) return;
+    uint32_t rva = *(const uint32_t *)(opt + 96 + 9 * 8);
+    if (!rva) return;
+    uint32_t callbacks = *(const uint32_t *)(base + rva + 12);
+    if (!callbacks) return;
+    for (uint32_t i = 0; i < 32; i++) {
+        uint32_t cb = ((const uint32_t *)(uintptr_t)callbacks)[i];
+        if (!cb) break;
+        ((void (__attribute__((stdcall)) *)(void *, uint32_t, void *))(uintptr_t)cb)((void *)base, reason, 0);
+    }
+#else
+    (void)base; (void)reason;
+#endif
+}
 static int ldru_init_pending(void) {
     ldrent_t list[32];
     for (;;) {
         long long n = ldru_sc(SYS_LDR_INIT, (long long)(uintptr_t)list, 32, 0, 0);
         if (n <= 0) return 1;
         for (long long i = 0; i < n; i++) {
+            ldru_tls_notify((uintptr_t)ldru_ent_base(&list[i]), 1);
             if (!((ldru_dllmain_t)ldru_ent_entry(&list[i]))((void *)ldru_ent_base(&list[i]), 1, 0)) {
                 for (long long j = i - 1; j >= 0; j--)
                     ((ldru_dllmain_t)ldru_ent_entry(&list[j]))((void *)ldru_ent_base(&list[j]), 0, 0);
@@ -57,7 +80,7 @@ static int ldru_free(uintptr_t base) {
     long long n = ldru_sc(SYS_LDR_UNLOAD, (long long)base, 0, (long long)(uintptr_t)list, 32);
     if (n < 0) return 0;
     for (long long i = 0; i < n; i++)
-        ((ldru_dllmain_t)ldru_ent_entry(&list[i]))((void *)ldru_ent_base(&list[i]), 0, 0);
+        { ((ldru_dllmain_t)ldru_ent_entry(&list[i]))((void *)ldru_ent_base(&list[i]), 0, 0); ldru_tls_notify((uintptr_t)ldru_ent_base(&list[i]), 0); }
     ldru_sc(SYS_LDR_UNLOAD, (long long)base, 1, 0, 0);
     return 1;
 }
