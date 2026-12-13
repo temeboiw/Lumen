@@ -108,7 +108,7 @@ static void cmd_cp(const char *args) {
 }
 
 static void cmd_network_stub(const char *cmd) {
-    printf("%s: network support is not implemented in this build; this command is a stub.\\n", cmd);
+    printf("%s: network support is not implemented in this build; this command is a stub.\n", cmd);
 }
 static int is_network_command(const char *cmd) {
     static const char *names[] = {"ipconfig","ping","tracert","traceroute","pathping","nslookup","netstat","route","arp","curl","wget","ftp","tftp","telnet","ssh","scp","sftp","net","netsh","bitsadmin","getmac","whois","winhttp","certutil","ftp.exe","telnet.exe"};
@@ -143,35 +143,35 @@ static int builtin(const char *cmd_in, char *rest) {
         !kstr_ieq(cmd,"format") || !kstr_ieq(cmd,"label") || !kstr_ieq(cmd,"assoc") ||
         !kstr_ieq(cmd,"ftype") || !kstr_ieq(cmd,"findstr") || !kstr_ieq(cmd,"fc") ||
         !kstr_ieq(cmd,"comp") || !kstr_ieq(cmd,"sort") || !kstr_ieq(cmd,"tree") ||
-        !kstr_ieq(cmd,"sleep")) { printf("%s: command is not implemented yet.\\n",cmd); return 1; }
+        !kstr_ieq(cmd,"sleep")) { printf("%s: command is not implemented yet.\n",cmd); return 1; }
     if (!strcmp(cmd, "help")) cmd_help();
     else if (!strcmp(cmd, "clear")) clear_screen();
     else if (!strcmp(cmd, "where")) {
-        if (!*rest) printf("usage: where <program>\\n");
+        if (!*rest) printf("usage: where <program>\n");
         else {
             char q[96]; dirent_t d;
             snprintf(q,sizeof q,"/Windows/System32/%s",rest);
-            if (!sys_stat(q,&d) && d.type==1) printf("C:\\Windows\\System32\\%s\\n",rest);
-            else { size_t n=strlen(q); if(n+4<sizeof q){memcpy(q+n,".exe",5); if(!sys_stat(q,&d)&&d.type==1) printf("C:\\Windows\\System32\\%s.exe\\n",rest); else printf("INFO: Could not find files for the given pattern(s).\\n");} }
+            if (!sys_stat(q,&d) && d.type==1) printf("C:\\Windows\\System32\\%s\n",rest);
+            else { size_t n=strlen(q); if(n+4<sizeof q){memcpy(q+n,".exe",5); if(!sys_stat(q,&d)&&d.type==1) printf("C:\\Windows\\System32\\%s.exe\n",rest); else printf("INFO: Could not find files for the given pattern(s).\n");} }
         }
     }
-    else if (!strcmp(cmd, "whoami")) printf("LUMEN\\SYSTEM\\n");
-    else if (!strcmp(cmd, "hostname")) printf("LUMEN\\n");
+    else if (!strcmp(cmd, "whoami")) printf("LUMEN\\SYSTEM\n");
+    else if (!strcmp(cmd, "hostname")) printf("LUMEN\n");
     else if (!strcmp(cmd, "top")) cmd_ps();
     else if (!strcmp(cmd, "true")) { }
-    else if (!strcmp(cmd, "false")) printf("false\\n");
+    else if (!strcmp(cmd, "false")) printf("false\n");
     else if (!strcmp(cmd, "ls")) cmd_ls(rest);
     else if (!strcmp(cmd, "cat")) cmd_cat(rest);
 
     else if (!strcmp(cmd, "cp")) cmd_cp(rest);
     else if (!strcmp(cmd, "mv")) {
         char src[96], *sp=rest; while(*sp && *sp!=' ') sp++;
-        if (!*sp) printf("usage: mv <src> <dst>\\n");
+        if (!*sp) printf("usage: mv <src> <dst>\n");
         else {
             size_t n=(size_t)(sp-rest); if(n>95)n=95; memcpy(src,rest,n); src[n]=0;
             while(*sp==' ')sp++; abspath(src,p); char dp[96]; abspath(sp,dp);
             int in=sys_open(p,O_READ),out=sys_open(dp,O_WRITE|O_CREATE|O_TRUNC);
-            if(in<0||out<0) printf("mv: cannot move %s\\n",src);
+            if(in<0||out<0) printf("mv: cannot move %s\n",src);
             else { long long z; while((z=sys_read(in,filebuf,sizeof filebuf))>0) sys_fwrite(out,filebuf,z); sys_close(in);sys_close(out);sys_unlink(p); }
             if(in>=0&&out<0)sys_close(in);
         }
