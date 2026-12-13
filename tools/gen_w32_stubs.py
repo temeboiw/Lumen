@@ -120,6 +120,39 @@ EXPORT WORD GetSystemDefaultLangID(void) { return 0x0409; }
 EXPORT WORD GetUserDefaultUILanguage(void) { return 0x0409; }
 EXPORT BOOL IsValidLocale(DWORD lcid, DWORD flags) { (void)flags; return lcid == 0x0409 || lcid == 0x0800 || lcid == 0x0400; }
 EXPORT BOOL EnumSystemLocalesW(void *proc, DWORD flags) { (void)proc; (void)flags; return 1; }   /* reports no locales: the callback is never called */
+/* This runtime currently ships one fully-described locale. Keep locale-name
+   conversion strict instead of accepting arbitrary names as if they were valid. */
+typedef intptr_t K32_LPARAM;
+typedef BOOL (__attribute__((stdcall)) *K32_ENUMLOCALESEXPROC)(WCHAR *, DWORD, K32_LPARAM);
+static int locale_is_en_us(const WCHAR *s) {
+    static const WCHAR tag[] = u"en-US";
+    if (!s) return 0;
+    for (unsigned i = 0; i < 5; ++i) if (fold(s[i]) != fold(tag[i])) return 0;
+    return s[5] == 0;
+}
+EXPORT BOOL IsValidLocaleName(const WCHAR *name) { return locale_is_en_us(name); }
+EXPORT int LocaleNameToLCID(const WCHAR *name, DWORD flags) {
+    (void)flags;
+    if (locale_is_en_us(name)) return 0x0409;
+    SetLastError(ERROR_INVALID_PARAMETER); return 0;
+}
+EXPORT int LCIDToLocaleName(DWORD lcid, WCHAR *name, int cch, DWORD flags) {
+    (void)flags;
+    if (lcid != 0x0409) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    static const WCHAR tag[] = u"en-US";
+    if (!name || cch < 6) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    for (int i = 0; i < 6; ++i) name[i] = tag[i];
+    return 6;
+}
+EXPORT int GetUserDefaultLocaleName(WCHAR *name, int cch) {
+    return LCIDToLocaleName(0x0409, name, cch, 0);
+}
+EXPORT BOOL EnumSystemLocalesEx(K32_ENUMLOCALESEXPROC callback, DWORD flags, K32_LPARAM param, void *reserved) {
+    (void)flags;
+    if (!callback || reserved) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    static WCHAR tag[] = u"en-US";
+    return callback(tag, 0, param);
+}
 EXPORT BOOL GetStringTypeExW(DWORD lcid, DWORD type, const WCHAR *src, int cch, WORD *out) { (void)lcid; return GetStringTypeW(type, src, cch, out); }
 EXPORT HANDLE GlobalAlloc(DWORD flags, SIZE_T n) {                                  /* GMEM_MOVEABLE handles are plain pointers here */
     void *p = HeapAlloc(GetProcessHeap(), 0, n ? n : 1); if (p && (flags & 0x40u)) memset(p, 0, n); return p;
