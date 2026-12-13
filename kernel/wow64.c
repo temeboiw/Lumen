@@ -742,7 +742,9 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
     uint64_t total64 = (uint64_t)raw + td.zero_fill;
     if (total64 > WOW_TLS_BLOCK_MAX) return -1;
     uint32_t alloc = (uint32_t)((total64 ? total64 : 1) + 4095u) & ~4095u;
-    uint32_t index = process->wow_tls_count, templ = 0, main_block = 0;
+    uint32_t index = 0, templ = 0, main_block = 0;
+    while (index < process->wow_tls_count && process->wow_tls_blocks[index]) index++;
+    if (index >= WOW_TLS_SLOTS) return -1;
     uint32_t thread_blocks[MAX_THREADS] = {0}, zero = 0;
     templ = wow_tls_dynamic_base(cr3, alloc);
     if (!templ || wow_map_pages(cr3, templ, alloc, PTE_U | PTE_W | PTE_NX)) goto fail;
@@ -764,7 +766,7 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
         wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &main_block, 4)) goto fail;
     process->wow_tls_blocks[index] = templ;
     process->wow_tls_sizes[index] = alloc;
-    process->wow_tls_count++;
+    if (index == process->wow_tls_count) process->wow_tls_count++;
     for (int i = 1; i < MAX_THREADS; i++) if (thread_blocks[i]) {
         threads[i].wow_tls_blocks[index] = thread_blocks[i];
         threads[i].wow_tls_sizes[index] = alloc;
@@ -784,7 +786,35 @@ fail:
     if (templ) for (uint32_t off = 0; off < alloc; off += WOW_PAGE)
         if (vmm_virt_to_phys(cr3, templ + off)) vmm_unmap(cr3, templ + off);
     return -1;
+} 
+void Wow64UnregisterDynamicTls(proc_t *process, uint32_t index) {
+    if (!process || !process->wow64 || index >= process->wow_tls_count ||
+        !process->wow_tls_blocks[index]) return;
+    uint64_t cr3 = process->cr3;
+    uint32_t size = process->wow_tls_sizes[index], block = 0;
+    if (!wow_read_user(cr3, WOW_TLS_VECTOR + index * 4u, &block, 4) && block)
+        for (uint32_t off = 0; off < size; off += WOW_PAGE)
+            if (vmm_virt_to_phys(cr3, block + off)) vmm_unmap(cr3, block + off);
+    { uint32_t zero = 0; wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &zero, 4); }
+    for (int i = 1; i < MAX_THREADS; i++) {
+        thread_t *t = &threads[i];
+        if (t->process != process || !t->wow64_tls_blocks[index]) continue;
+        block = t->wow_tls_blocks[index];
+        for (uint32_t off = 0; off < t->wow_tls_sizes[index]; off += WOW_PAGE)
+            if (vmm_virt_to_phys(cr3, block + off)) vmm_unmap(cr3, block + off);
+        if (t->wow64_tls_vector) { uint32_t zero = 0; wow_write_user(cr3, (uint64_t)t->wow64_tls_vector + index * 4u, &zero, 4); }
+        t->wow_tls_blocks[index] = 0; t->wow_tls_sizes[index] = 0;
+    }
+    block = process->wow_tls_blocks[index];
+    for (uint32_t off = 0; off < size; off += WOW_PAGE)
+        if (vmm_virt_to_phys(cr3, block + off)) vmm_unmap(cr3, block + off);
+    process->wow_tls_blocks[index] = 0; process->wow_tls_sizes[index] = 0;
+    while (process->wow_tls_count && !process->wow_tls_blocks[process->wow_tls_count - 1])
+        process->wow_tls_count--;
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].process == process) threads[i].wow_tls_count = process->wow_tls_count;
 }
+
 void Wow64CaptureTls(proc_t *process) {
     if (!process) return;
     process->wow_tls_count = wow_tls_next_index;
