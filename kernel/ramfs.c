@@ -112,7 +112,13 @@ static int mkdir_p(const char *path) {
 }
 void vfs_init_boot(const BootInfo *bi) {
     const BootFile *f = (const BootFile *)bi->files;
-    static const char *dirs[] = {\n        "/", "/Windows", "/Windows/System32", "/Windows/System32/drivers", "/Windows/System32/config",\n        "/Windows/SysWOW64", "/Windows/WinSxS", "/Windows/Fonts", "/Windows/Temp",\n        "/Program Files", "/Program Files/Common Files", "/ProgramData",\n        "/Users", "/Users/Default", "/Users/Public", "/Users/Public/Desktop",\n        "/Users/Public/Documents", "/Users/Public/Downloads", "/Temp"\n    };
+    static const char *dirs[] = {
+        "/", "/Windows", "/Windows/System32", "/Windows/System32/drivers", "/Windows/System32/config",
+        "/Windows/SysWOW64", "/Windows/WinSxS", "/Windows/Fonts", "/Windows/Temp",
+        "/Program Files", "/Program Files/Common Files", "/ProgramData",
+        "/Users", "/Users/Default", "/Users/Public", "/Users/Public/Desktop",
+        "/Users/Public/Documents", "/Users/Public/Downloads", "/Temp"
+    };
     for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) mkdir_p(dirs[i]);
     for (uint64_t i = 0; i < bi->file_count; i++) {
         char p[96];
