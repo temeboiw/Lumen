@@ -93,7 +93,12 @@ static int nt_path_from_unicode(const UNICODE_STRING *u, char *out) {
     if (!u || !u->Buffer || (u->Length & 1u) || u->Length > 190) return -1;
     const WCHAR *w=(const WCHAR *)(uintptr_t)u->Buffer; uint32_t n=u->Length/2, o=0;
     for(uint32_t i=0;i<n;i++){uint32_t c=w[i];if(c>0x7Fu||!c)return -1;out[o++]=(char)(c=='\\'?'/' : c);}
-    out[o]=0;return o?0:-1;
+    out[o]=0;
+    if (o >= 3 && out[1] == ':' && out[2] == '/') {
+        for (uint32_t i = 0; i <= o - 2; i++) out[i] = out[i + 2];
+        o -= 2;
+    }
+    return o?0:-1;
 }
 static NT_FILE_ENTRY *nt_file_get(HANDLE h) {
     uint32_t v=h;
