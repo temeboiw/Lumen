@@ -447,7 +447,14 @@ static int ldr_load_name(const char *name, uint32_t flags, int depth) {
     if (!rc && base != im.base && ldr_relocate(base, &im)) rc = -E_BADEXE;
     if (rc) { ldr_unmap(base, sz); memset(m, 0, sizeof *m); DbgPrint("LDR: mapping %s failed (%d)\n", file, rc); return rc; }
     ldr_read_dir0(base, im.is64, &m->exp_rva, &m->exp_size);
-    if (im.dir_rva[9] && im.dir_size[9]) {
+
+    DbgPrint("LDR: %s -> base=%lx size=%x entry=%lx%s\n", found_path, base, im.size, m->entry, base != im.base ? " (relocated)" : "");
+
+    if (!m->imageonly) {
+        rc = ldr_imports(slot, im.dir_rva[1], depth);
+        if (rc) { ldr_destroy(slot); return rc; }
+    }
+    if (!m->imageonly && im.dir_rva[9] && im.dir_size[9]) {
         if (S->wow) {
             if (Wow64RegisterDynamicTls(current, (uint32_t)base, im.size, im.dir_rva[9], im.dir_size[9])) {
                 DbgPrint("LDR: dynamic static TLS registration failed for %s\\n", file);
@@ -456,12 +463,6 @@ static int ldr_load_name(const char *name, uint32_t flags, int depth) {
         } else {
             DbgPrint("LDR: native x64 dynamic static TLS is not supported for %s\\n", file);
         }
-    }
-    DbgPrint("LDR: %s -> base=%lx size=%x entry=%lx%s\n", found_path, base, im.size, m->entry, base != im.base ? " (relocated)" : "");
-
-    if (!m->imageonly) {
-        rc = ldr_imports(slot, im.dir_rva[1], depth);
-        if (rc) { ldr_destroy(slot); return rc; }
     }
     m->seq = ++S->seq;
     m->state = (m->imageonly || !m->entry) ? LS_READY : LS_PENDING;
