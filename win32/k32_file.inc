@@ -328,6 +328,17 @@ EXPORT BOOL RemoveDirectoryW(const WCHAR *name) {
     if (sc(SYS_UNLINK, (long long)lp, 0, 0) < 0) { g_last_error = lp[1] ? ERROR_DIR_NOT_EMPTY : ERROR_ACCESS_DENIED; return 0; }
     return 1;
 }
+/* Lumen's RAM filesystem has no link objects or shared-inode support.
+   Expose the correct entry points and fail explicitly rather than fabricating
+   a copy (which would violate hard-link semantics) or a regular file. */
+EXPORT BOOL CreateHardLinkW(const WCHAR *new_name, const WCHAR *existing_name, void *security) {
+    (void)new_name; (void)existing_name; (void)security;
+    g_last_error = ERROR_NOT_SUPPORTED; return 0;
+}
+EXPORT BOOL CreateSymbolicLinkW(const WCHAR *link_name, const WCHAR *target_name, DWORD flags) {
+    (void)link_name; (void)target_name; (void)flags;
+    g_last_error = ERROR_NOT_SUPPORTED; return 0;
+}
 EXPORT BOOL DeleteFileW(const WCHAR *name) {
     char lp[96]; dirent_t d;
     if (wpath_to_lumen(name, lp)) return 0;
