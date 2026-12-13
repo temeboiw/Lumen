@@ -72,6 +72,7 @@ EXPORTS
     GetFileAttributesExW
     GetFileAttributesW
     GetFileInformationByHandle
+    GetFileInformationByHandleEx
     GetFileSize
     GetFileSizeEx
     GetFileTime
