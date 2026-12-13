@@ -106,6 +106,7 @@ EXPORTS
     GetSystemTimePreciseAsFileTime
     GetSystemWindowsDirectoryW
     GetTempFileNameW
+    GetTempPath2W
     GetTempPathW
     GetThreadId
     GetThreadLocale
