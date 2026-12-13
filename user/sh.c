@@ -111,7 +111,7 @@ static void cmd_network_stub(const char *cmd) {
     printf("%s: network support is not implemented in this build; this command is a stub.\\n", cmd);
 }
 static int is_network_command(const char *cmd) {
-    static const char *names[] = {"ipconfig","ping","tracert","traceroute","pathping","nslookup","netstat","route","arp","curl","wget","ftp","tftp","telnet","ssh","scp","sftp","net","netsh","bitsadmin","getmac","whois","winhttp","certutil"};
+    static const char *names[] = {"ipconfig","ping","tracert","traceroute","pathping","nslookup","netstat","route","arp","curl","wget","ftp","tftp","telnet","ssh","scp","sftp","net","netsh","bitsadmin","getmac","whois","winhttp","certutil","ftp.exe","telnet.exe"};
     for (unsigned i=0;i<sizeof names/sizeof names[0];i++) if (!kstr_ieq(cmd,names[i])) return 1;
     return 0;
 }
@@ -133,11 +133,17 @@ static void cmd_mem(void) {
 /* run a builtin; returns 1 if it was one */
 static int builtin(const char *cmd_in, char *rest) {
     char p[96];
-    static const char *al[][2] = { {"dir","ls"}, {"type","cat"}, {"copy","cp"}, {"xcopy","cp"}, {"del","rm"}, {"erase","rm"}, {"md","mkdir"}, {"rmdir","rm"}, {"rd","rm"}, {"tasklist","ps"}, {"chdir","cd"}, {"cls","clear"}, {"which","where"}, {"free","mem"}, {"uname","ver"} };
+    static const char *al[][2] = { {"dir","ls"}, {"type","cat"}, {"copy","cp"}, {"xcopy","cp"}, {"move","mv"}, {"more","cat"}, {"del","rm"}, {"erase","rm"}, {"md","mkdir"}, {"rmdir","rm"}, {"rd","rm"}, {"tasklist","ps"}, {"chdir","cd"}, {"cls","clear"}, {"which","where"}, {"free","mem"}, {"uname","ver"} };
     const char *cmd = cmd_in;
     for (unsigned i = 0; i < sizeof al / sizeof *al; i++) if (!kstr_ieq(cmd_in, al[i][0])) cmd = al[i][1];
 
     if (is_network_command(cmd)) { cmd_network_stub(cmd); return 1; }
+    if (!kstr_ieq(cmd,"taskkill") || !kstr_ieq(cmd,"ren") || !kstr_ieq(cmd,"attrib") ||
+        !kstr_ieq(cmd,"chkdsk") || !kstr_ieq(cmd,"sfc") || !kstr_ieq(cmd,"diskpart") ||
+        !kstr_ieq(cmd,"format") || !kstr_ieq(cmd,"label") || !kstr_ieq(cmd,"assoc") ||
+        !kstr_ieq(cmd,"ftype") || !kstr_ieq(cmd,"findstr") || !kstr_ieq(cmd,"fc") ||
+        !kstr_ieq(cmd,"comp") || !kstr_ieq(cmd,"sort") || !kstr_ieq(cmd,"tree") ||
+        !kstr_ieq(cmd,"sleep")) { printf("%s: command is not implemented yet.\\n",cmd); return 1; }
     if (!strcmp(cmd, "help")) cmd_help();
     else if (!strcmp(cmd, "clear")) clear_screen();
     else if (!strcmp(cmd, "where")) {
@@ -145,11 +151,11 @@ static int builtin(const char *cmd_in, char *rest) {
         else {
             char q[96]; dirent_t d;
             snprintf(q,sizeof q,"/Windows/System32/%s",rest);
-            if (!sys_stat(q,&d) && d.type==1) printf("C:\\\\Windows\\\\System32\\\\%s\\n",rest);
-            else { size_t n=strlen(q); if(n+4<sizeof q){memcpy(q+n,".exe",5); if(!sys_stat(q,&d)&&d.type==1) printf("C:\\\\Windows\\\\System32\\\\%s.exe\\n",rest); else printf("INFO: Could not find files for the given pattern(s).\\n");} }
+            if (!sys_stat(q,&d) && d.type==1) printf("C:\\Windows\\System32\\%s\\n",rest);
+            else { size_t n=strlen(q); if(n+4<sizeof q){memcpy(q+n,".exe",5); if(!sys_stat(q,&d)&&d.type==1) printf("C:\\Windows\\System32\\%s.exe\\n",rest); else printf("INFO: Could not find files for the given pattern(s).\\n");} }
         }
     }
-    else if (!strcmp(cmd, "whoami")) printf("LUMEN\\\\SYSTEM\\n");
+    else if (!strcmp(cmd, "whoami")) printf("LUMEN\\SYSTEM\\n");
     else if (!strcmp(cmd, "hostname")) printf("LUMEN\\n");
     else if (!strcmp(cmd, "top")) cmd_ps();
     else if (!strcmp(cmd, "true")) { }
