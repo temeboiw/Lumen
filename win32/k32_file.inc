@@ -299,6 +299,39 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
     }
     return 1;
 }
+/* SetFileInformationByHandle implements the safe subset supported by the RAM filesystem.
+   It has no persistent timestamps, mutable attributes, rename transaction or delete-pending
+   state, so those operations are rejected rather than silently misrepresented. */
+typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
+typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
+EXPORT BOOL SetFileInformationByHandle(HANDLE h, int cls, void *buffer, DWORD size) {
+    FH *f = fh_get(h, FK_FILE);
+    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
+    if (!buffer) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (cls == 6) { /* FileEndOfFileInfo */
+        if (size < sizeof(K32_SET_FILE_END_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+        K32_SET_FILE_END_INFO *o = buffer;
+        if (o->EndOfFile != 0) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
+        long long fd = sc(SYS_OPEN, (long long)f->path, O_WRITE | O_TRUNC, 0);
+        if (fd < 0) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
+        sc(SYS_CLOSE, fd, 0, 0);
+        return 1;
+    }
+    if (cls == 0) { /* FileBasicInfo: accept a no-op only; timestamps are not stored. */
+        if (size < sizeof(K32_SET_FILE_BASIC_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+        K32_SET_FILE_BASIC_INFO *o = buffer;
+        dirent_t d;
+        if (lstat_(f->path, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
+        DWORD current = d.type == 2 ? 0x10u : 0x80u;
+        if (o->CreationTime || o->LastAccessTime || o->LastWriteTime || o->ChangeTime ||
+            (o->FileAttributes && o->FileAttributes != current)) {
+            g_last_error = ERROR_NOT_SUPPORTED; return 0;
+        }
+        return 1;
+    }
+    g_last_error = ERROR_NOT_SUPPORTED;
+    return 0;
+}
 EXPORT BOOL FlushFileBuffers(HANDLE h) { if (is_console(h) || fh_get(h, FK_FILE)) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* RAM filesystem: always flushed */
 EXPORT BOOL AreFileApisANSI(void) { return 1; }
 
