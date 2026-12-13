@@ -873,6 +873,13 @@ EXPORT void GetSystemTimeAsFileTime(FILETIME *ft) {
     ft->lo = (DWORD)v; ft->hi = (DWORD)(v >> 32);
 }
 
+/* The platform clock currently has RTC resolution. Keep this ABI-compatible
+   entry point backed by the same clock conversion as GetSystemTimeAsFileTime. */
+EXPORT void GetSystemTimePreciseAsFileTime(FILETIME *ft) {
+    GetSystemTimeAsFileTime(ft);
+}
+
+
 /* ---- modules: only the program and this DLL exist; their export tables can be searched ---- */
 static const uint8_t *pe_nt(uintptr_t base) {
     const uint8_t *b = (const uint8_t *)base;
