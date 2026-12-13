@@ -90,7 +90,7 @@ typedef struct { uint32_t NextEntryOffset, FileIndex, FileNameLength; WCHAR File
 typedef struct { uint8_t used, directory; int32_t fd; uint32_t cursor; char path[96]; } NT_FILE_ENTRY;
 static NT_FILE_ENTRY nt_files[NT_FILE_SLOTS];
 static int nt_path_from_unicode(const UNICODE_STRING *u, char *out) {
-    if (!u || !u->Buffer || (u->Length & 1u) || u->Length > 512) return -1;
+    if (!u || !u->Buffer || (u->Length & 1u) || u->Length > 190) return -1;
     const WCHAR *w=(const WCHAR *)(uintptr_t)u->Buffer; uint32_t n=u->Length/2, o=0;
     for(uint32_t i=0;i<n;i++){uint32_t c=w[i];if(c>0x7Fu||!c)return -1;out[o++]=(char)(c=='\\'?'/' : c);}
     out[o]=0;return o?0:-1;
