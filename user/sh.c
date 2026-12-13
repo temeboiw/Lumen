@@ -85,6 +85,20 @@ static void cmd_ls(const char *arg) {
     }
     if (!n) { dirent_t s; if (sys_stat(p, &s) || s.type != 2) printf("\x1b[91mls: %s: not a directory\x1b[0m\n", p); }
 }
+
+static void cmd_dir(const char *arg) {
+    char p[96], wp[100]; abspath(*arg ? arg : ".", p);
+    int o=0; wp[o++]='C'; wp[o++]=':';
+    for (const char *q=p; *q && o<98; q++) wp[o++]=*q=='/'?'\\\\':*q;
+    wp[o]=0;
+    printf(" Directory of %s\\n\\n",wp);
+    dirent_t d; unsigned long long files=0,bytes=0; unsigned dirs=0;
+    for (int i=0; sys_readdir(p,i,&d)==0; i++) {
+        if (d.type==2) { printf("%-22s <DIR>\\n",d.name); dirs++; }
+        else { printf("%-22s %10llu bytes\\n",d.name,d.size); files++; bytes+=d.size; }
+    }
+    printf(" %llu File(s)  %llu bytes\\n %u Dir(s)\\n",files,bytes,dirs);
+}
 static void cmd_cat(const char *f) {
     if (!*f) { printf("usage: cat <file>\n"); return; }
     char p[96]; abspath(f, p);
@@ -133,7 +147,7 @@ static void cmd_mem(void) {
 /* run a builtin; returns 1 if it was one */
 static int builtin(const char *cmd_in, char *rest) {
     char p[96];
-    static const char *al[][2] = { {"dir","ls"}, {"type","cat"}, {"copy","cp"}, {"xcopy","cp"}, {"move","mv"}, {"more","cat"}, {"del","rm"}, {"erase","rm"}, {"md","mkdir"}, {"rmdir","rm"}, {"rd","rm"}, {"tasklist","ps"}, {"chdir","cd"}, {"cls","clear"}, {"which","where"}, {"free","mem"}, {"uname","ver"} };
+    static const char *al[][2] = { {"type","cat"}, {"copy","cp"}, {"xcopy","cp"}, {"move","mv"}, {"more","cat"}, {"del","rm"}, {"erase","rm"}, {"md","mkdir"}, {"rmdir","rm"}, {"rd","rm"}, {"tasklist","ps"}, {"chdir","cd"}, {"cls","clear"}, {"which","where"}, {"free","mem"}, {"uname","ver"} };
     const char *cmd = cmd_in;
     for (unsigned i = 0; i < sizeof al / sizeof *al; i++) if (!kstr_ieq(cmd_in, al[i][0])) cmd = al[i][1];
 
@@ -160,7 +174,7 @@ static int builtin(const char *cmd_in, char *rest) {
     else if (!strcmp(cmd, "top")) cmd_ps();
     else if (!strcmp(cmd, "true")) { }
     else if (!strcmp(cmd, "false")) printf("false\n");
-    else if (!strcmp(cmd, "ls")) cmd_ls(rest);
+    else if (!strcmp(cmd, "dir")) cmd_dir(rest);\n    else if (!strcmp(cmd, "ls")) cmd_ls(rest);
     else if (!strcmp(cmd, "cat")) cmd_cat(rest);
 
     else if (!strcmp(cmd, "cp")) cmd_cp(rest);
