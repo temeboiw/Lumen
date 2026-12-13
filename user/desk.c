@@ -75,7 +75,7 @@ enum { A_FILES, A_TERM, A_MON, A_PAINT, A_CLOCK, NAPPS };
 typedef struct { int open, x, y, w, h; } win_t;
 static win_t wins[NAPPS];
 static int zorder[NAPPS], nz, focus = -1;
-static const char *titles[NAPPS] = { "Files", "Terminal", "System Monitor", "Paint", "Clock" };
+static const char *titles[NAPPS] = { "File Explorer", "Command Prompt", "System Monitor", "Paint", "Clock" };
 static const char letters[NAPPS] = { 'F', 'T', 'M', 'P', 'C' };
 static const uint32_t icol[NAPPS] = { 0x7aa2f7, 0x9ece6a, 0xe0af68, 0xbb9af7, 0x7dcfff };
 #define TITLE_H 28
@@ -87,7 +87,7 @@ static void raise_win(int a) { if (focus >= 0 && focus != a) wdamage(focus); z_r
 static void close_win(int a) { wdamage(a); wins[a].open = 0; z_remove(a); focus = nz ? zorder[nz - 1] : -1; if (focus >= 0) wdamage(focus); damage(0, H - DOCK_H, W, DOCK_H); }
 
 /* ---------- Files ---------- */
-static char fcwd[96] = "/";
+static char fcwd[96] = "/Windows/System32";
 static dirent_t fent[32];
 static int fn;
 static void files_reload(void) { fn = 0; dirent_t d; for (int i = 0; i < 32 && sys_readdir(fcwd, i, &d) == 0; i++) fent[fn++] = d; }
@@ -127,7 +127,7 @@ static char tl[TROWS][TCOLS + 1];
 static int tn;
 static char tin[56];
 static int tin_len;
-static char tcwd[96] = "/";
+static char tcwd[96] = "/Windows/System32";
 static void tpush(const char *s, int len) {
     if (tn == TROWS) { memmove(tl[0], tl[1], (TROWS - 1) * (TCOLS + 1)); tn = TROWS - 1; }
     int l = len > TCOLS ? TCOLS : len; memcpy(tl[tn], s, (size_t)l); tl[tn][l] = 0; tn++;
@@ -299,7 +299,7 @@ static void open_app(int a) {
         if (wins[a].y + wins[a].h > H - DOCK_H) wins[a].y = H - DOCK_H - wins[a].h - 10;
         if (wins[a].x < 0) wins[a].x = 0; if (wins[a].y < 0) wins[a].y = 0;
         if (a == A_FILES) files_reload();
-        if (a == A_TERM && !tn) { tp("LUMEN terminal - type 'help'"); }
+        if (a == A_TERM && !tn) { tp("LUMEN Command Prompt - C:\\Windows\\System32"); tp("Type help for commands."); }
     }
     raise_win(a);
 }
