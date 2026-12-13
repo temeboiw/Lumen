@@ -121,10 +121,10 @@ EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,
     if(path[0]!='/'){
         NT_FILE_ENTRY *root=nt_file_get(oa->RootDirectory);
         if(!root||!root->directory)return STATUS_INVALID_PARAMETER;
-        uint32_t n=0;while(root->path[n]&&n<90){joined[n]=root->path[n];n++;}
-        if(n&&joined[n-1]!='/')joined[n++]='/';
-        for(uint32_t i=0;path[i]&&n<94;i++)joined[n++]=path[i];
-        if(path[0]&&n>=95)return STATUS_INVALID_PARAMETER;joined[n]=0;
+        uint32_t n=0;while(root->path[n]){if(n>=90)return STATUS_INVALID_PARAMETER;joined[n]=root->path[n];n++;}
+        if(n&&joined[n-1]!='/'){if(n>=95)return STATUS_INVALID_PARAMETER;joined[n++]='/';}
+        for(uint32_t i=0;path[i];i++){if(n>=95)return STATUS_INVALID_PARAMETER;joined[n++]=path[i];}
+        joined[n]=0;
     }else {uint32_t i=0;while(path[i]&&i<95){joined[i]=path[i];i++;}if(path[i])return STATUS_INVALID_PARAMETER;joined[i]=0;}
     dirent_t de;int exists=sc(SYS_STAT,(uint32_t)(uintptr_t)joined,(uint32_t)(uintptr_t)&de,0)==0;
     int want_dir=(options&1u)!=0;
