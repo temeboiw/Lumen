@@ -725,6 +725,19 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
          (uint64_t)td.end > (uint64_t)image_base + image_size)) ||
         !td.index || td.index < image_base ||
         (uint64_t)td.index + 4 > (uint64_t)image_base + image_size) return -1;
+    if (td.callbacks) {
+        if (td.callbacks < image_base || (uint64_t)td.callbacks + 4 > (uint64_t)image_base + image_size) return -1;
+        int terminated = 0;
+        for (uint32_t i = 0; i < WOW_TLS_CALLBACK_MAX; i++) {
+            uint32_t callback;
+            uint64_t va = (uint64_t)td.callbacks + (uint64_t)i * 4;
+            if (va + 4 > (uint64_t)image_base + image_size ||
+                wow_read_user(cr3, va, &callback, 4)) return -1;
+            if (!callback) { terminated = 1; break; }
+            if (callback < image_base || callback >= (uint64_t)image_base + image_size) return -1;
+        }
+        if (!terminated) return -1;
+    }
     uint32_t raw = td.end - td.start;
     uint64_t total64 = (uint64_t)raw + td.zero_fill;
     if (total64 > WOW_TLS_BLOCK_MAX) return -1;
@@ -759,6 +772,7 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
     }
     return 0;
 fail:
+    { uint32_t zero_index = 0; wow_write_user(cr3, td.index, &zero_index, 4); }
     for (int i = 1; i < MAX_THREADS; i++) if (thread_blocks[i]) {
         if (threads[i].wow64_tls_vector)
             wow_write_user(cr3, (uint64_t)threads[i].wow64_tls_vector + index * 4u, &zero, 4);
