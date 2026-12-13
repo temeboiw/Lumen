@@ -111,7 +111,7 @@ static void cmd_network_stub(const char *cmd) {
     printf("%s: network support is not implemented in this build; this command is a stub.\n", cmd);
 }
 static int is_network_command(const char *cmd) {
-    static const char *names[] = {"ipconfig","ping","tracert","traceroute","pathping","nslookup","netstat","route","arp","curl","wget","ftp","tftp","telnet","ssh","scp","sftp","net","netsh","bitsadmin","getmac","whois","winhttp","certutil","ftp.exe","telnet.exe"};
+    static const char *names[] = {"ipconfig","ping","tracert","traceroute","pathping","nslookup","netstat","route","arp","curl","wget","ftp","tftp","telnet","ssh","scp","sftp","net","netsh","bitsadmin","getmac","whois","winhttp","certutil","ftp.exe","telnet.exe","dig","host","nc","ncat","socat","ifconfig","iwconfig","iw","nmcli","resolvectl","mtr","tcpdump","wireshark","aria2c","rsync","rclone","http","https","wget2"};
     for (unsigned i=0;i<sizeof names/sizeof names[0];i++) if (!kstr_ieq(cmd,names[i])) return 1;
     return 0;
 }
