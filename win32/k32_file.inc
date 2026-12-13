@@ -228,6 +228,35 @@ EXPORT BOOL SetFilePointerEx(HANDLE h, int64_t dist, int64_t *newpos, DWORD meth
     if (newpos) *newpos = r;
     return 1;
 }
+typedef struct {
+    DWORD dwFileAttributes;
+    FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+    DWORD dwVolumeSerialNumber, nFileSizeHigh, nFileSizeLow;
+    DWORD nNumberOfLinks, dwFileIndexHigh, dwFileIndexLow;
+} BY_HANDLE_FILE_INFORMATION;
+EXPORT BOOL GetFileInformationByHandle(HANDLE h, BY_HANDLE_FILE_INFORMATION *info) {
+    FH *f = fh_get(h, 0);
+    dirent_t d;
+    if (!f || (f->kind != FK_FILE && f->kind != FK_DIR)) {
+        g_last_error = ERROR_INVALID_HANDLE; return 0;
+    }
+    if (!info) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (lstat_(f->path, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
+    memset(info, 0, sizeof *info);
+    info->dwFileAttributes = d.type == 2 ? 0x10u : 0x80u;
+    info->dwVolumeSerialNumber = 1;
+    info->nFileSizeHigh = (DWORD)((uint64_t)d.size >> 32);
+    info->nFileSizeLow = (DWORD)d.size;
+    info->nNumberOfLinks = 1;
+    /* The RAM filesystem has no timestamps or inode numbers. Derive a stable
+       per-path file index instead of returning uninitialised stack data. */
+    uint32_t hash = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)f->path; *p; ++p)
+        hash = (hash ^ *p) * 16777619u;
+    info->dwFileIndexLow = hash;
+    return 1;
+}
+
 EXPORT BOOL GetFileSizeEx(HANDLE h, int64_t *size) {
     FH *f = fh_get(h, FK_FILE);
     dirent_t d;
