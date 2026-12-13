@@ -29,7 +29,7 @@ K32_STUBS = [  # (name, nargs, kind)
  ('ActivateActCtx',2,'ns'),('CreateActCtxW',1,'neg1ns'),('DeactivateActCtx',2,'ns'),('ReleaseActCtx',1,'void'),
  ('CopyFileW',3,'ns'),('CopyFileExW',6,'ns'),('CreateFileMappingW',6,'ns'),('CreateProcessW',10,'ns'),('CreateSemaphoreW',4,'ns'),
  ('CreateToolhelp32Snapshot',2,'neg1ns'),('DeviceIoControl',8,'ns'),('DuplicateHandle',7,'ns'),('GetDiskFreeSpaceW',5,'ns'),
- ('GetExitCodeProcess',2,'ns'),('GetFileInformationByHandle',2,'ns'),('GetFileTime',4,'ns'),('GetOverlappedResult',4,'ns'),
+ ('GetExitCodeProcess',2,'ns'),('GetFileTime',4,'ns'),('GetOverlappedResult',4,'ns'),
  ('GetProcessTimes',5,'ns'),('MapViewOfFile',5,'ns'),('OpenEventA',3,'nf'),('OpenEventW',3,'nf'),('OpenMutexW',3,'nf'),('OpenProcess',3,'ad'),
  ('Process32FirstW',2,'nomore'),('Process32NextW',2,'nomore'),('ReadConsoleW',5,'ns'),('ReleaseSemaphore',3,'ns'),('ResumeThread',1,'neg1ns'),
  ('SetEndOfFile',1,'ns'),('SetFileTime',4,'ns'),('UnmapViewOfFile',1,'ns'),('VirtualQuery',3,'ns'),('SetThreadPriority',2,'one'),
