@@ -185,6 +185,7 @@ static BOOL file_close(HANDLE h) {
     FH *f = fh_get(h, 0);
     if (!f || f->kind == FK_FIND) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     if (f->kind == FK_FILE) sc(SYS_CLOSE, f->fd, 0, 0);
+    if (f->root && f->kind == FK_FILE) sc(SYS_UNLINK, (long long)f->path, 0, 0);
     fh_release(f);
     return 1;
 }
@@ -288,7 +289,7 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
     } else if (cls == 1) {
         K32_FILE_STANDARD_INFO *o = buffer; memset(o, 0, sizeof *o);
         o->AllocationSize = (int64_t)d.size; o->EndOfFile = (int64_t)d.size;
-        o->NumberOfLinks = 1; o->Directory = d.type == 2;
+        o->NumberOfLinks = 1; o->DeletePending = f->root ? 1 : 0; o->Directory = d.type == 2;
     } else if (cls == 9) {
         K32_FILE_ATTRIBUTE_TAG_INFO *o = buffer; o->FileAttributes = attr; o->ReparseTag = 0;
     } else {
@@ -304,10 +305,16 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
    state, so those operations are rejected rather than silently misrepresented. */
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
 typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
+typedef struct { uint8_t DeleteFile; } K32_SET_FILE_DISPOSITION_INFO;
 EXPORT BOOL SetFileInformationByHandle(HANDLE h, int cls, void *buffer, DWORD size) {
     FH *f = fh_get(h, FK_FILE);
     if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
     if (!buffer) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    if (cls == 4) { /* FileDispositionInfo: delete when this handle closes. */
+        if (size < sizeof(K32_SET_FILE_DISPOSITION_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
+        f->root = ((K32_SET_FILE_DISPOSITION_INFO *)buffer)->DeleteFile ? 1 : 0;
+        return 1;
+    }
     if (cls == 6) { /* FileEndOfFileInfo */
         if (size < sizeof(K32_SET_FILE_END_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
         K32_SET_FILE_END_INFO *o = buffer;
