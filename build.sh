@@ -199,16 +199,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\drivers\viogpudo.sys
 \Windows\System32\drivers\nvprobe.sys
 \Windows\System32\config\bootdrivers.txt
-\Windows\System32\smss.exe
-\Windows\System32\cmd.exe
-\Windows\System32\setup.exe
-\Windows\System32\explorer.exe
-\Windows\System32\systeminfo.exe
-\Windows\System32\hello.exe
-\Windows\System32\plasma.exe
-\Windows\System32\stars.exe
-\Windows\System32\lspci.exe
-\Windows\System32\dxdiag.exe
+
 \Windows\System32\kernel32.dll
 \Windows\System32\ntdll.dll
 \Windows\System32\w64unwind.exe
@@ -259,6 +250,12 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\SysWOW64\w32ldrdll3.dll
 \readme.txt
 EOT
+
+# Every executable produced by this build is installed and preloaded automatically.
+for f in "$B"/user/*.exe; do
+  [ -f "$f" ] || continue
+  printf '%s\n' "\\Windows\\System32\\$(basename "$f")" >> "$B/config/bootfiles.txt"
+done
 
 # files dropped into extras/ (e.g. a program to try on Lumen) are copied to \Windows\System32 and preloaded like everything else
 for f in extras/*; do
