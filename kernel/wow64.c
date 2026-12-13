@@ -772,7 +772,7 @@ int Wow64RegisterDynamicTls(proc_t *process, uint32_t image_base, uint32_t image
         threads[i].wow_tls_sizes[index] = alloc;
         threads[i].wow_tls_count = process->wow_tls_count;
     }
-    return 0;
+    return (int)index + 1;
 fail:
     { uint32_t zero_index = 0; wow_write_user(cr3, td.index, &zero_index, 4); }
     for (int i = 1; i < MAX_THREADS; i++) if (thread_blocks[i]) {
