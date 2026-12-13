@@ -5,7 +5,7 @@
 static char hist[HIST][MAXLINE + 1];
 static int hist_n;
 static char filebuf[4096];
-static char cwd[96] = "/";
+static char cwd[96] = "/Windows/System32";
 
 static void winpath(char *out, int max) {      /* /Windows/System32 -> C:\\Windows\\System32 */
     int o = 0; out[o++] = 'C'; out[o++] = ':';
