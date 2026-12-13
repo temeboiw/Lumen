@@ -30,6 +30,7 @@ EXPORTS
     EncodePointer
     EnterCriticalSection
     EnumSystemLocalesW
+    EnumSystemLocalesEx
     ExitProcess
     ExitThread
     ExpandEnvironmentStringsW
@@ -104,6 +105,7 @@ EXPORTS
     GetSystemTime
     GetSystemTimeAsFileTime
     GetSystemTimePreciseAsFileTime
+    GetUserDefaultLocaleName
     GetSystemWindowsDirectoryW
     GetTempFileNameW
     GetTempPath2W
@@ -142,10 +144,13 @@ EXPORTS
     IsProcessorFeaturePresent
     IsValidCodePage
     IsValidLocale
+    IsValidLocaleName
     IsWow64Process
     IsWow64Process2
     LCMapStringEx
     LCMapStringW
+    LCIDToLocaleName
+    LocaleNameToLCID
     LeaveCriticalSection
     LoadLibraryA
     LoadLibraryExA
