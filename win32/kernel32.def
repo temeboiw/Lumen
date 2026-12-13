@@ -65,6 +65,7 @@ EXPORTS
     GetCurrentProcessId
     GetCurrentThread
     GetCurrentThreadId
+    GetDateFormatEx
     GetDateFormatW
     GetDiskFreeSpaceW
     GetDriveTypeW
@@ -117,6 +118,7 @@ EXPORTS
     GetThreadLocale
     GetTickCount
     GetTickCount64
+    GetTimeFormatEx
     GetTimeFormatW
     GetTimeZoneInformation
     GetUserDefaultLCID
