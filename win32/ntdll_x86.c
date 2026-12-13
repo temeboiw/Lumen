@@ -74,6 +74,95 @@ EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULO
     }
     return STATUS_NOT_IMPLEMENTED;
 }
+
+#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034u)
+#define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035u)
+#define STATUS_NOT_A_DIRECTORY ((NTSTATUS)0xC0000103u)
+#define STATUS_NO_MORE_FILES ((NTSTATUS)0x80000006u)
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023u)
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022u)
+#define NT_FILE_TAG 0x60000000u
+#define NT_FILE_MASK 0x0FFFFFFFu
+#define NT_FILE_SLOTS 32
+typedef struct { ULONG Length; HANDLE RootDirectory; UNICODE_STRING *ObjectName; ULONG Attributes; uint32_t SecurityDescriptor, SecurityQualityOfService; } OBJECT_ATTRIBUTES_X86;
+typedef struct { union { NTSTATUS Status; uint32_t Pointer; }; uint32_t Information; } IO_STATUS_BLOCK_X86;
+typedef struct { uint32_t NextEntryOffset, FileIndex, FileNameLength; WCHAR FileName[1]; } FILE_NAMES_INFORMATION_X86;
+typedef struct { uint8_t used, directory; int32_t fd; uint32_t cursor; char path[96]; } NT_FILE_ENTRY;
+static NT_FILE_ENTRY nt_files[NT_FILE_SLOTS];
+static int nt_path_from_unicode(const UNICODE_STRING *u, char *out) {
+    if (!u || !u->Buffer || (u->Length & 1u) || u->Length > 512) return -1;
+    const WCHAR *w=(const WCHAR *)(uintptr_t)u->Buffer; uint32_t n=u->Length/2, o=0;
+    for(uint32_t i=0;i<n;i++){uint32_t c=w[i];if(c>0x7Fu||!c)return -1;out[o++]=(char)(c=='\\'?'/' : c);}
+    out[o]=0;return o?0:-1;
+}
+static NT_FILE_ENTRY *nt_file_get(HANDLE h) {
+    uint32_t v=h;
+    if((v&0xF0000000u)!=NT_FILE_TAG)return 0;
+    uint32_t i=v&NT_FILE_MASK;
+    if(i>=NT_FILE_SLOTS||!nt_files[i].used)return 0;
+    return &nt_files[i];
+}
+static HANDLE nt_file_alloc(NT_FILE_ENTRY **out) {
+    for(uint32_t i=0;i<NT_FILE_SLOTS;i++)if(!nt_files[i].used){
+        zero(&nt_files[i],sizeof nt_files[i]);nt_files[i].used=1;*out=&nt_files[i];return NT_FILE_TAG|i;
+    }return 0;
+}
+EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,IO_STATUS_BLOCK_X86 *ios,
+                              int64_t *allocation,ULONG attrs,ULONG share,ULONG disposition,ULONG options,
+                              void *ea,ULONG ea_len) {
+    (void)allocation;(void)attrs;(void)share;(void)ea;(void)ea_len;
+    if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios)return STATUS_INVALID_PARAMETER;
+    char path[96], joined[96];if(nt_path_from_unicode(oa->ObjectName,path))return STATUS_INVALID_PARAMETER;
+    if(path[0]!='/'){
+        NT_FILE_ENTRY *root=nt_file_get(oa->RootDirectory);
+        if(!root||!root->directory)return STATUS_INVALID_PARAMETER;
+        uint32_t n=0;while(root->path[n]&&n<90){joined[n]=root->path[n];n++;}
+        if(n&&joined[n-1]!='/')joined[n++]='/';
+        for(uint32_t i=0;path[i]&&n<94;i++)joined[n++]=path[i];
+        if(path[0]&&n>=95)return STATUS_INVALID_PARAMETER;joined[n]=0;
+    }else {uint32_t i=0;while(path[i]&&i<95){joined[i]=path[i];i++;}if(path[i])return STATUS_INVALID_PARAMETER;joined[i]=0;}
+    dirent_t de;int exists=sc(SYS_STAT,(uint32_t)(uintptr_t)joined,(uint32_t)(uintptr_t)&de,0)==0;
+    int want_dir=(options&1u)!=0;
+    if(exists&&disposition==2)return STATUS_OBJECT_NAME_COLLISION;
+    if(!exists&&disposition==1)return STATUS_OBJECT_NAME_NOT_FOUND;
+    if(want_dir){
+        if(exists&&de.type!=2)return STATUS_NOT_A_DIRECTORY;
+        if(!exists){if(disposition!=2&&disposition!=3&&disposition!=5)return STATUS_OBJECT_NAME_NOT_FOUND;
+            if(sc(SYS_MKDIR,(uint32_t)(uintptr_t)joined,0,0)<0)return STATUS_ACCESS_DENIED;}
+    }else{
+        if(exists&&de.type==2)return STATUS_NOT_A_DIRECTORY;
+        int flags=0;if(access&0x00000001u)flags|=O_READ;if(access&(0x00000002u|0x00000004u))flags|=O_WRITE;
+        if(!flags)flags=O_READ;
+        if(disposition==2||disposition==3||disposition==5)flags|=O_CREATE;
+        if(disposition==0||disposition==4||disposition==5)flags|=O_TRUNC;
+        int fd=sc(SYS_OPEN,(uint32_t)(uintptr_t)joined,(uint32_t)flags,0);
+        if(fd<0)return exists?STATUS_ACCESS_DENIED:STATUS_OBJECT_NAME_NOT_FOUND;
+        NT_FILE_ENTRY *e;HANDLE h=nt_file_alloc(&e);if(!h){sc(SYS_CLOSE,(uint32_t)fd,0,0);return STATUS_ACCESS_DENIED;}
+        e->fd=fd;e->directory=0;for(uint32_t i=0;joined[i];i++)e->path[i]=joined[i];
+        *out=h;ios->Status=STATUS_SUCCESS;ios->Information=exists?3u:2u;return STATUS_SUCCESS;
+    }
+    NT_FILE_ENTRY *e;HANDLE h=nt_file_alloc(&e);if(!h)return STATUS_ACCESS_DENIED;
+    e->fd=-1;e->directory=1;for(uint32_t i=0;joined[i];i++)e->path[i]=joined[i];
+    *out=h;ios->Status=STATUS_SUCCESS;ios->Information=exists?1u:2u;return STATUS_SUCCESS;
+}
+EXPORT NTSTATUS NtQueryDirectoryFile(HANDLE h,HANDLE event,void *apc,void *ctx,IO_STATUS_BLOCK_X86 *ios,
+                                      void *buffer,ULONG length,ULONG info_class,BOOL single,
+                                      UNICODE_STRING *filter,BOOL restart) {
+    (void)event;(void)apc;(void)ctx;(void)filter;
+    NT_FILE_ENTRY *e=nt_file_get(h);
+    if(!e||!e->directory)return STATUS_INVALID_HANDLE;
+    if(!ios||!buffer||info_class!=12u)return STATUS_INVALID_PARAMETER; /* FileNamesInformation */
+    if(length<sizeof(FILE_NAMES_INFORMATION_X86))return STATUS_BUFFER_TOO_SMALL;
+    if(restart)e->cursor=0;
+    dirent_t d;if(sc(SYS_READDIR,(uint32_t)(uintptr_t)e->path,e->cursor,(uint32_t)(uintptr_t)&d)<0){
+        ios->Status=STATUS_NO_MORE_FILES;ios->Information=0;return STATUS_NO_MORE_FILES;}
+    uint32_t chars=0;while(d.name[chars]&&chars<48)chars++;
+    uint32_t bytes=chars*2, need=(uint32_t)offsetof(FILE_NAMES_INFORMATION_X86,FileName)+bytes;
+    if(need>length){ios->Status=STATUS_BUFFER_TOO_SMALL;ios->Information=0;return STATUS_BUFFER_TOO_SMALL;}
+    FILE_NAMES_INFORMATION_X86 *o=buffer;o->NextEntryOffset=0;o->FileIndex=e->cursor;o->FileNameLength=bytes;
+    for(uint32_t i=0;i<chars;i++)o->FileName[i]=(uint8_t)d.name[i];
+    e->cursor++;ios->Status=STATUS_SUCCESS;ios->Information=need;(void)single;return STATUS_SUCCESS;
+}
 EXPORT NTSTATUS NtClose(HANDLE h){
     if ((h & 0xF0000000u) == K32_THREAD_HANDLE_TAG) {
         int32_t r=sc(SYS_THREAD_CLOSE,h & K32_THREAD_HANDLE_MASK,0,0);
