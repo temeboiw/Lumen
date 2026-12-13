@@ -95,7 +95,7 @@ static void files_draw(int x, int y, int w, int h) {
     (void)h;
     fillr(x, y, w, h, col(0x1a1b26));
     char win_cwd[112]; int wp = 0; win_cwd[wp++] = 'C'; win_cwd[wp++] = ':';
-    for (const char *q = fcwd; *q && wp < (int)sizeof win_cwd - 1; q++) win_cwd[wp++] = *q == '/' ? '\\\\' : *q;
+    for (const char *q = fcwd; *q && wp < (int)sizeof win_cwd - 1; q++) win_cwd[wp++] = *q == '/' ? '\\' : *q;
     win_cwd[wp] = 0;
     text(x + 12, y + 8, win_cwd, col(0xe0af68), 1);
     fillr(x + 8, y + 28, w - 16, 1, col(0x3b4261));
@@ -196,7 +196,7 @@ static void term_draw(int x, int y, int w, int h) {
     for (int i = 0; i < tn; i++) text(x + 10, y + 8 + i * 16, tl[i], col(0xc0caf5), 1);
     int iy = y + 8 + (tn < TROWS ? tn : TROWS) * 16;
     char prompt[120]; int pp = 0; prompt[pp++] = 'C'; prompt[pp++] = ':';
-    for (const char *q = tcwd; *q && pp < (int)sizeof prompt - 4; q++) prompt[pp++] = *q == '/' ? '\\\\' : *q;
+    for (const char *q = tcwd; *q && pp < (int)sizeof prompt - 4; q++) prompt[pp++] = *q == '/' ? '\\' : *q;
     prompt[pp++] = '>'; prompt[pp++] = ' '; prompt[pp] = 0;
     text(x + 10, iy, prompt, col(0x9ece6a), 1);
     char b[60]; memcpy(b, tin, (size_t)tin_len); b[tin_len] = 0;
