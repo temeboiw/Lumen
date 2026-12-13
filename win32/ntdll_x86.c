@@ -138,7 +138,7 @@ EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,
         if(exists&&de.type==2)return STATUS_NOT_A_DIRECTORY;
         int flags=0;if(access&0x00000001u)flags|=O_READ;if(access&(0x00000002u|0x00000004u))flags|=O_WRITE;
         if(!flags)flags=O_READ;
-        if(disposition==2||disposition==3||disposition==5)flags|=O_CREATE;
+        if(disposition==0||disposition==2||disposition==3||disposition==5)flags|=O_CREATE;
         if(disposition==0||disposition==4||disposition==5)flags|=O_TRUNC;
         int fd=sc(SYS_OPEN,(uint32_t)(uintptr_t)joined,(uint32_t)flags,0);
         if(fd<0)return exists?STATUS_ACCESS_DENIED:STATUS_OBJECT_NAME_NOT_FOUND;
