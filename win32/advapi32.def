@@ -17,3 +17,43 @@ EXPORTS
     RegQueryInfoKeyW
     RegQueryValueExW
     RegSetValueExW
+    AccessCheck
+    AdjustTokenPrivileges
+    AllocateAndInitializeSid
+    BuildTrusteeWithSidW
+    ChangeServiceConfig2W
+    ChangeServiceConfigW
+    CloseServiceHandle
+    ControlService
+    ConvertSecurityDescriptorToStringSecurityDescriptorW
+    ConvertSidToStringSidW
+    ConvertStringSidToSidW
+    CreateServiceW
+    DeleteService
+    DuplicateToken
+    EnumDependentServicesW
+    FreeSid
+    GetFileSecurityW
+    GetNamedSecurityInfoW
+    GetSecurityDescriptorControl
+    GetSecurityDescriptorDacl
+    GetSecurityDescriptorSacl
+    InitializeSecurityDescriptor
+    InitiateSystemShutdownW
+    IsValidSecurityDescriptor
+    MapGenericMask
+    OpenSCManagerW
+    OpenServiceW
+    OpenThreadToken
+    QueryServiceConfig2W
+    QueryServiceConfigW
+    QueryServiceObjectSecurity
+    QueryServiceStatusEx
+    RegGetKeySecurity
+    RegRenameKey
+    SetEntriesInAclW
+    SetNamedSecurityInfoW
+    SetSecurityDescriptorDacl
+    SetServiceObjectSecurity
+    StartServiceW
+    LookupPrivilegeValueW

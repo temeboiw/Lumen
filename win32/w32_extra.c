@@ -407,6 +407,7 @@ EXPORT DWORD LsaNtStatusToWinError(LONG status) {
     default: return ERROR_MR_MID_NOT_FOUND;                                     /* what Windows returns for an unmapped status */
     }
 }
+#include "adv_stubs.inc"
 #endif /* BUILD_ADVAPI32 */
 
 #ifdef BUILD_OLE32
@@ -518,6 +519,7 @@ EXPORT HRESULT CoGetMalloc(DWORD context, IMalloc **out) {
 EXPORT void *CoTaskMemAlloc(SIZE_T n) { return com_alloc(n); }
 EXPORT void CoTaskMemFree(void *p) { im_free(&g_task_malloc, p); }
 EXPORT void *CoTaskMemRealloc(void *p, SIZE_T n) { return im_realloc(&g_task_malloc, p, n); }
+#include "ole_stubs.inc"
 #endif /* BUILD_OLE32 */
 
 #ifdef BUILD_OLEAUT32
@@ -949,6 +951,7 @@ commit:
     memcpy(dest, tmp, LUMEN_VARIANT_SIZE);
     return 0;
 }
+#include "oa_stubs.inc"
 #endif /* BUILD_OLEAUT32 */
 
 #ifdef BUILD_USER32
@@ -988,4 +991,5 @@ EXPORT int MessageBoxW(HANDLE owner, const WCHAR *text, const WCHAR *caption, un
     default: return 1;
     }
 }
+#include "usr_stubs.inc"
 #endif /* BUILD_USER32 */

@@ -16,3 +16,16 @@ EXPORTS
     SafeArrayGetUBound=_SafeArrayGetUBound@12 @19 NONAME
     SafeArrayGetLBound=_SafeArrayGetLBound@12 @20 NONAME
     SafeArrayLock=_SafeArrayLock@4 @21 NONAME
+    VariantCopy=_VariantCopy@8 @10 NONAME
+    VariantCopyInd=_VariantCopyInd@8 @11 NONAME
+    SafeArrayGetDim=_SafeArrayGetDim@4 @17 NONAME
+    SysStringByteLen=_SysStringByteLen@4 @149 NONAME
+    SysAllocStringByteLen=_SysAllocStringByteLen@8 @150 NONAME
+    OleautOrd40=_OleautOrd40@8 @40 NONAME
+    OleautOrd161=_OleautOrd161@8 @161 NONAME
+    OleautOrd162=_OleautOrd162@20 @162 NONAME
+    OleautOrd163=_OleautOrd163@8 @163 NONAME
+    OleautOrd176=_OleautOrd176@16 @176 NONAME
+    OleautOrd186=_OleautOrd186@4 @186 NONAME
+    OleautOrd277=_OleautOrd277@16 @277 NONAME
+    OleautOrd314=_OleautOrd314@16 @314 NONAME

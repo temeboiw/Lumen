@@ -27,6 +27,8 @@ mc $B/win32/kernel32.dll $B/win32/ntdll.dll $B/win32/advapi32.dll $B/win32/ole32
 mc $B/win32/w32ldrdll.dll $B/win32/w32ldrdll2.dll $B/win32/w32ldrdll3.dll $S/
 mc $B/syswow/w32ldrdll.dll $B/syswow/w32ldrdll2.dll $B/syswow/w32ldrdll3.dll ::/Windows/SysWOW64/
 mc $B/syswow/ntdll.dll $B/syswow/kernel32.dll $B/syswow/advapi32.dll $B/syswow/ole32.dll $B/syswow/oleaut32.dll $B/syswow/user32.dll ::/Windows/SysWOW64/
+mc $B/syswow/crypt32.dll $B/syswow/cryptbase.dll $B/syswow/msasn1.dll $B/syswow/cryptnet.dll $B/syswow/drvstore.dll $B/syswow/devobj.dll $B/syswow/wldp.dll $B/syswow/wintrust.dll $B/syswow/api-ms-win-appmodel-runtime-l1-1-2.dll $B/syswow/shell32.dll ::/Windows/SysWOW64/
+mc $B/syswow/bcrypt.dll $B/syswow/rpcrt4.dll $B/syswow/setupapi.dll $B/syswow/sfc.dll $B/syswow/shlwapi.dll $B/syswow/userenv.dll $B/syswow/version.dll $B/syswow/winhttp.dll $B/syswow/msi.dll ::/Windows/SysWOW64/
 mc user/readme.txt ::/readme.txt
 for f in extras/*; do
   if [ -f "$f" ]; then mc "$f" $S/; fi

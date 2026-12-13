@@ -16,3 +16,16 @@ EXPORTS
     SafeArrayGetUBound @19
     SafeArrayGetLBound @20
     SafeArrayLock @21
+    VariantCopy @10
+    VariantCopyInd @11
+    SafeArrayGetDim @17
+    SysStringByteLen @149
+    SysAllocStringByteLen @150
+    OleautOrd40 @40
+    OleautOrd161 @161
+    OleautOrd162 @162
+    OleautOrd163 @163
+    OleautOrd176 @176
+    OleautOrd186 @186
+    OleautOrd277 @277
+    OleautOrd314 @314

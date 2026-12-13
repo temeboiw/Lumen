@@ -8,3 +8,7 @@ EXPORTS
     CoTaskMemRealloc
     CoInitializeSecurity
     CoUninitialize
+    CoCreateInstance
+    CoRegisterClassObject
+    CoRevokeClassObject
+    StringFromGUID2

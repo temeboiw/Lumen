@@ -1,3 +1,10 @@
 LIBRARY user32.dll
 EXPORTS
     MessageBoxW
+    AllowSetForegroundWindow
+    LoadStringW
+    SendMessageTimeoutW
+    CharNextW
+    CharUpperW
+    GetLastActivePopup
+    GetSystemMetrics

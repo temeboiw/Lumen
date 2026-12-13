@@ -1,0 +1,6 @@
+LIBRARY shlwapi.dll
+EXPORTS
+    PathCreateFromUrlW
+    UrlIsW
+    PathFindFileNameW
+    PathIsURLW

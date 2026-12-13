@@ -1,0 +1,25 @@
+LIBRARY crypt32.dll
+EXPORTS
+    CertOpenStore
+    CertOpenSystemStoreW
+    CertCloseStore
+    CertEnumCertificatesInStore
+    CertFindCertificateInStore
+    CertGetIssuerCertificateFromStore
+    CertDuplicateCertificateContext
+    CertFreeCertificateContext
+    CertGetCertificateContextProperty
+    CertAddCertificateContextToStore
+    CertFindExtension
+    CertGetNameStringA
+    CertGetCertificateChain
+    CertFreeCertificateChain
+    CertCreateCertificateChainEngine
+    CertFreeCertificateChainEngine
+    CertVerifyCertificateChainPolicy
+    CryptDecodeObjectEx
+    CryptQueryObject
+    CryptMsgClose
+    CryptMsgGetParam
+    PFXImportCertStore
+    CryptStringToBinaryA

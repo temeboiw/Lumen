@@ -1,0 +1,9 @@
+bcrypt:0x25000000
+rpcrt4:0x26000000
+setupapi:0x27000000
+sfc:0x28000000
+shlwapi:0x29000000
+userenv:0x2A000000
+version:0x2B000000
+winhttp:0x2C000000
+msi:0x2D000000

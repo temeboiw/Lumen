@@ -2,22 +2,38 @@ LIBRARY kernel32.dll
 EXPORTS
     AcquireSRWLockExclusive
     AcquireSRWLockShared
+    ActivateActCtx
     AreFileApisANSI
     CloseHandle
+    CompareStringEx
+    CompareStringW
+    CopyFileExW
+    CopyFileW
+    CreateActCtxW
     CreateDirectoryW
+    CreateEventA
     CreateEventW
-    CreateThread
+    CreateFileMappingW
     CreateFileW
     CreateMutexW
+    CreateProcessW
+    CreateSemaphoreW
+    CreateThread
+    CreateToolhelp32Snapshot
+    DeactivateActCtx
     DebugBreak
     DecodePointer
     DeleteCriticalSection
     DeleteFileW
+    DeviceIoControl
+    DuplicateHandle
     EncodePointer
     EnterCriticalSection
+    EnumSystemLocalesW
     ExitProcess
     ExitThread
     ExpandEnvironmentStringsW
+    FileTimeToSystemTime
     FindClose
     FindFirstFileExW
     FindFirstFileW
@@ -27,12 +43,14 @@ EXPORTS
     FlsAlloc
     FlsFree
     FlsGetValue
+    FlsGetValue2
     FlsSetValue
     FlushFileBuffers
     FormatMessageA
     FormatMessageW
     FreeEnvironmentStringsW
     FreeLibrary
+    FreeLibraryAndExitThread
     GetACP
     GetCPInfo
     GetCommandLineA
@@ -44,43 +62,74 @@ EXPORTS
     GetCurrentProcessId
     GetCurrentThread
     GetCurrentThreadId
-    GetThreadId
-    GetExitCodeThread
+    GetDateFormatW
+    GetDiskFreeSpaceW
+    GetDriveTypeW
     GetEnvironmentStringsW
+    GetExitCodeProcess
+    GetExitCodeThread
+    GetFileAttributesExW
     GetFileAttributesW
+    GetFileInformationByHandle
+    GetFileSize
     GetFileSizeEx
+    GetFileTime
     GetFileType
     GetFullPathNameW
     GetLastError
+    GetLocalTime
+    GetLocaleInfoEx
+    GetLocaleInfoW
     GetModuleFileNameA
     GetModuleFileNameW
     GetModuleHandleA
     GetModuleHandleExA
-    GetNativeSystemInfo
     GetModuleHandleExW
     GetModuleHandleW
+    GetNativeSystemInfo
     GetOEMCP
+    GetOverlappedResult
     GetProcAddress
+    GetProcessAffinityMask
     GetProcessHeap
+    GetProcessId
+    GetProcessTimes
     GetStartupInfoW
     GetStdHandle
+    GetStringTypeExW
     GetStringTypeW
+    GetSystemDefaultLangID
     GetSystemDirectoryW
     GetSystemInfo
+    GetSystemTime
     GetSystemTimeAsFileTime
+    GetSystemWindowsDirectoryW
+    GetTempFileNameW
     GetTempPathW
+    GetThreadId
+    GetThreadLocale
+    GetTickCount
     GetTickCount64
+    GetTimeFormatW
+    GetTimeZoneInformation
+    GetUserDefaultLCID
+    GetUserDefaultUILanguage
     GetVersionExW
     GetWindowsDirectoryW
+    GlobalAlloc
+    GlobalFree
+    GlobalLock
+    GlobalMemoryStatus
+    GlobalUnlock
     HeapAlloc
     HeapCreate
     HeapDestroy
     HeapFree
     HeapReAlloc
     HeapSize
+    InitializeConditionVariable
     InitializeCriticalSection
     InitializeCriticalSectionAndSpinCount
-    InitializeConditionVariable
     InitializeCriticalSectionEx
     InitializeSListHead
     InitializeSRWLock
@@ -89,62 +138,92 @@ EXPORTS
     InterlockedPushEntrySList
     IsDebuggerPresent
     IsProcessorFeaturePresent
+    IsValidCodePage
+    IsValidLocale
     IsWow64Process
     IsWow64Process2
-    IsValidCodePage
+    LCMapStringEx
     LCMapStringW
     LeaveCriticalSection
+    LoadLibraryA
     LoadLibraryExA
     LoadLibraryExW
-    LoadLibraryA
     LoadLibraryW
     LoadResource
     LocalAlloc
     LocalFree
     LockResource
+    MapViewOfFile
     MoveFileExW
     MultiByteToWideChar
+    OpenEventA
+    OpenEventW
+    OpenMutexW
+    OpenProcess
     OutputDebugStringW
+    Process32FirstW
+    Process32NextW
     QueryDepthSList
     QueryPerformanceCounter
     QueryPerformanceFrequency
     RaiseException
+    ReadConsoleW
     ReadFile
+    ReleaseActCtx
     ReleaseMutex
     ReleaseSRWLockExclusive
     ReleaseSRWLockShared
+    ReleaseSemaphore
     RemoveDirectoryW
     ResetEvent
+    ResumeThread
     RtlUnwind
     SetCurrentDirectoryW
     SetDefaultDllDirectories
+    SetEndOfFile
+    SetEnvironmentVariableW
     SetErrorMode
     SetEvent
+    SetFileAttributesW
+    SetFilePointer
     SetFilePointerEx
+    SetFileTime
     SetLastError
     SetStdHandle
+    SetThreadAffinityMask
+    SetThreadLocale
+    SetThreadPriority
     SetUnhandledExceptionFilter
     SizeofResource
     Sleep
     SleepConditionVariableSRW
+    SystemTimeToFileTime
     TerminateProcess
     TlsAlloc
     TlsFree
     TlsGetValue
     TlsSetValue
+    TryAcquireSRWLockExclusive
     TryEnterCriticalSection
     UnhandledExceptionFilter
+    UnmapViewOfFile
     VerSetConditionMask
     VerifyVersionInfoW
     VirtualAlloc
-    Wow64DisableWow64FsRedirection
-    Wow64RevertWow64FsRedirection
     VirtualFree
     VirtualProtect
+    VirtualQuery
+    WaitForMultipleObjects
+    WaitForMultipleObjectsEx
     WaitForSingleObject
+    WaitForSingleObjectEx
     WakeAllConditionVariable
     WakeConditionVariable
     WideCharToMultiByte
+    Wow64DisableWow64FsRedirection
+    Wow64RevertWow64FsRedirection
     WriteConsoleW
     WriteFile
     lstrcmpW
+    lstrcmpiW
+    lstrlenW

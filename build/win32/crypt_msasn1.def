@@ -1,0 +1,3 @@
+LIBRARY msasn1.dll
+EXPORTS
+    ASN1_CloseModule

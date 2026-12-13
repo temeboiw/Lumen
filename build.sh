@@ -8,6 +8,7 @@ B=build; mkdir -p $B/user
 check_toolchain
 check_iso_tools            # fail now, not after the whole compile
 echo "== toolchain: $CLANG | $LLD_LINK"
+python3 tools/gen_w32_stubs.py            # kernel32/advapi32/ole32/user32 additions + stub DLLs for NVIDIA's installer modules
 
 # 1. boot manager (bootmgfw.efi / BOOTX64.EFI)
 echo "== [1/5] boot manager"
@@ -72,6 +73,46 @@ $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib 
 $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
+
+# 3d2. SysWOW64 crypto / trust / device-store family (win32/w32_crypt.c, one source, ten DLLs)
+# Bases must lie in 0x24000000-0x4C000000: that is the only window the run-time loader (kernel/ldr.c ldr_range_ok) allows an x86 DLL outside the boot-time images.
+echo "== [3d2] SysWOW64: crypt32 cryptbase msasn1 cryptnet drvstore devobj wldp wintrust appmodel shell32"
+for d in \
+  crypt32:0x40000000:crypt32 \
+  cryptbase:0x41000000:cryptbase \
+  msasn1:0x42000000:msasn1 \
+  cryptnet:0x43000000:cryptnet \
+  drvstore:0x44000000:drvstore \
+  devobj:0x45000000:devobj \
+  wldp:0x46000000:wldp \
+  wintrust:0x47000000:wintrust \
+  appmodel:0x48000000:api-ms-win-appmodel-runtime-l1-1-2 \
+  shell32:0x49000000:shell32; do
+  n=${d%%:*}; rest=${d#*:}; base=${rest%%:*}; outname=${rest#*:}; up=$(echo $n | tr a-z A-Z)
+  case $n in
+    crypt32)   EXP="CertOpenStore CertOpenSystemStoreW CertCloseStore CertEnumCertificatesInStore CertFindCertificateInStore CertGetIssuerCertificateFromStore CertDuplicateCertificateContext CertFreeCertificateContext CertGetCertificateContextProperty CertAddCertificateContextToStore CertFindExtension CertGetNameStringA CertGetCertificateChain CertFreeCertificateChain CertCreateCertificateChainEngine CertFreeCertificateChainEngine CertVerifyCertificateChainPolicy CryptDecodeObjectEx CryptQueryObject CryptMsgClose CryptMsgGetParam PFXImportCertStore CryptStringToBinaryA" ;;
+    cryptbase) EXP="SystemFunction040 SystemFunction041" ;;
+    msasn1)    EXP="ASN1_CloseModule" ;;
+    cryptnet)  EXP="CryptGetObjectUrl CryptRetrieveObjectByUrlW" ;;
+    drvstore)  EXP="LumenDrvStoreStub" ;;
+    devobj)    EXP="LumenDevObjStub" ;;
+    wldp)      EXP="WldpGetLockdownPolicy WldpIsDynamicCodePolicyEnabled WldpQueryDynamicCodeTrust" ;;
+    wintrust)  EXP="WinVerifyTrust WinVerifyTrustEx WTHelperProvDataFromStateData WTHelperGetProvSignerFromChain WTHelperGetProvCertFromChain" ;;
+    shell32)   EXP="SHGetFolderPathW SHGetKnownFolderPath ShellExecuteExW ExtractIconW SHBrowseForFolderW SHGetPathFromIDListW SHGetFileInfoW" ;;
+    appmodel)  EXP="GetCurrentPackageId GetCurrentPackageFullName GetCurrentPackageFamilyName GetCurrentPackagePath GetCurrentApplicationUserModelId" ;;
+  esac
+  { printf 'LIBRARY %s.dll\nEXPORTS\n' "$outname"; for e in $EXP; do printf '    %s\n' "$e"; done; } > $B/win32/crypt_$n.def
+  $CLANG $WF -DBUILD_$up -c win32/w32_crypt.c -o $B/syswow/crypt_$n.o
+  $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:$B/win32/crypt_$n.def /out:$B/syswow/$outname.dll $B/syswow/crypt_$n.o
+done
+
+# 3d3. SysWOW64: DLLs that NVIDIA's installer imports and Lumen did not have at all (win32/w32_stub.c, generated; bases 0x25000000-0x2D000000 stay inside the loader's window)
+echo "== [3d3] SysWOW64: $(cut -d: -f1 win32/stub_dlls.txt | tr '\n' ' ')"
+for d in $(cat win32/stub_dlls.txt); do
+  n=${d%%:*}; base=${d#*:}; up=$(echo $n | tr a-z A-Z)
+  $CLANG $WF -DBUILD_$up -c win32/w32_stub.c -o $B/syswow/stub_$n.o
+  $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:win32/stub_$n.def /out:$B/syswow/$n.dll $B/syswow/stub_$n.o
+done
 
 # x86 C++ EH establisher, ntdll dispatch and RtlUnwind regression test (SysWOW64).
 $CLANG $WF -c user/w32eh.c -o $B/syswow/w32eh.o
@@ -180,6 +221,25 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\SysWOW64\ole32.dll
 \Windows\SysWOW64\oleaut32.dll
 \Windows\SysWOW64\user32.dll
+\Windows\SysWOW64\crypt32.dll
+\Windows\SysWOW64\cryptbase.dll
+\Windows\SysWOW64\msasn1.dll
+\Windows\SysWOW64\cryptnet.dll
+\Windows\SysWOW64\drvstore.dll
+\Windows\SysWOW64\devobj.dll
+\Windows\SysWOW64\wldp.dll
+\Windows\SysWOW64\wintrust.dll
+\Windows\SysWOW64\api-ms-win-appmodel-runtime-l1-1-2.dll
+\Windows\SysWOW64\shell32.dll
+\Windows\SysWOW64\bcrypt.dll
+\Windows\SysWOW64\rpcrt4.dll
+\Windows\SysWOW64\setupapi.dll
+\Windows\SysWOW64\sfc.dll
+\Windows\SysWOW64\shlwapi.dll
+\Windows\SysWOW64\userenv.dll
+\Windows\SysWOW64\version.dll
+\Windows\SysWOW64\winhttp.dll
+\Windows\SysWOW64\msi.dll
 \Windows\System32\w32adv.exe
 \Windows\System32\w32hello.exe
 \Windows\System32\w32crt.exe

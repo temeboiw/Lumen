@@ -1,0 +1,4 @@
+LIBRARY cryptnet.dll
+EXPORTS
+    CryptGetObjectUrl
+    CryptRetrieveObjectByUrlW

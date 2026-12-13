@@ -1,0 +1,13 @@
+LIBRARY msi.dll
+EXPORTS
+    MsiOrd8 @8
+    MsiOrd32 @32
+    MsiOrd70 @70
+    MsiOrd88 @88
+    MsiOrd92 @92
+    MsiOrd116 @116
+    MsiOrd141 @141
+    MsiOrd157 @157
+    MsiOrd159 @159
+    MsiOrd160 @160
+    MsiOrd281 @281

@@ -2,14 +2,8 @@
  * Keep these implementations independent of compiler-rt/libgcc. */
 #include <stdint.h>
 
-/* LLVM's Windows I386 lowering calls this exact COFF symbol for unsigned
- * 64-bit division. Use a restoring divider built only from 32-bit ops. */
-uint64_t lumen_aulldiv(uint64_t numerator, uint64_t denominator)
-    __asm__("__aulldiv");
-
-uint64_t lumen_aulldiv(uint64_t numerator, uint64_t denominator) {
-    if (!denominator) return UINT64_MAX;
-
+/* One restoring divider built only from 32-bit ops: quotient and remainder of an unsigned 64-bit division. */
+static void udivmod64(uint64_t numerator, uint64_t denominator, uint64_t *quot, uint64_t *rem) {
     uint32_t nh = (uint32_t)(numerator >> 32);
     uint32_t nl = (uint32_t)numerator;
     uint32_t dh = (uint32_t)(denominator >> 32);
@@ -37,7 +31,29 @@ uint64_t lumen_aulldiv(uint64_t numerator, uint64_t denominator) {
         qh = (qh << 1) | (ql >> 31);
         ql = (ql << 1) | qbit;
     }
-    return ((uint64_t)qh << 32) | ql;
+    *quot = ((uint64_t)qh << 32) | ql;
+    *rem = ((uint64_t)rh << 32) | rl;
+}
+
+/* LLVM's Windows I386 lowering calls these exact COFF symbols for unsigned 64-bit division / remainder.
+ * They are __stdcall: the four argument dwords are popped by the callee ("ret 16"), result in edx:eax. */
+__attribute__((stdcall)) uint64_t lumen_aulldiv(uint64_t numerator, uint64_t denominator)
+    __asm__("__aulldiv");
+__attribute__((stdcall)) uint64_t lumen_aullrem(uint64_t numerator, uint64_t denominator)
+    __asm__("__aullrem");
+
+__attribute__((stdcall)) uint64_t lumen_aulldiv(uint64_t numerator, uint64_t denominator) {
+    uint64_t q, r;
+    if (!denominator) return UINT64_MAX;
+    udivmod64(numerator, denominator, &q, &r);
+    return q;
+}
+
+__attribute__((stdcall)) uint64_t lumen_aullrem(uint64_t numerator, uint64_t denominator) {
+    uint64_t q, r;
+    if (!denominator) return numerator;
+    udivmod64(numerator, denominator, &q, &r);
+    return r;
 }
 
 /* MSVC-compatible x86 stack probe. EAX contains the requested allocation

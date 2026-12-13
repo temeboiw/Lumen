@@ -1,0 +1,5 @@
+LIBRARY wldp.dll
+EXPORTS
+    WldpGetLockdownPolicy
+    WldpIsDynamicCodePolicyEnabled
+    WldpQueryDynamicCodeTrust

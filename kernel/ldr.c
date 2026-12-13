@@ -19,7 +19,7 @@
 
 #define LDR_MAX        32
 #define LDR_DEPTH      12
-#define LDR_FILE_MAX   (6u << 20)
+#define LDR_FILE_MAX   (12u << 20)
 #define LDR_PAGE       4096ULL
 
 #define E_NOMEM    8

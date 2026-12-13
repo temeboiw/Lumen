@@ -641,6 +641,7 @@ EXPORT BOOL FlsFree(DWORD i) {
     tls_fls_release(); return 1;
 }
 EXPORT LPVOID FlsGetValue(DWORD i) { return slot_get(fls_used,fls_val,i); }
+EXPORT LPVOID FlsGetValue2(DWORD i) { return slot_get(fls_used,fls_val,i); }   /* same as FlsGetValue; the UCRT looks it up by name */
 EXPORT BOOL FlsSetValue(DWORD i, LPVOID v) { return slot_set(fls_used,fls_val,i,v); }
 
 /* ---- singly linked lists (layout of the header is private to this DLL) ---- */
@@ -1423,3 +1424,6 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
 
 #include "k32_file.inc"
 #include "k32_obj.inc"
+#include "k32_more.inc"
+#include "k32_stubs.inc"
+
