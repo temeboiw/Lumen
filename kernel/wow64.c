@@ -798,7 +798,7 @@ void Wow64UnregisterDynamicTls(proc_t *process, uint32_t index) {
     { uint32_t zero = 0; wow_write_user(cr3, WOW_TLS_VECTOR + index * 4u, &zero, 4); }
     for (int i = 1; i < MAX_THREADS; i++) {
         thread_t *t = &threads[i];
-        if (t->process != process || !t->wow64_tls_blocks[index]) continue;
+        if (t->process != process || !t->wow_tls_blocks[index]) continue;
         block = t->wow_tls_blocks[index];
         for (uint32_t off = 0; off < t->wow_tls_sizes[index]; off += WOW_PAGE)
             if (vmm_virt_to_phys(cr3, block + off)) vmm_unmap(cr3, block + off);
