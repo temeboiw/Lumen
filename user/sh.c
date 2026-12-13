@@ -177,7 +177,7 @@ int main(void) {
         char cmd[32]; size_t cl = (size_t)(arg - s); if (cl > 31) cl = 31;
         memcpy(cmd, s, cl); cmd[cl] = 0;
 
-        if (!kstr_ieq(cmd, "clear") || !kstr_ieq(cmd, "cls")) { clear_screen(); continue; }
+        if (!kstr_ieq(cmd, "clear") && !kstr_ieq(cmd, "cls")) { clear_screen(); continue; }
         if (!kstr_ieq(cmd, "desk")) { memcpy(cmd, "explorer", 9); }
         if (!kstr_ieq(cmd, "sysinfo")) { memcpy(cmd, "systeminfo", 11); }
         if (!strcmp(cmd, "reboot")) reboot();
