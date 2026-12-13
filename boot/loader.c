@@ -278,11 +278,11 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
 
     /* ---- files preloaded into the RAM disk (config\bootfiles.txt) ---- */
     load_list(root, "\\Windows\\System32\\config\\bootfiles.txt");
-    BootFile *bf = (BootFile *)alloc_pages(5);
+    BootFile *bf = (BootFile *)alloc_pages(8);
     uint64_t nfiles = 0;
     {
         const char *p = listbuf; char line[96];
-        while (next_line(&p, line, sizeof line) && nfiles < 160) {
+        while (next_line(&p, line, sizeof line) && nfiles < 256) {
             uint64_t ph, sz, pg;
             read_file(root, line, &ph, &sz, &pg);
             size_t o = 0; if (line[0] != '\\' && line[0] != '/') bf[nfiles].path[o++] = '/';
