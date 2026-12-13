@@ -201,6 +201,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\config\bootdrivers.txt
 \Windows\System32\smss.exe
 \Windows\System32\cmd.exe
+\Windows\System32\setup.exe
 \Windows\System32\explorer.exe
 \Windows\System32\systeminfo.exe
 \Windows\System32\hello.exe
