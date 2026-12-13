@@ -15,6 +15,8 @@ EXPORTS
     CreateEventW
     CreateFileMappingW
     CreateFileW
+    CreateHardLinkW
+    CreateSymbolicLinkW
     CreateMutexW
     CreateProcessW
     CreateSemaphoreW
