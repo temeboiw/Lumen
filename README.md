@@ -43,7 +43,7 @@ C:\> systeminfo
 C:\> explorer
 ```
 
-The system-information program uses ANSI true-colour escape sequences to render the prism mark and labels in a cyan-to-violet palette. The README logo uses the same visual direction.
+At startup, Session Manager launches `explorer.exe`; the desktop hosts File Explorer and a built-in Command Prompt window. The prompt and file browser start in `C:\\Windows\\System32`. The standalone `cmd.exe` remains available for console sessions.\n\nThe system-information program uses ANSI true-colour escape sequences to render the prism mark and labels in a cyan-to-violet palette. The README logo uses the same visual direction.
 
 ## Design goals
 
