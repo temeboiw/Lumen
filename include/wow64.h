@@ -112,6 +112,8 @@ struct proc;
 /* i-th x86 DLL mapped while the current process image was loaded; 0 when i is out of range. */
 int Wow64StaticModule(int index, const char **name, uint32_t *base, uint32_t *size, uint32_t *entry);
 void Wow64CaptureTls(struct proc *process);
+int Wow64RegisterDynamicTls(struct proc *process, uint32_t image_base, uint32_t image_size,
+                            uint32_t tls_rva, uint32_t tls_size);
 void Wow64SetTebClientId(uint64_t cr3, uint32_t teb, uint32_t pid, uint32_t tid);
 int Wow64CreateThreadTeb(uint64_t cr3, uint32_t teb, uint32_t tls_vector,
                          uint32_t stack_base, uint32_t stack_top, struct proc *process,
