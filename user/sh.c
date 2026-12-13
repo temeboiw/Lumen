@@ -89,15 +89,15 @@ static void cmd_ls(const char *arg) {
 static void cmd_dir(const char *arg) {
     char p[96], wp[100]; abspath(*arg ? arg : ".", p);
     int o=0; wp[o++]='C'; wp[o++]=':';
-    for (const char *q=p; *q && o<98; q++) wp[o++]=*q=='/'?'\\\\':*q;
+    for (const char *q=p; *q && o<98; q++) wp[o++]=*q=='/'?'\\':*q;
     wp[o]=0;
-    printf(" Directory of %s\\n\\n",wp);
+    printf(" Directory of %s\n\n",wp);
     dirent_t d; unsigned long long files=0,bytes=0; unsigned dirs=0;
     for (int i=0; sys_readdir(p,i,&d)==0; i++) {
-        if (d.type==2) { printf("%-22s <DIR>\\n",d.name); dirs++; }
-        else { printf("%-22s %10llu bytes\\n",d.name,d.size); files++; bytes+=d.size; }
+        if (d.type==2) { printf("%-22s <DIR>\n",d.name); dirs++; }
+        else { printf("%-22s %10llu bytes\n",d.name,d.size); files++; bytes+=d.size; }
     }
-    printf(" %llu File(s)  %llu bytes\\n %u Dir(s)\\n",files,bytes,dirs);
+    printf(" %llu File(s)  %llu bytes\n %u Dir(s)\n",files,bytes,dirs);
 }
 static void cmd_cat(const char *f) {
     if (!*f) { printf("usage: cat <file>\n"); return; }
