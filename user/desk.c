@@ -80,16 +80,13 @@ static int zorder[NAPPS], nz, focus = -1;
 
 static const char *titles[NAPPS] = {
     "File Explorer",
-    "System Monitor"
-    "Paint"
+    "System Monitor",
+    "Paint",
     "Clock"
 };
 
-static const char letters[NAPPS] = { 'F', 'M', 'P', 'C'}
-
-static const uint32_t icol[NAPPS] = {
-    0x7aa2f7, 0x9ece6a, 0xbb9af7, 0x7dcfff
-};
+static const char letters[NAPPS] = { 'F', 'M', 'P', 'C' };
+;
 
 /* ---------- Files ---------- */
 static char fcwd[96] = "/Windows/System32";
@@ -126,14 +123,6 @@ static void files_click(int lx, int ly) {
         char t[200]; snprintf(t, sizeof t, "%s/%s", fcwd, fent[i].name);
         path_norm(t, fcwd); files_reload();
     }
-}
-
-static void term_click(int lx, int ly, int w, int h) {         /* the scrollbar strip: above the thumb pages back, below pages forward */
-    if (lx < w - 16) return;
-    int ty, thh; term_scrollbar(0, 0, w, h, &ty, &thh);
-    if (!thh) return;
-    if (ly < ty) vt_scroll_by(&vt, VT_ROWS / 2); else if (ly > ty + thh) vt_scroll_by(&vt, -VT_ROWS / 2);
-    term_dirty = 1;
 }
 
 /* ---------- Monitor ---------- */
@@ -339,25 +328,13 @@ int main(void) {
     paint_clear();
     make_wallpaper();
     get_time(&now);
-    vt_cell_t *vcells = malloc((size_t)VT_LINES * VT_COLS * sizeof(vt_cell_t));
-    if (!vcells) return 2;
-    vt_init(&vt, vcells);
-    static const sh_io_t shio = { term_out, term_clear, 1, 1 };
-    sh_init(&shio);
-    { sysinfo_t si; sysinfo(&si);
-      term_say("\x1b[38;2;125;207;255m%s\x1b[0m  Command Prompt - same shell as cmd.exe\n", si.kernel);
-      term_say("\x1b[90mType help for commands. Ctrl+C stops a program, PgUp/PgDn scroll.\x1b[0m\n\n"); }
-    open_app(A_CLOCK); open_app(A_MON); open_app(A_TERM);
+    open_app(A_CLOCK); open_app(A_MON);
 
     CX0 = 0; CY0 = 0; CX1 = W; CY1 = H;
-    int prev_down = 0, drag = -1, dox = 0, doy = 0, cx = -100, cy = -100, quit = 0, blink_ph = 0;
+    int prev_down = 0, drag = -1, dox = 0, doy = 0, cx = -100, cy = -100, quit = 0;
     unsigned long long last_sec = 0;
     damage(0, 0, W, H);
     while (!quit) {
-        if (job != J_NONE) {
-            job_poll();
-            if (job_gui) { sleep_ms(10); continue; }            /* a program owns the display and the keyboard: stay out of its way */
-        }
         mouse_t m; mouse_get(&m);
         int down = m.buttons & 1, press = down && !prev_down, release = !down && prev_down;
         int moved = (m.x != cx || m.y != cy);
@@ -380,7 +357,6 @@ int main(void) {
                         ly -= TITLE_H;
                         if (a == A_FILES) { files_click(lx, ly); wdamage(a); }
                         else if (a == A_PAINT) { paint_click(lx, ly, w->w); wdamage(a); }
-                        else if (a == A_TERM) term_click(lx, ly, w->w, w->h - TITLE_H);
                     }
                     break;
                 }
@@ -403,7 +379,6 @@ int main(void) {
         for (int n = 0; n < 16; n++) {
             int k = pollkey(); if (k < 0) break;
             if (k == 17) quit = 1;
-            else if (focus == A_TERM) term_key(k);
         }
         unsigned long long t = ticks_ms();
         if (t / 1000 != last_sec) {
@@ -412,9 +387,6 @@ int main(void) {
             if (wins[A_MON].open) wdamage(A_MON);
             damage(W - 160, H - DOCK_H + 8, 160, 40);
         }
-        { int ph = (int)((ticks_ms() / 500) & 1);                /* blinking cursor: repaint just its cell */
-          if (ph != blink_ph) { blink_ph = ph; if (wins[A_TERM].open && focus == A_TERM && job == J_NONE) term_cursor_damage(); } }
-        if (term_dirty) { term_dirty = 0; if (wins[A_TERM].open) wdamage(A_TERM); }
 
         if (ndr) {
             cursor_restore(cx, cy);
