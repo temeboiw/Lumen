@@ -2,6 +2,9 @@
 #include "lumen.h"
 #include "font.h"
 
+#define TITLE_H 28
+#define DOCK_H 56
+
 static fbinfo_t fi;
 static uint32_t *fb, *back, *wall;
 static int W, H, FS;
@@ -78,6 +81,50 @@ typedef struct { int open, x, y, w, h; } win_t;
 static win_t wins[NAPPS];
 static int zorder[NAPPS], nz, focus = -1;
 
+static void wdamage(int a) {
+    if (a < 0 || a >= NAPPS || !wins[a].open) return;
+    damage(wins[a].x - 12, wins[a].y - 12,
+           wins[a].w + 28, wins[a].h + 28);
+}
+
+static void raise_win(int a) {
+    if (a < 0 || a >= NAPPS || !wins[a].open) return;
+
+    int i;
+    for (i = 0; i < nz; i++)
+        if (zorder[i] == a) break;
+
+    if (i < nz) {
+        for (; i < nz - 1; i++)
+            zorder[i] = zorder[i + 1];
+        nz--;
+    }
+
+    zorder[nz++] = a;
+    focus = a;
+    wdamage(a);
+    damage(0, H - DOCK_H, W, DOCK_H);
+}
+
+static void close_win(int a) {
+    if (a < 0 || a >= NAPPS || !wins[a].open) return;
+
+    wdamage(a);
+    wins[a].open = 0;
+
+    for (int i = 0; i < nz; i++) {
+        if (zorder[i] == a) {
+            for (int j = i; j < nz - 1; j++)
+                zorder[j] = zorder[j + 1];
+            nz--;
+            break;
+        }
+    }
+
+    focus = nz ? zorder[nz - 1] : -1;
+    damage(0, 0, W, H);
+}
+
 static const char *titles[NAPPS] = {
     "File Explorer",
     "System Monitor",
@@ -86,7 +133,10 @@ static const char *titles[NAPPS] = {
 };
 
 static const char letters[NAPPS] = { 'F', 'M', 'P', 'C' };
-;
+
+static const uint32_t icol[NAPPS] = {
+    0x7aa2f7, 0x9ece6a, 0xbb9af7, 0x7dcfff
+};
 
 /* ---------- Files ---------- */
 static char fcwd[96] = "/Windows/System32";
