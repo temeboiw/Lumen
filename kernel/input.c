@@ -34,6 +34,8 @@ static void serial_key(uint8_t c) {
             if (serial_param == 3) KbdInject(KEY_DEL);
             else if (serial_param == 1 || serial_param == 7) KbdInject(KEY_HOME);
             else if (serial_param == 4 || serial_param == 8) KbdInject(KEY_END);
+            else if (serial_param == 5) KbdInject(KEY_PGUP);
+            else if (serial_param == 6) KbdInject(KEY_PGDN);
             break;
         }
         serial_esc = serial_param = 0;
@@ -55,7 +57,10 @@ static void serial_rx_isr(void *ctx) {
 }
 
 static int16_t kq[256]; static volatile uint32_t kh, kt;
-void KbdInject(int key) { uint32_t n = (kt + 1) & 255; if (n != kh) { kq[kt] = (int16_t)key; kt = n; } }
+void KbdInject(int key) {
+    if (key == 3) CapNoteCtrlC();            /* lets the desktop's Command Prompt stop a running program */
+    uint32_t n = (kt + 1) & 255; if (n != kh) { kq[kt] = (int16_t)key; kt = n; }
+}
 int kbd_available(void) { return kh != kt; }
 int kbd_get(void) { if (kh == kt) return -1; int k = kq[kh]; kh = (kh + 1) & 255; return k; }
 

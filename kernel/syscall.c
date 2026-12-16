@@ -50,7 +50,9 @@ void syscall_dispatch(regs_t *r) {
     case SYS_WRITE:
         if (b > 65536) b = 65536;
         if (!vmm_user_ok(current->cr3, a, b, 0)) break;
-        console_write((const char *)a, b); ret = (int64_t)b; break;
+        if (CapWants()) CapPut((const char *)a, b);       /* started from the desktop's Command Prompt: queue it for the desktop */
+        else console_write((const char *)a, b);
+        ret = (int64_t)b; break;
     case SYS_READKEY:
         while (!kbd_available()) proc_block(W_KEY, 0);
         ret = kbd_get(); break;
@@ -84,6 +86,7 @@ void syscall_dispatch(regs_t *r) {
         ret = proc_thread_query((uint32_t)a);
         break;
     case SYS_MAPFB: {
+        CapNoteDisplay();
         const BootInfo *bi = boot_info();
         if (!vmm_user_ok(current->cr3, a, sizeof(fbinfo_t), 1)) break;
         uint64_t bytes = (uint64_t)bi->fb_pitch * bi->fb_height, off = bi->fb_phys & 0xFFF;
@@ -102,7 +105,8 @@ void syscall_dispatch(regs_t *r) {
         s->fb_w = boot_info()->fb_width; s->fb_h = boot_info()->fb_height;
         memcpy(s->kernel, KERNEL_NAME, sizeof KERNEL_NAME); ret = 0; break; }
     case SYS_CLEAR:
-        if (console_gfx_owner_get() == current->pid) console_gfx_owner(0); else console_clear();
+        if (CapWants()) CapPut("\x1b[2J", 4);               /* the desktop's terminal clears its own window */
+        else if (console_gfx_owner_get() == current->pid) console_gfx_owner(0); else console_clear();
         ret = 0; break;
     case SYS_PS: {
         if (!vmm_user_ok(current->cr3, b, sizeof(psinfo_t), 1)) break;
@@ -164,6 +168,7 @@ void syscall_dispatch(regs_t *r) {
         if (gp.x < -16384 || gp.x > 16384 || gp.y < -16384 || gp.y > 16384) break;
         if (gp.pitch < (uint32_t)gp.w * 4 || gp.pitch > (1u << 20)) break;
         if (!vmm_user_ok(current->cr3, gp.src, (uint64_t)(gp.h - 1) * gp.pitch + (uint64_t)gp.w * 4, 0)) break;
+        CapNoteDisplay();
         if (console_gfx_owner_get() != current->pid) console_gfx_owner(current->pid);
         if (DxgkPresent((const void *)gp.src, gp.pitch, gp.x, gp.y, gp.w, gp.h) == DXGK_OK) ret = 0;
         break; }
@@ -180,6 +185,7 @@ void syscall_dispatch(regs_t *r) {
             if (gm.width > 16384 || gm.height > 16384) break;
             dm.Width = gm.width; dm.Height = gm.height; dm.Format = 0; dm.RefreshRate = 0;
             if (DxgkSetDisplayMode((int)gm.adapter, &dm) != DXGK_OK) break;
+            CapNoteDisplay();
             if (console_gfx_owner_get() != current->pid) console_gfx_owner(current->pid);
             ret = 0;
         } else if (gm.op == GFXMODE_RESTORE) {
@@ -199,6 +205,18 @@ void syscall_dispatch(regs_t *r) {
             else { char nm[128]; if (user_str(nm, b, sizeof nm)) break; ret = LdrSysQuery(0, nm, 0, 0, 0); }
         } else ret = LdrSysQuery((uint32_t)a, 0, b, c, d);
         break;
+    case SYS_CONCAP:
+        switch (a) {
+        case CONCAP_BEGIN: CapBegin(current->pid); ret = 0; break;
+        case CONCAP_END:    if (CapOwnedBy(current->pid)) { CapEnd(); ret = 0; } break;
+        case CONCAP_STATUS: if (CapOwnedBy(current->pid)) ret = (int64_t)CapStatus(); break;
+        case CONCAP_READ:
+            if (!CapOwnedBy(current->pid) || c > CAP_SIZE || !vmm_user_ok(current->cr3, b, c, 1)) break;
+            ret = (int64_t)CapRead((char *)b, (size_t)c); break;
+        default: break;
+        }
+        break;
+    case SYS_KILL: ret = proc_kill((int)a, (int)b); break;
     default: break;
     }
 done:

@@ -1,6 +1,8 @@
 /* LUMEN Desktop: windowed GUI running entirely in ring 3 on top of the mapped framebuffer. */
 #include "lumen.h"
 #include "font.h"
+#include "shcore.h"
+#include "vt.h"
 
 static fbinfo_t fi;
 static uint32_t *fb, *back, *wall;
@@ -123,85 +125,200 @@ static void files_click(int lx, int ly) {
     }
 }
 
-/* ---------- Terminal ---------- */
-#define TCOLS 62
-#define TROWS 16
-static char tl[TROWS][TCOLS + 1];
-static int tn;
-static char tin[56];
-static int tin_len;
-static char tcwd[96] = "/Windows/System32";
-static void tpush(const char *s, int len) {
-    if (tn == TROWS) { memmove(tl[0], tl[1], (TROWS - 1) * (TCOLS + 1)); tn = TROWS - 1; }
-    int l = len > TCOLS ? TCOLS : len; memcpy(tl[tn], s, (size_t)l); tl[tn][l] = 0; tn++;
-}
-static void tp(const char *fmt, ...) {
-    char b[512]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    char *s = b;
-    for (;;) {
-        char *e = s; while (*e && *e != '\n') e++;
-        int len = (int)(e - s);
-        do { int c = len > TCOLS ? TCOLS : len; tpush(s, c); s += c; len -= c; } while (len > 0);
-        if (!*e) break; s = e + 1; if (!*s) break;
-    }
-}
+/* ---------- Terminal ----------
+ * The Command Prompt window runs the same interpreter as cmd.exe (shcore.c). This file supplies the terminal (vt.h), the
+ * line editor and the foreground-job handling: a started program is polled from the main loop, so the desktop keeps
+ * redrawing while it runs, its output is collected through the kernel's console capture and shown in the window, and
+ * Ctrl+C ends it. A program that takes over the display (plasma, stars, dxdiag...) gets the screen and the keyboard
+ * until it exits, then the desktop repaints itself. */
+#define TW (VT_COLS * 8 + 20)
+#define TH (TITLE_H + VT_ROWS * 16 + 16)
+static vt_t vt;
+static int term_dirty;
+static char tin[SH_MAXLINE + 2];
+static int tlen, tpos;
+static char thist[16][SH_MAXLINE + 1];
+static int thist_n, thist_i;
+
+enum { J_NONE, J_PROC, J_SLEEP };
+static int job = J_NONE, job_pid, job_gui, job_killed;
+static unsigned long long job_until;
+
 static void open_app(int a);
-static void term_exec(char *c) {
-    tp("> %s", c);
-    while (*c == ' ') c++;
-    char *arg = c; while (*arg && *arg != ' ') arg++;
-    char cmd[16]; int cl = (int)(arg - c); if (cl > 15) cl = 15; memcpy(cmd, c, (size_t)cl); cmd[cl] = 0;
-    while (*arg == ' ') arg++;
-    if (!*cmd) return;
-    if (!strcmp(cmd, "help")) tp("help clear echo date uptime mem ps ls cat cd pwd ver about open <app>\napps: files terminal monitor paint clock");
-    else if (!strcmp(cmd, "clear")) tn = 0;
-    else if (!strcmp(cmd, "echo")) tp("%s", arg);
-    else if (!strcmp(cmd, "date")) { rtc_t t; get_time(&t); tp("%04u-%02u-%02u %02u:%02u:%02u", t.year, t.month, t.day, t.hour, t.min, t.sec); }
-    else if (!strcmp(cmd, "uptime")) { unsigned long long s = ticks_ms() / 1000; tp("up %lum %lus", s / 60, s % 60); }
-    else if (!strcmp(cmd, "mem")) { sysinfo_t s; sysinfo(&s); tp("total %lu MiB  used %lu MiB  free %lu MiB", s.mem_total_kb / 1024, (s.mem_total_kb - s.mem_free_kb) / 1024, s.mem_free_kb / 1024); }
-    else if (!strcmp(cmd, "ver")) { sysinfo_t s; sysinfo(&s); tp("%s", s.kernel); }
-    else if (!strcmp(cmd, "about")) tp("LUMEN Desktop - runs in ring 3 via SYSCALL,\nsoftware-composited on the mapped framebuffer.");
-    else if (!strcmp(cmd, "pwd")) tp("%s", tcwd);
-    else if (!strcmp(cmd, "ps")) { psinfo_t p; for (int i = 0; ps_get(i, &p) == 0; i++) tp("%3d  %-10s ticks=%lu", p.pid, p.name, p.cpu_ticks); }
-    else if (!strcmp(cmd, "ls")) {
-        char t[200], p[96]; snprintf(t, sizeof t, "%s/%s", tcwd, arg); path_norm(t, p);
-        dirent_t d; for (int i = 0; sys_readdir(p, i, &d) == 0; i++) tp("%s%s", d.name, d.type == 2 ? "/" : "");
+static void term_out(const char *s, long long n) { vt_write(&vt, s, n); term_dirty = 1; }
+static void term_clear(void) { vt_clear(&vt); term_dirty = 1; }
+static void term_say(const char *fmt, ...) {
+    char b[400]; va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    if (n >= (int)sizeof b) n = (int)sizeof b - 1;
+    term_out(b, n);
+}
+static void term_ensure_bol(void) { vt_ensure_bol(&vt); }
+
+/* geometry of the prompt line: prompt length, first visible input character, visible input width */
+static void term_geom(int *plen, int *vstart, int *vis) {
+    char wp[100]; sh_winpath(wp, sizeof wp);
+    int pl = (int)strlen(wp) + 2, v = VT_COLS - pl - 1;
+    if (v < 8) v = 8;
+    *plen = pl; *vis = v; *vstart = tpos >= v ? tpos - v + 1 : 0;
+}
+static void term_cursor_damage(void) {
+    int pl, vs, vis; term_geom(&pl, &vs, &vis);
+    long row = vt.cy - vt_top(&vt);
+    if (row < 0 || row >= VT_ROWS) return;
+    int cxp = pl + tpos - vs; if (cxp >= VT_COLS) cxp = VT_COLS - 1;
+    damage(wins[A_TERM].x + 10 + cxp * 8, wins[A_TERM].y + TITLE_H + 8 + (int)row * 16, 8, 16);
+}
+
+static int term_open_cmd(const char *line) {                 /* "open <app>": desktop windows; not part of the shell */
+    if (strncmp(line, "open", 4) || (line[4] && line[4] != ' ')) return 0;
+    const char *arg = line + 4; while (*arg == ' ') arg++;
+    int a = -1;
+    if (!strcmp(arg, "files")) a = A_FILES; else if (!strcmp(arg, "terminal")) a = A_TERM; else if (!strcmp(arg, "monitor")) a = A_MON;
+    else if (!strcmp(arg, "paint")) a = A_PAINT; else if (!strcmp(arg, "clock")) a = A_CLOCK;
+    if (a < 0) term_say("usage: open files | terminal | monitor | paint | clock\n"); else open_app(a);
+    return 1;
+}
+
+static void job_end(int code) {
+    concap(CONCAP_END, 0, 0);
+    sh_finish();
+    if (job == J_PROC && code) { term_ensure_bol(); term_say("\x1b[90m[exit %d]\x1b[0m\n", code); }
+    term_ensure_bol();
+    job = J_NONE;
+    if (job_gui) {                                             /* the program drew over the desktop: take the screen back */
+        job_gui = 0;
+        fbinfo_t f; fb_open(&f);                               /* re-claims display ownership (also in the raw-framebuffer fallback) */
+        ndr = 0; damage(0, 0, W, H);
     }
-    else if (!strcmp(cmd, "cd")) {
-        char t[200], p[96]; snprintf(t, sizeof t, "%s/%s", *arg == '/' ? "" : tcwd, arg); path_norm(t, p);
-        dirent_t d; if (sys_stat(p, &d) || d.type != 2) tp("cd: not a directory"); else memcpy(tcwd, p, strlen(p) + 1);
+    term_dirty = 1;
+}
+static void term_drain(void) {
+    char b[512]; long long n;
+    while ((n = concap(CONCAP_READ, b, sizeof b)) > 0) sh_emit(b, n);
+}
+static void job_poll(void) {
+    if (job == J_NONE) return;
+    unsigned f;
+    if (job == J_SLEEP) {
+        f = (unsigned)concap(CONCAP_STATUS, 0, 0);
+        if (f & CONCAPF_CTRLC) { term_ensure_bol(); term_say("^C\n"); job_end(0); }
+        else if (ticks_ms() >= job_until) job_end(0);
+        return;
     }
-    else if (!strcmp(cmd, "cat")) {
-        char t[200], p[96]; snprintf(t, sizeof t, "%s/%s", *arg == '/' ? "" : tcwd, arg); path_norm(t, p);
-        int fd = sys_open(p, O_READ);
-        if (fd < 0) { tp("cat: cannot open"); return; }
-        static char buf[1024]; long long n = sys_read(fd, buf, sizeof buf - 1); sys_close(fd);
-        if (n > 0) { buf[n] = 0; tp("%s", buf); }
+    term_drain();
+    f = (unsigned)concap(CONCAP_STATUS, 0, 0);
+    if (f & CONCAPF_DISPLAY) job_gui = 1;
+    if ((f & CONCAPF_CTRLC) && !job_killed) { job_killed = 1; kill_pid(job_pid, 130); term_ensure_bol(); term_say("^C\n"); }
+    int state = -1; psinfo_t p;
+    for (int i = 0; ps_get(i, &p) == 0; i++) if (p.pid == job_pid) { state = (int)p.state; break; }
+    if (state == -1 || state == 3 /* zombie */) {
+        int code = state == 3 ? wait_pid(job_pid) : 0;
+        term_drain();
+        job_end(code);
     }
-    else if (!strcmp(cmd, "open")) {
-        int a = -1;
-        if (!strcmp(arg, "files")) a = A_FILES; else if (!strcmp(arg, "terminal")) a = A_TERM; else if (!strcmp(arg, "monitor")) a = A_MON;
-        else if (!strcmp(arg, "paint")) a = A_PAINT; else if (!strcmp(arg, "clock")) a = A_CLOCK;
-        if (a < 0) tp("open: unknown app"); else open_app(a);
+}
+
+static void term_echo_line(const char *text_in) {
+    char wp[100]; sh_winpath(wp, sizeof wp);
+    term_say("\x1b[38;2;224;175;104m%s\x1b[0m\x1b[38;2;158;206;106m>\x1b[0m %s", wp, text_in);
+}
+static void term_submit(void) {
+    char line[SH_MAXLINE + 2];
+    tin[tlen] = 0; memcpy(line, tin, (size_t)tlen + 1);
+    tlen = tpos = 0;
+    term_echo_line(line); term_out("\n", 1);
+    char *s = line; while (*s == ' ') s++;
+    if (!*s) { thist_i = thist_n; return; }
+    if (!thist_n || strcmp(thist[(thist_n - 1) % 16], s)) { memcpy(thist[thist_n % 16], s, strlen(s) + 1); thist_n++; }
+    thist_i = thist_n;
+    if (term_open_cmd(s)) return;
+
+    concap(CONCAP_BEGIN, 0, 0);                                /* before the program exists, so none of its output can be missed */
+    int arg = 0;
+    switch (sh_exec(s, &arg)) {
+    case SH_SPAWNED: job = J_PROC; job_pid = arg; job_gui = 0; job_killed = 0; break;
+    case SH_SLEEP:   job = J_SLEEP; job_until = ticks_ms() + (unsigned long long)arg; break;
+    case SH_EXIT:    concap(CONCAP_END, 0, 0); close_win(A_TERM); break;
+    default:         concap(CONCAP_END, 0, 0); term_ensure_bol(); break;
     }
-    else tp("%s: command not found", cmd);
 }
 static void term_key(int k) {
-    if (k == '\n') { char l[56]; memcpy(l, tin, (size_t)tin_len); l[tin_len] = 0; tin_len = 0; term_exec(l); }
-    else if (k == '\b') { if (tin_len) tin_len--; }
-    else if (k >= 32 && k < 127 && tin_len < 52) tin[tin_len++] = (char)k;
+    if (k == KEY_PGUP) { vt_scroll_by(&vt, VT_ROWS / 2); term_dirty = 1; return; }
+    if (k == KEY_PGDN) { vt_scroll_by(&vt, -VT_ROWS / 2); term_dirty = 1; return; }
+    if (job != J_NONE) return;                                 /* a program is running: Ctrl+C is handled by job_poll() */
+    if (vt.scroll) { vt.scroll = 0; term_dirty = 1; }
+    term_dirty = 1;
+    if (k == '\n') term_submit();
+    else if (k == 3) { term_echo_line(tin); term_say("^C\n"); tlen = tpos = 0; thist_i = thist_n; }
+    else if (k == 12) { vt_clear(&vt); }
+    else if (k == 21) { tlen = tpos = 0; }                     /* Ctrl+U */
+    else if (k == '\b') { if (tpos > 0) { memmove(tin + tpos - 1, tin + tpos, (size_t)(tlen - tpos)); tpos--; tlen--; } }
+    else if (k == KEY_DEL) { if (tpos < tlen) { memmove(tin + tpos, tin + tpos + 1, (size_t)(tlen - tpos - 1)); tlen--; } }
+    else if (k == KEY_LEFT) { if (tpos > 0) tpos--; }
+    else if (k == KEY_RIGHT) { if (tpos < tlen) tpos++; }
+    else if (k == KEY_HOME) tpos = 0;
+    else if (k == KEY_END) tpos = tlen;
+    else if (k == KEY_UP || k == KEY_DOWN) {
+        int ni = thist_i + (k == KEY_UP ? -1 : 1);
+        if (ni < 0 || ni > thist_n || thist_n - ni > 16) return;
+        thist_i = ni;
+        if (ni == thist_n) tlen = 0; else { tlen = (int)strlen(thist[ni % 16]); memcpy(tin, thist[ni % 16], (size_t)tlen); }
+        tpos = tlen;
+    }
+    else if (k >= 32 && k < 127 && tlen < SH_MAXLINE) {
+        memmove(tin + tpos + 1, tin + tpos, (size_t)(tlen - tpos)); tin[tpos++] = (char)k; tlen++;
+    }
+}
+static void term_scrollbar(int x, int y, int w, int h, int *th_y, int *th_h) {   /* track geometry; thumb is 0-height when nothing to scroll */
+    int tr_y = y + 6, tr_h = h - 12, mx = vt_max_scroll(&vt);
+    (void)x; (void)w;
+    if (!mx) { *th_y = tr_y; *th_h = 0; return; }
+    long total = VT_ROWS + mx;
+    int hh = (int)((long)tr_h * VT_ROWS / total); if (hh < 14) hh = 14;
+    *th_h = hh;
+    *th_y = tr_y + (int)((long)(tr_h - hh) * (mx - vt.scroll) / mx);
 }
 static void term_draw(int x, int y, int w, int h) {
-    fillr(x, y, w, h, col(0x16161e));
-    for (int i = 0; i < tn; i++) text(x + 10, y + 8 + i * 16, tl[i], col(0xc0caf5), 1);
-    int iy = y + 8 + (tn < TROWS ? tn : TROWS) * 16;
-    char prompt[120]; int pp = 0; prompt[pp++] = 'C'; prompt[pp++] = ':';
-    for (const char *q = tcwd; *q && pp < (int)sizeof prompt - 4; q++) prompt[pp++] = *q == '/' ? '\\' : *q;
-    prompt[pp++] = '>'; prompt[pp++] = ' '; prompt[pp] = 0;
-    text(x + 10, iy, prompt, col(0x9ece6a), 1);
-    char b[60]; memcpy(b, tin, (size_t)tin_len); b[tin_len] = 0;
-    text(x + 10 + textw(prompt, 1), iy, b, col(0xffffff), 1);
-    if ((ticks_ms() / 500) & 1) fillr(x + 10 + textw(prompt, 1) + tin_len * 8, iy + 13, 8, 2, col(0x7dcfff));
+    fillr(x, y, w, h, col(VT_BG));
+    int ox = x + 10, oy = y + 8;
+    for (int r = 0; r < VT_ROWS; r++) {
+        const vt_cell_t *c = vt_view_row(&vt, r); if (!c) break;
+        int ry = oy + r * 16;
+        if (ry + 16 <= CY0 || ry >= CY1) continue;
+        for (int i = 0; i < VT_COLS; i++) {
+            if (c[i].bg != VT_BG) fillr(ox + i * 8, ry, 8, 16, col(c[i].bg));
+            if (c[i].ch != ' ') { char g[2] = { (char)c[i].ch, 0 }; text(ox + i * 8, ry, g, col(c[i].fg), 1); }
+        }
+    }
+    long row = vt.cy - vt_top(&vt);
+    if (job == J_NONE && row >= 0 && row < VT_ROWS) {          /* the prompt and the line being edited sit on the (empty) cursor line */
+        int pl, vs, vis; term_geom(&pl, &vs, &vis);
+        char wp[100]; sh_winpath(wp, sizeof wp);
+        int ry = oy + (int)row * 16, plen_path = (int)strlen(wp);
+        text(ox, ry, wp, col(0xe0af68), 1);
+        text(ox + plen_path * 8, ry, ">", col(0x9ece6a), 1);
+        char b[SH_MAXLINE + 2]; int n = tlen - vs; if (n > vis) n = vis; if (n < 0) n = 0;
+        memcpy(b, tin + vs, (size_t)n); b[n] = 0;
+        text(ox + pl * 8, ry, b, col(0xffffff), 1);
+        if (focus == A_TERM && ((ticks_ms() / 500) & 1)) {
+            int cxp = pl + tpos - vs; if (cxp >= VT_COLS) cxp = VT_COLS - 1;
+            fillr(ox + cxp * 8, ry + 13, 8, 2, col(0x7dcfff));
+        }
+    }
+    int ty, thh; term_scrollbar(x, y, w, h, &ty, &thh);
+    if (thh) {
+        fillr(x + w - 8, y + 6, 3, h - 12, col(0x24283b));
+        fillr(x + w - 8, ty, 3, thh, col(vt.scroll ? 0x7aa2f7 : 0x565f89));
+        if (vt.scroll) { char b[24]; snprintf(b, sizeof b, "-%d lines", vt.scroll); text(x + w - 18 - textw(b, 1), y + 4, b, col(0x565f89), 1); }
+    }
+}
+static void term_click(int lx, int ly, int w, int h) {         /* the scrollbar strip: above the thumb pages back, below pages forward */
+    if (lx < w - 16) return;
+    int ty, thh; term_scrollbar(0, 0, w, h, &ty, &thh);
+    if (!thh) return;
+    if (ly < ty) vt_scroll_by(&vt, VT_ROWS / 2); else if (ly > ty + thh) vt_scroll_by(&vt, -VT_ROWS / 2);
+    term_dirty = 1;
 }
 
 /* ---------- Monitor ---------- */
@@ -298,14 +415,13 @@ static void app_draw(int a, int x, int y, int w, int h) {
     }
 }
 static void open_app(int a) {
-    static const int dim[NAPPS][4] = { {60, 60, 360, 320}, {150, 100, 540, 330}, {720, 70, 420, 300}, {280, 170, 400, 340}, {920, 440, 320, 190} };
+    static const int dim[NAPPS][4] = { {60, 60, 360, 320}, {110, 80, TW, TH}, {720, 70, 420, 300}, {280, 170, 400, 340}, {920, 440, 320, 190} };
     if (!wins[a].open) {
         wins[a].open = 1; wins[a].x = dim[a][0]; wins[a].y = dim[a][1]; wins[a].w = dim[a][2]; wins[a].h = dim[a][3];
         if (wins[a].x + wins[a].w > W) wins[a].x = W - wins[a].w - 10;
         if (wins[a].y + wins[a].h > H - DOCK_H) wins[a].y = H - DOCK_H - wins[a].h - 10;
         if (wins[a].x < 0) wins[a].x = 0; if (wins[a].y < 0) wins[a].y = 0;
         if (a == A_FILES) files_reload();
-        if (a == A_TERM && !tn) { tp("LUMEN Command Prompt - C:\\Windows\\System32"); tp("Type help for commands."); }
     }
     raise_win(a);
 }
@@ -404,13 +520,25 @@ int main(void) {
     paint_clear();
     make_wallpaper();
     get_time(&now);
+    vt_cell_t *vcells = malloc((size_t)VT_LINES * VT_COLS * sizeof(vt_cell_t));
+    if (!vcells) return 2;
+    vt_init(&vt, vcells);
+    static const sh_io_t shio = { term_out, term_clear, 1, 1 };
+    sh_init(&shio);
+    { sysinfo_t si; sysinfo(&si);
+      term_say("\x1b[38;2;125;207;255m%s\x1b[0m  Command Prompt - same shell as cmd.exe\n", si.kernel);
+      term_say("\x1b[90mType help for commands. Ctrl+C stops a program, PgUp/PgDn scroll.\x1b[0m\n\n"); }
     open_app(A_CLOCK); open_app(A_MON); open_app(A_TERM);
 
     CX0 = 0; CY0 = 0; CX1 = W; CY1 = H;
-    int prev_down = 0, drag = -1, dox = 0, doy = 0, cx = -100, cy = -100, quit = 0;
+    int prev_down = 0, drag = -1, dox = 0, doy = 0, cx = -100, cy = -100, quit = 0, blink_ph = 0;
     unsigned long long last_sec = 0;
     damage(0, 0, W, H);
     while (!quit) {
+        if (job != J_NONE) {
+            job_poll();
+            if (job_gui) { sleep_ms(10); continue; }            /* a program owns the display and the keyboard: stay out of its way */
+        }
         mouse_t m; mouse_get(&m);
         int down = m.buttons & 1, press = down && !prev_down, release = !down && prev_down;
         int moved = (m.x != cx || m.y != cy);
@@ -433,6 +561,7 @@ int main(void) {
                         ly -= TITLE_H;
                         if (a == A_FILES) { files_click(lx, ly); wdamage(a); }
                         else if (a == A_PAINT) { paint_click(lx, ly, w->w); wdamage(a); }
+                        else if (a == A_TERM) term_click(lx, ly, w->w, w->h - TITLE_H);
                     }
                     break;
                 }
@@ -455,7 +584,7 @@ int main(void) {
         for (int n = 0; n < 16; n++) {
             int k = pollkey(); if (k < 0) break;
             if (k == 17) quit = 1;
-            else if (focus == A_TERM) { term_key(k); wdamage(A_TERM); }
+            else if (focus == A_TERM) term_key(k);
         }
         unsigned long long t = ticks_ms();
         if (t / 1000 != last_sec) {
@@ -464,6 +593,9 @@ int main(void) {
             if (wins[A_MON].open) wdamage(A_MON);
             damage(W - 160, H - DOCK_H + 8, 160, 40);
         }
+        { int ph = (int)((ticks_ms() / 500) & 1);                /* blinking cursor: repaint just its cell */
+          if (ph != blink_ph) { blink_ph = ph; if (wins[A_TERM].open && focus == A_TERM && job == J_NONE) term_cursor_damage(); } }
+        if (term_dirty) { term_dirty = 0; if (wins[A_TERM].open) wdamage(A_TERM); }
 
         if (ndr) {
             cursor_restore(cx, cy);

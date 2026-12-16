@@ -23,11 +23,16 @@ sh build_kernel.sh
 echo "== [3/5] user-mode programs"
 UF="-target x86_64-unknown-windows -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only -mno-stack-arg-probe -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
 $CLANG $UF -c user/lib.c -o $B/user/lib.o
+$CLANG $UF -c user/shcore.c -o $B/user/shcore.o      # the command interpreter shared by cmd.exe and the desktop's Command Prompt
 for pair in smss:smss sh:cmd desk:explorer sysinfo:systeminfo hello:hello plasma:plasma stars:stars lspci:lspci dxdiag:dxdiag; do
+(
   src=${pair%%:*}; out=${pair##*:}
+  extra=""; case $src in sh|desk) extra=$B/user/shcore.o ;; esac
   $CLANG $UF -c user/$src.c -o $B/user/$src.o
-  $LLD_LINK /subsystem:console /entry:mainCRTStartup /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$out.exe $B/user/lib.o $B/user/$src.o
+  $LLD_LINK /subsystem:console /entry:mainCRTStartup /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$out.exe $B/user/lib.o $B/user/$src.o $extra
+) & pjob $!
 done
+pwait
 
 # 3b. Win32 layer (milestone 1): kernel32.dll built from Lumen source + exes that import it like any Windows program
 echo "== [3b] win32: kernel32.dll + test programs"
@@ -39,20 +44,26 @@ $CLANG $UF -c win32/ntdll_x64.c -o $B/win32/ntdll_x64.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180500000 /fixed /dynamicbase:no /def:win32/ntdll_x64.def /out:$B/win32/ntdll.dll /implib:$B/win32/ntdll.lib $B/win32/ntdll_x64.o
 $LLD_LINK /lib /machine:x64 /def:win32/badk32.def /out:$B/win32/badk32.lib >/dev/null
 for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32 w32thread:kernel32; do
+(
   src=${t%%:*}; lib=${t##*:}
   $CLANG $UF -c user/$src.c -o $B/win32/$src.o
   $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$src.exe $B/win32/$src.o $B/win32/$lib.lib
+) & pjob $!
 done
+pwait
 $CLANG $UF -funwind-tables -fasynchronous-unwind-tables -c user/w64unwind.c -o $B/win32/w64unwind.o
 $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/w64unwind.exe $B/win32/w64unwind.o $B/win32/kernel32.lib $B/win32/ntdll.lib
 
 # 3c. advapi32 / ole32 / oleaut32 / user32 (one source, four DLLs, each at its own fixed base) + the milestone-3 self-test
 echo "== [3c] win32: advapi32 ole32 oleaut32 user32"
 for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x180400000; do
+(
   n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $UF -DBUILD_$up -c win32/w32_extra.c -o $B/win32/$n.o
   $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /def:win32/$n.def /out:$B/win32/$n.dll /implib:$B/win32/$n.lib $B/win32/$n.o
+) & pjob $!
 done
+pwait
 # 3d. SysWOW64 x86 DLLs: separate I386 PE32 images.
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / ole32 / oleaut32 / user32"
 mkdir -p $B/syswow
@@ -63,12 +74,15 @@ $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x50
 $CLANG $WF -c win32/kernel32.c -o $B/syswow/kernel32.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x60000000 /fixed /dynamicbase:no /kill-at /def:win32/kernel32.def /out:$B/syswow/kernel32.dll $B/syswow/kernel32.o $B/syswow/compiler_rt.o
 for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000 user32:0x62000000; do
+(
   n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $WF -DBUILD_$up -c win32/w32_extra.c -o $B/syswow/$n.o
   DEF=win32/$n.def
   if [ "$n" = oleaut32 ]; then DEF=win32/oleaut32_x86.def; fi
   $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:$DEF /out:$B/syswow/$n.dll $B/syswow/$n.o $B/syswow/compiler_rt.o
+) & pjob $!
 done
+pwait
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
@@ -88,6 +102,7 @@ for d in \
   wintrust:0x47000000:wintrust \
   appmodel:0x48000000:api-ms-win-appmodel-runtime-l1-1-2 \
   shell32:0x49000000:shell32; do
+(
   n=${d%%:*}; rest=${d#*:}; base=${rest%%:*}; outname=${rest#*:}; up=$(echo $n | tr a-z A-Z)
   case $n in
     crypt32)   EXP="CertOpenStore CertOpenSystemStoreW CertCloseStore CertEnumCertificatesInStore CertFindCertificateInStore CertGetIssuerCertificateFromStore CertDuplicateCertificateContext CertFreeCertificateContext CertGetCertificateContextProperty CertAddCertificateContextToStore CertFindExtension CertGetNameStringA CertGetCertificateChain CertFreeCertificateChain CertCreateCertificateChainEngine CertFreeCertificateChainEngine CertVerifyCertificateChainPolicy CryptDecodeObjectEx CryptQueryObject CryptMsgClose CryptMsgGetParam PFXImportCertStore CryptStringToBinaryA" ;;
@@ -104,15 +119,20 @@ for d in \
   { printf 'LIBRARY %s.dll\nEXPORTS\n' "$outname"; for e in $EXP; do printf '    %s\n' "$e"; done; } > $B/win32/crypt_$n.def
   $CLANG $WF -DBUILD_$up -c win32/w32_crypt.c -o $B/syswow/crypt_$n.o
   $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:$B/win32/crypt_$n.def /out:$B/syswow/$outname.dll $B/syswow/crypt_$n.o
+) & pjob $!
 done
+pwait
 
 # 3d3. SysWOW64: DLLs that NVIDIA's installer imports and Lumen did not have at all (win32/w32_stub.c, generated; bases 0x25000000-0x2D000000 stay inside the loader's window)
 echo "== [3d3] SysWOW64: $(cut -d: -f1 win32/stub_dlls.txt | tr '\n' ' ')"
 for d in $(cat win32/stub_dlls.txt); do
+(
   n=${d%%:*}; base=${d#*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $WF -DBUILD_$up -c win32/w32_stub.c -o $B/syswow/stub_$n.o
   $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:win32/stub_$n.def /out:$B/syswow/$n.dll $B/syswow/stub_$n.o
+) & pjob $!
 done
+pwait
 
 # x86 C++ EH establisher, ntdll dispatch and RtlUnwind regression test (SysWOW64).
 $CLANG $WF -c user/w32eh.c -o $B/syswow/w32eh.o

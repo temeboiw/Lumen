@@ -206,6 +206,23 @@ void proc_exit(int code) {
     for (;;) __asm__ volatile("hlt");
 }
 
+/* Terminate another process (taskkill / Ctrl+C in the desktop's Command Prompt). Safe without an IPI because there
+ * is one CPU and the victim is not the running process: marking it a zombie is enough, thread_runnable() never
+ * schedules a zombie's threads again, and the parent's wait (or the orphan reaper) frees its address space. */
+int proc_kill(int pid, int code) {
+    proc_t *p = 0;
+    for (int i = 1; i < MAX_PROC; i++)
+        if (procs[i].state != P_FREE && procs[i].pid == pid) { p = &procs[i]; break; }
+    if (!p || p == current || p->state == P_ZOMBIE) return -1;
+    if (!strcmp(p->name, "smss.exe")) return -1;              /* the session manager restarts the desktop; keep it alive */
+    if (console_gfx_owner_get() == p->pid) console_gfx_owner(0);
+    for (int i = 1; i < MAX_THREADS; i++)
+        if (threads[i].process == p) threads[i].state = T_DEAD;
+    for (int i = 1; i < MAX_PROC; i++) if (procs[i].state != P_FREE && procs[i].parent == p->pid) procs[i].parent = 0;
+    p->exit_code = code; p->state = P_ZOMBIE;
+    return 0;
+}
+
 int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64_t return_stub) {
     if (!current || current->state != P_RUN) return -1;
     int wow = current->wow64 != 0;

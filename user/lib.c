@@ -181,3 +181,6 @@ int gfx_info(int idx, gfxinfo_t *g) { return (int)lumen_syscall(SYS_GFXINFO, idx
 int gfx_present(const gfxpresent_t *p) { return (int)lumen_syscall(SYS_GFXPRESENT, (long long)p, 0, 0); }
 
 int gfx_mode(gfxmode_t *m) { return (int)lumen_syscall(SYS_GFXMODE, (long long)m, 0, 0); }
+
+long long concap(int op, void *buf, long long n) { return lumen_syscall(SYS_CONCAP, op, (long long)buf, n); }
+int kill_pid(int pid, int code) { return (int)lumen_syscall(SYS_KILL, pid, code, 0); }

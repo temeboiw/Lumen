@@ -15,7 +15,8 @@ enum {
     SYS_SBRK, SYS_MOUSE, SYS_OPEN, SYS_READ, SYS_FWRITE, SYS_CLOSE, SYS_UNLINK, SYS_MKDIR,
     SYS_READDIR, SYS_STAT, SYS_PCIINFO, SYS_GFXINFO, SYS_GFXPRESENT, SYS_GFXMODE, SYS_SEEK,
     SYS_THREAD_CREATE, SYS_THREAD_EXIT, SYS_GETTID, SYS_THREAD_WAIT, SYS_THREAD_CLOSE, SYS_THREAD_QUERY,
-    SYS_LDR_LOAD, SYS_LDR_INIT, SYS_LDR_PROC, SYS_LDR_UNLOAD, SYS_LDR_QUERY, SYS_COUNT
+    SYS_LDR_LOAD, SYS_LDR_INIT, SYS_LDR_PROC, SYS_LDR_UNLOAD, SYS_LDR_QUERY,
+    SYS_CONCAP, SYS_KILL, SYS_COUNT
 };
 
 /* ---- run-time loader (LoadLibrary): same numbers for x64 SYSCALL and x86 int 0x80 ----
@@ -36,6 +37,20 @@ _Static_assert(sizeof(ldrent_t) == 16, "ldrent_t ABI");
 #define KEY_HOME  260
 #define KEY_END   261
 #define KEY_DEL   262
+#define KEY_PGUP  263
+#define KEY_PGDN  264
+
+/* ---- console capture (SYS_CONCAP) ----
+ * A terminal host (explorer.exe) asks the kernel to collect what its descendants print instead of drawing it on the
+ * console, which the host owns while the desktop is up. SYS_KILL a=pid, b=exit code -> 0, or -1 (no such process,
+ * already exited, the caller itself, or the session manager). */
+#define CONCAP_BEGIN   0   /* start capturing the output of this process's descendants; clears buffer and flags */
+#define CONCAP_READ    1   /* b = buffer, c = size -> bytes copied (0 = nothing pending) */
+#define CONCAP_END     2   /* stop capturing; output goes back to the console */
+#define CONCAP_STATUS  3   /* -> CONCAPF_* bits (CTRLC and LOST are cleared by reading them) */
+#define CONCAPF_DISPLAY 1  /* a descendant mapped the framebuffer, presented a frame or changed the mode (sticky until BEGIN) */
+#define CONCAPF_CTRLC   2  /* Ctrl+C was typed since BEGIN or the previous STATUS */
+#define CONCAPF_LOST    4  /* the capture buffer overflowed and some output was dropped */
 
 #define USER_FB_BASE 0x20000000ULL
 

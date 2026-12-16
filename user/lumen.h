@@ -28,6 +28,8 @@ int  pci_info(int idx, pci_info_t *p);   /* returns device count, -1 past the en
 int  gfx_info(int idx, gfxinfo_t *g);    /* returns adapter count, -1 past the end */
 int  gfx_present(const gfxpresent_t *p); /* 0 = presented through the display port, -1 = unavailable */
 int  gfx_mode(gfxmode_t *m);             /* GFXMODE_ENUM / _SET / _RESTORE; 0 = ok, -1 = failed */
+long long concap(int op, void *buf, long long n);   /* CONCAP_*: collect the output of this process's children (see abi.h) */
+int  kill_pid(int pid, int code);        /* terminate another process; 0 = ok, -1 = refused / no such process */
 
 int  sys_open(const char *path, int flags);
 long long sys_read(int fd, void *buf, long long n);

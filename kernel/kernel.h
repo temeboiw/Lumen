@@ -156,7 +156,19 @@ int  proc_wait(int pid);
 void proc_reap_orphans(void);
 int  proc_count(void);
 int  proc_alive(int pid);
+int  proc_kill(int pid, int code);
 const BootInfo *boot_info(void);
+/* console capture (lib.c): output of the capture owner's descendants is queued for the owner instead of drawn */
+#define CAP_SIZE 16384u
+void CapBegin(int owner_pid);
+void CapEnd(void);
+int  CapOwnedBy(int pid);
+int  CapWants(void);                       /* capture is on and the running process is a descendant of its owner */
+void CapPut(const char *s, size_t n);
+size_t CapRead(char *dst, size_t max);
+unsigned CapStatus(void);
+void CapNoteDisplay(void);
+void CapNoteCtrlC(void);
 /* run-time loader (kernel/ldr.c) */
 void LdrInitProcess(proc_t *p, int wow, uint64_t exe_base, const char *exe_name);
 int64_t LdrSysLoad(const char *name, uint32_t flags);

@@ -6,6 +6,12 @@
 
 die() { echo "build: error: $*" >&2; exit 1; }
 
+# Parallel build steps: ( body ) & pjob $!   ...   pwait.  JOBS=n overrides the core count.
+JOBS="${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+PIDS=""; NPIDS=0
+pwait() { _bad=0; for _p in $PIDS; do wait "$_p" || _bad=1; done; PIDS=""; NPIDS=0; [ "$_bad" = 0 ] || die "a parallel build step failed (see the errors above)"; }
+pjob() { PIDS="$PIDS $1"; NPIDS=$((NPIDS + 1)); if [ "$NPIDS" -ge "$JOBS" ]; then pwait; fi; }
+
 pkg_hint() {
     if command -v apt-get >/dev/null 2>&1; then echo "apt-get install -y clang lld xorriso mtools python3"
     elif command -v apk >/dev/null 2>&1; then echo "apk add clang lld xorriso mtools python3"

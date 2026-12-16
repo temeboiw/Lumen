@@ -30,6 +30,10 @@ Generated files under `win32/*_stubs.inc` and generated build output under `buil
 
 The RAM disk is mounted as drive `C:\\`. The canonical system directory is `C:\\Windows\\System32`; 32-bit images and DLLs live in `C:\\Windows\\SysWOW64`. User-facing startup enters Explorer, whose desktop hosts a Command Prompt window. Both the desktop file browser and command prompt start in System32.
 
+## Shell
+
+`user/shcore.c` is the single command interpreter. `cmd.exe` (`user/sh.c`) is its console frontend; Explorer's Command Prompt (`user/desk.c`, `user/vt.h`) is its windowed frontend. Because Explorer owns the display, the kernel drops console output while it runs; `SYS_CONCAP` (kernel/lib.c) queues the output of the capture owner's descendants, including kernel fault reports, for the owner to read. `SYS_KILL` terminates another process; Ctrl+C is reported to the capture owner as `CONCAPF_CTRLC`.
+
 ## Compatibility boundaries
 
 The kernel PE loader maps images and resolves imports. The user-mode loader dispatches DLL entry points. WOW64 owns PE32 TEB/TLS state. Win32 APIs translate documented subsets to the native Lumen syscall/VFS interfaces. A named export or directory placeholder is not proof of full Windows semantic compatibility; unsupported operations must fail explicitly.

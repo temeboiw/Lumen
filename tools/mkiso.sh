@@ -23,14 +23,13 @@ mc $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $S/
 mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $S/drivers/
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
 # Package every executable and DLL produced by the build; no per-program copy list to maintain.
-for f in "$B"/user/*.exe; do [ -f "$f" ] && mc "$f" "$S/"; done
-for f in "$B"/win32/*.dll; do [ -f "$f" ] && mc "$f" "$S/"; done
-for f in "$B"/syswow/*.dll; do [ -f "$f" ] && mc "$f" ::/Windows/SysWOW64/; done
+# one mcopy per directory instead of one per file: each call re-reads the FAT, which dominated the time
+mc_all() { dest=$1; shift; set -- $(for f in "$@"; do [ -f "$f" ] && printf '%s\n' "$f"; done); [ $# -eq 0 ] || mc "$@" "$dest"; }
+mc_all "$S/" "$B"/user/*.exe "$B"/win32/*.dll
+mc_all ::/Windows/SysWOW64/ "$B"/syswow/*.dll
 mc user/readme.txt ::/readme.txt
-for f in extras/*; do
-  if [ -f "$f" ]; then mc "$f" $S/; fi
-  if [ -d "$f" ]; then mc -s "$f" $S/; fi
-done
+mc_all "$S/" extras/*
+for f in extras/*; do if [ -d "$f" ]; then mc -s "$f" $S/; fi; done
 cp $IMG iso/EFI/efiboot.img
 if ! $XORRISO -as mkisofs -R -J -V LUMEN_OS \
   -e EFI/efiboot.img -no-emul-boot \

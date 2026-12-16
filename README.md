@@ -43,7 +43,7 @@ C:\> systeminfo
 C:\> explorer
 ```
 
-At startup, Session Manager launches `explorer.exe`; the desktop hosts File Explorer and a built-in Command Prompt window. The prompt and file browser start in `C:\\Windows\\System32`. The standalone `cmd.exe` remains available for console sessions.\n\nThe system-information program uses ANSI true-colour escape sequences to render the prism mark and labels in a cyan-to-violet palette. The README logo uses the same visual direction.
+At startup, Session Manager launches `explorer.exe`; the desktop hosts File Explorer and a built-in Command Prompt window. The prompt and file browser start in `C:\\Windows\\System32`. The desktop's Command Prompt and the standalone `cmd.exe` run the same interpreter (`user/shcore.c`), so every command and program that works in one works in the other.\n\nThe system-information program uses ANSI true-colour escape sequences to render the prism mark and labels in a cyan-to-violet palette. The README logo uses the same visual direction.
 
 ## Design goals
 
@@ -79,6 +79,8 @@ At startup, Session Manager launches `explorer.exe`; the desktop hosts File Expl
 | `drivers/` | Kernel-mode device drivers; currently includes the i8042 PS/2 driver. |
 | `include/` | Shared boot, ABI, and PE format definitions. |
 | `user/` | User-mode runtime/library, shell, desktop, system utilities, and sample programs. |
+| `user/shcore.c` | The command interpreter (parsing, built-in commands, redirection, program start-up) shared by `cmd.exe` and the desktop's Command Prompt. |
+| `user/vt.h` | Terminal emulator (colour cell grid, scrollback, ANSI SGR) used by the desktop's Command Prompt window. |
 | `tools/` | Font/initrd helpers and ISO construction script. |
 | `build.sh` | Main build entry point. |
 | `build_kernel.sh` | Kernel-mode image build script. |
@@ -228,6 +230,12 @@ help
 ```
 
 Command availability can change as the shell evolves. The examples above are taken from the repository's current user-facing readme.
+
+### Command Prompt in the desktop
+
+The Command Prompt window runs the real shell, not a separate mini-shell. Programs are started with `spawn`, found in the current directory first and then in `C:\Windows\System32`. While a program runs the desktop keeps redrawing; its output is collected through the kernel's console capture (`SYS_CONCAP`) and shown in the window, with ANSI colours. **Ctrl+C** ends the running program (`SYS_KILL`, also used by `taskkill`), **PgUp/PgDn** or the scrollbar scroll back 500 lines, **Ctrl+L** clears. A program that takes over the display (`plasma`, `stars`, `dxdiag`) gets the screen and keyboard until it exits, then the desktop repaints itself. `open files|monitor|paint|clock` opens desktop windows, `exit` closes the prompt.
+
+Not changed: programs cannot read the keyboard line-by-line through the desktop window, and a program that needs Windows APIs Lumen does not implement (for example the NVIDIA `setup.exe`) still fails; the Command Prompt now shows its crash report instead of hiding it.
 
 ## Development status
 

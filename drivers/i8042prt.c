@@ -30,6 +30,7 @@ static void kbd_isr(void *ctx) {
         case 0x4B: KbdInject(KEY_LEFT); break; case 0x4D: KbdInject(KEY_RIGHT); break;
         case 0x47: KbdInject(KEY_HOME); break; case 0x4F: KbdInject(KEY_END); break;
         case 0x53: KbdInject(KEY_DEL); break;
+        case 0x49: KbdInject(KEY_PGUP); break; case 0x51: KbdInject(KEY_PGDN); break;
         case 0x1D: ctrl = 1; break;
         }
         return;
