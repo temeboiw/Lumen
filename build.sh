@@ -27,7 +27,7 @@ $CLANG $UF -c user/shcore.c -o $B/user/shcore.o      # the command interpreter s
 for pair in smss:smss sh:cmd desk:explorer sysinfo:systeminfo hello:hello plasma:plasma stars:stars lspci:lspci dxdiag:dxdiag; do
 (
   src=${pair%%:*}; out=${pair##*:}
-  extra=""; case $src in sh|desk) extra=$B/user/shcore.o ;; esac
+  extra=""; case $src in sh) extra=$B/user/shcore.o ;; esac
   $CLANG $UF -c user/$src.c -o $B/user/$src.o
   $LLD_LINK /subsystem:console /entry:mainCRTStartup /nodefaultlib /base:0x140000000 /fixed /out:$B/user/$out.exe $B/user/lib.o $B/user/$src.o $extra
 ) & pjob $!
