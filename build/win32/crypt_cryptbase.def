@@ -1,4 +1,0 @@
-LIBRARY cryptbase.dll
-EXPORTS
-    SystemFunction040
-    SystemFunction041

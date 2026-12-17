@@ -1,2 +1,19 @@
 build/efiboot.img
 lumen.iso
+
+# Generated build outputs (keep build/config source files tracked)
+/build/*
+!/build/config/
+/build/config/*
+!/build/config/**
+
+# Generated Win32 compatibility-stub sources and module definition files
+/win32/k32_stubs.inc
+/win32/k32_more.inc
+/win32/adv_stubs.inc
+/win32/ole_stubs.inc
+/win32/usr_stubs.inc
+/win32/oa_stubs.inc
+/win32/w32_stub.c
+/win32/stub_dlls.txt
+/win32/stub_*.def

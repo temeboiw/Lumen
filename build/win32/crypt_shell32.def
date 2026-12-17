@@ -1,9 +1,0 @@
-LIBRARY shell32.dll
-EXPORTS
-    SHGetFolderPathW
-    SHGetKnownFolderPath
-    ShellExecuteExW
-    ExtractIconW
-    SHBrowseForFolderW
-    SHGetPathFromIDListW
-    SHGetFileInfoW

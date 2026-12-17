@@ -1,3 +1,0 @@
-LIBRARY sfc.dll
-EXPORTS
-    SfcIsFileProtected

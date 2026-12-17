@@ -1,3 +1,0 @@
-LIBRARY w32ldrdll2.dll
-EXPORTS
-    W32LdrAdd3

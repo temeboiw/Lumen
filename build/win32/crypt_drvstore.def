@@ -1,3 +1,0 @@
-LIBRARY drvstore.dll
-EXPORTS
-    LumenDrvStoreStub

@@ -1,3 +1,0 @@
-LIBRARY devobj.dll
-EXPORTS
-    LumenDevObjStub

@@ -1,3 +1,0 @@
-LIBRARY w32ldrdll3.dll
-EXPORTS
-    DllMain

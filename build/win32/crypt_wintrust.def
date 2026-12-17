@@ -1,7 +1,0 @@
-LIBRARY wintrust.dll
-EXPORTS
-    WinVerifyTrust
-    WinVerifyTrustEx
-    WTHelperProvDataFromStateData
-    WTHelperGetProvSignerFromChain
-    WTHelperGetProvCertFromChain
