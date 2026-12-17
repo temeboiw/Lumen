@@ -290,6 +290,7 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
             uint32_t t; memcpy(&t, img + thunk_off, 4);
             if (!t) break;
             uint32_t addr;
+            char fn[128] = {0};
             if (t & WOW_IMPORT_ORDINAL) {
                 addr = wow_export(dll_base, 0, (uint16_t)t, 1, depth + 1);
                 if (addr) DbgPrint("WOW64 IMPORT: %s!#%u -> %08x\n",dll,(unsigned)(t&0xFFFFu),addr);
@@ -297,7 +298,7 @@ static int wow_resolve_imports(uint32_t image_base, const uint8_t *img, uint64_t
                 uint32_t name_rva = t + 2, no;
                 if ((uint64_t)t + 3 > info->image_size ||
                     wow_rva_file(img, fsz, name_rva, &no)) return -1;
-                char fn[128]; uint32_t j=0;
+                uint32_t j=0;
                 while (j<sizeof fn-1 && (uint64_t)no+ j<fsz && img[no+j]) { fn[j]=(char)img[no+j]; j++; }
                 if (!j || j == sizeof fn-1 || (uint64_t)no+j>=fsz) return -1;
                 fn[j]=0; addr = wow_export(dll_base, fn, 0, 0, depth + 1);
