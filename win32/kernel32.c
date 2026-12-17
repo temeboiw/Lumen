@@ -936,9 +936,22 @@ EXPORT HANDLE GetModuleHandleW(const WCHAR *name) {
     return k32_w2a(name, a, sizeof a) ? k32_module_a(a) : 0;
 }
 EXPORT HANDLE GetModuleHandleA(const char *name) { return name ? k32_module_a(name) : k32_module_a(0); }
+/* GetModuleHandleEx flags: 1 = PIN, 2 = UNCHANGED_REFCOUNT, 4 = FROM_ADDRESS. Unless UNCHANGED_REFCOUNT is given the call takes
+ * a reference that the caller later drops with FreeLibrary; modules that look themselves up this way (GetModuleHandleEx on
+ * an address inside the DLL, GetModuleFileName, FreeLibrary) would otherwise unload themselves from under their own code.
+ * PIN takes one more reference that is never released, which keeps the module for the life of the process. */
+static void k32_module_ref(HANDLE mod, DWORD flags) {
+    char path[128];
+    int refs = ((flags & 1) ? 1 : 0) + ((flags & 2) ? 0 : 1);
+    if (!mod || !refs) return;
+    long long n = ldru_sc(SYS_LDR_QUERY, 2, (long long)(uintptr_t)mod, (long long)(uintptr_t)path, sizeof path);
+    if (n <= 0) return;
+    while (refs--) ldru_sc(SYS_LDR_LOAD, (long long)(uintptr_t)path, LDR_F_NOLOAD, 0, 0);       /* NOLOAD: find the loaded module, add a reference */
+}
 static BOOL k32_module_ex(DWORD flags, HANDLE found, const char *name, HANDLE *out) {
+    (void)name;
     if (!found) return 0;
-    if (!(flags & 1) && name) ldru_sc(SYS_LDR_LOAD, (long long)(uintptr_t)name, LDR_F_NOLOAD, 0, 0);   /* add a reference unless UNCHANGED_REFCOUNT */
+    k32_module_ref(found, flags);
     *out = found; return 1;
 }
 EXPORT BOOL GetModuleHandleExA(DWORD flags, const char *name, HANDLE *out) {
@@ -947,6 +960,7 @@ EXPORT BOOL GetModuleHandleExA(DWORD flags, const char *name, HANDLE *out) {
     if (flags & 4) {
         long long r = ldru_sc(SYS_LDR_QUERY, 1, (long long)(uintptr_t)name, 0, 0);
         if (r <= 0) { g_last_error = ERROR_MOD_NOT_FOUND; return 0; }
+        k32_module_ref((HANDLE)(uintptr_t)r, flags);
         *out = (HANDLE)(uintptr_t)r; return 1;
     }
     return k32_module_ex(flags, name ? k32_module_a(name) : k32_module_a(0), name, out);
@@ -1434,4 +1448,3 @@ EXPORT void RtlUnwind(void *target_frame, void *target_ip,
 #include "k32_obj.inc"
 #include "k32_more.inc"
 #include "k32_stubs.inc"
-
