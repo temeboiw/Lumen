@@ -421,13 +421,13 @@ EXPORT int PathIsURLW(const WCHAR *p) {                                         
 /* Common-controls compatibility surface. InitCommonControlsEx is safe and real
  * for this headless runtime; controls and image lists need USER/GDI windowing,
  * which is not implemented yet, so those APIs fail explicitly. */
-typedef struct { DWORD dwSize; DWORD dwICC; } LUMEN_INITCOMMONCONTROLSEX;
-EXPORT BOOL InitCommonControls(void) { return 1; }
-EXPORT BOOL InitCommonControlsEx(const LUMEN_INITCOMMONCONTROLSEX *p) {
+typedef struct { uint32_t dwSize; uint32_t dwICC; } LUMEN_INITCOMMONCONTROLSEX;
+EXPORT int InitCommonControls(void) { return 1; }
+EXPORT int InitCommonControlsEx(const LUMEN_INITCOMMONCONTROLSEX *p) {
     if (!p || p->dwSize < sizeof(*p)) { STUB_SETERR(87); return 0; }
     return 1;
 }
-EXPORT HRESULT DllGetVersion(void *v) {
+EXPORT int32_t DllGetVersion(void *v) {
     (void)v; return (HRESULT)(int32_t)0x80004001u;
 }
 EXPORT void InitMUILanguage(uint16_t lang) { (void)lang; }
