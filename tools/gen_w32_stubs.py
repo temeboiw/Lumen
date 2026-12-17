@@ -390,7 +390,26 @@ EXPORT int StringFromGUID2(const uint8_t *g, WCHAR *out, int cch) {
 }
 '''
 OLE_RAW_NAMES = ['StringFromGUID2', 'CoRegisterClassObject', 'CoRevokeClassObject']
-USR_STUBS = [('AllowSetForegroundWindow',1,'one'),('GetDlgItemTextW',4,'ns'),('LoadStringW',4,'zero'),('SendMessageTimeoutW',7,'zero')]
+USR_STUBS = [
+    ('AllowSetForegroundWindow',1,'one'),('GetDlgItemTextW',4,'ns'),('LoadStringW',4,'zero'),('SendMessageTimeoutW',7,'zero'),
+    # notepadsetup.exe imports: no window manager/clipboard/GDI backend exists yet.
+    # These exports fail explicitly instead of returning fabricated handles or success.
+    ('SetDlgItemTextW',3,'ns'),('CreatePopupMenu',0,'ns'),('AppendMenuW',4,'ns'),('TrackPopupMenu',7,'ns'),
+    ('OpenClipboard',1,'ns'),('EmptyClipboard',0,'ns'),('SetClipboardData',2,'ns'),('CloseClipboard',0,'ns'),
+    ('IsWindowVisible',1,'zero'),('CallWindowProcW',5,'zero'),('GetMessagePos',0,'zero'),('CheckDlgButton',3,'ns'),
+    ('LoadCursorW',2,'ns'),('SetCursor',1,'zero'),('GetSysColor',1,'zero'),('SetWindowPos',7,'ns'),
+    ('GetWindowLongW',2,'zero'),('IsWindowEnabled',1,'zero'),('SetClassLongW',3,'zero'),('GetSystemMenu',2,'zero'),
+    ('EnableMenuItem',3,'zero'),('GetWindowRect',2,'ns'),('ScreenToClient',2,'ns'),('EndDialog',2,'ns'),
+    ('RegisterClassW',1,'zero'),('SystemParametersInfoW',4,'ns'),('CharPrevW',2,'zero'),('GetClassInfoW',3,'ns'),
+    ('DialogBoxParamW',5,'zero'),('CharNextA',1,'zero'),('ExitWindowsEx',2,'ns'),('DestroyWindow',1,'ns'),
+    ('CreateDialogParamW',5,'zero'),('SetTimer',4,'zero'),('SetWindowTextW',2,'ns'),('PostQuitMessage',1,'void'),
+    ('SetForegroundWindow',1,'ns'),('ShowWindow',2,'zero'),('FindWindowExW',5,'zero'),('IsWindow',1,'zero'),
+    ('GetDlgItem',2,'zero'),('SetWindowLongW',3,'zero'),('LoadImageW',6,'zero'),('GetDC',1,'zero'),
+    ('ReleaseDC',2,'zero'),('EnableWindow',2,'ns'),('InvalidateRect',3,'ns'),('SendMessageW',4,'zero'),
+    ('DefWindowProcW',4,'zero'),('BeginPaint',2,'zero'),('GetClientRect',2,'ns'),('FillRect',3,'zero'),
+    ('DrawTextW',5,'zero'),('EndPaint',2,'void'),('DispatchMessageW',1,'zero'),('CreateWindowExW',12,'zero'),
+    ('PeekMessageW',5,'zero'),('GetMessageW',4,'zero')
+]
 USR_RAW = r'''
 EXPORT WCHAR *CharNextW(WCHAR *p) { return (p && *p) ? p + 1 : p; }
 EXPORT WCHAR *CharUpperW(WCHAR *p) {                                              /* a character (high word zero) or a string; ASCII only */
@@ -421,6 +440,12 @@ EXPORT int MessageBoxIndirectW(const LUMEN_MSGBOXPARAMSW *p) {
 }
 '''
 USR_RAW_NAMES = ['CharNextW', 'CharUpperW', 'GetLastActivePopup', 'GetSystemMetrics', 'MessageBoxIndirectW']
+# wsprintf is variadic and therefore uses the caller-cleanup convention on x86.
+USR_RAW += r"""
+EXPORT int wsprintfW(WCHAR *out, const WCHAR *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
+EXPORT int wsprintfA(char *out, const char *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
+"""
+USR_RAW_NAMES += ['wsprintfW', 'wsprintfA']
 
 
 # ------------------------------------------------------------------ oleaut32 (ordinal exports) ------------------------------------------------------------------
