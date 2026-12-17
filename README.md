@@ -279,3 +279,12 @@ When changing Lumen:
 ## License and reuse
 
 No explicit license file is currently present in this repository. The repository being publicly viewable on GitHub does **not** automatically grant permission to copy, modify, redistribute, or use its code. Unless the owner adds a license, all rights remain with the copyright holder. Contact the repository owner for permission before reusing the source.
+
+
+### Native x64 Win32 DLL layer
+
+The build now emits a separate PE32+ System32 DLL set alongside the I386 PE32 images in SysWOW64. The native x64 layer includes ntdll, kernel32, advapi32, user32, gdi32, ole32, oleaut32, ws2_32, shell32, crypt32, and the crypto/trust/device-store dependency family used by the installer tests. Additional dependency DLLs include bcrypt, rpcrt4, setupapi, sfc, shlwapi, userenv, version, winhttp, and msi.
+
+The existing native implementations are reused where their ABI permits: kernel32.c, ntdll_x64.c, w32_extra.c, and w32_crypt.c are compiled as x64 PE32+ images. gdi32.dll and ws2_32.dll are currently export-compatible failure shims: GDI operations report ERROR_NOT_SUPPORTED, and socket operations report Winsock transport errors. They let the loader identify missing backend functionality without pretending that Lumen already has a complete GDI/window manager or network stack. The other dependency shims also retain their documented limited semantics; presence of a DLL is not a claim of full Windows API compatibility.
+
+All native DLLs are staged under C:\\Windows\\System32; I386 counterparts remain under C:\\Windows\\SysWOW64. The two architecture directories contain separately compiled binaries and must not be interchanged.

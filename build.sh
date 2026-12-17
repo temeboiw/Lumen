@@ -64,6 +64,16 @@ for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x18
 ) & pjob $!
 done
 pwait
+
+# 3c2. Native x64 GDI32 and WS2_32 compatibility DLLs.
+# These export a deliberate, honest not-supported surface until Lumen has
+# a window manager/GDI backend and a socket transport in the kernel.
+echo "== [3c2] win32: gdi32 ws2_32"
+$CLANG $UF -c win32/w32_gdi.c -o $B/win32/gdi32.o
+$LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x181A00000 /fixed /dynamicbase:no /def:win32/gdi32.def /out:$B/win32/gdi32.dll $B/win32/gdi32.o
+$CLANG $UF -c win32/w32_ws2.c -o $B/win32/ws2_32.o
+$LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x181B00000 /fixed /dynamicbase:no /def:win32/ws2_32.def /out:$B/win32/ws2_32.dll $B/win32/ws2_32.o
+
 # 3d. SysWOW64 x86 DLLs: separate I386 PE32 images.
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / ole32 / oleaut32 / user32"
 mkdir -p $B/syswow
@@ -123,6 +133,28 @@ for d in \
 done
 pwait
 
+# Native x64 equivalents of the SysWOW64 crypto/trust/device-store DLL family.
+# Each image is built for PE32+ and lives in System32, never shared with I386.
+echo "== [3d2-x64] native x64 crypt/trust/shell DLLs"
+for d in \
+  crypt32:0x181000000:crypt32 \
+  cryptbase:0x181100000:cryptbase \
+  msasn1:0x181200000:msasn1 \
+  cryptnet:0x181300000:cryptnet \
+  drvstore:0x181400000:drvstore \
+  devobj:0x181500000:devobj \
+  wldp:0x181600000:wldp \
+  wintrust:0x181700000:wintrust \
+  appmodel:0x181800000:api-ms-win-appmodel-runtime-l1-1-2 \
+  shell32:0x181900000:shell32; do
+(
+  n=${d%%:*}; rest=${d#*:}; base=${rest%%:*}; outname=${rest#*:}; up=$(echo $n | tr a-z A-Z)
+  $CLANG $UF -DBUILD_$up -c win32/w32_crypt.c -o $B/win32/crypt_$n.o
+  $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /def:$B/win32/crypt_$n.def /out:$B/win32/$outname.dll $B/win32/crypt_$n.o
+) & pjob $!
+done
+pwait
+
 # 3d3. SysWOW64: DLLs that NVIDIA's installer imports and Lumen did not have at all (win32/w32_stub.c, generated; bases 0x25000000-0x2D000000 stay inside the loader's window)
 echo "== [3d3] SysWOW64: $(cut -d: -f1 win32/stub_dlls.txt | tr '\n' ' ')"
 for d in $(cat win32/stub_dlls.txt); do
@@ -130,6 +162,30 @@ for d in $(cat win32/stub_dlls.txt); do
   n=${d%%:*}; base=${d#*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $WF -DBUILD_$up -c win32/w32_stub.c -o $B/syswow/stub_$n.o
   $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /kill-at /def:win32/stub_$n.def /out:$B/syswow/$n.dll $B/syswow/stub_$n.o
+) & pjob $!
+done
+pwait
+
+# Native x64 equivalents of the small dependency DLLs. These are compatibility
+# shims with explicit failure results, not implementations of the underlying
+# Windows services (for example, no kernel socket transport or MSI engine yet).
+echo "== [3d3-x64] native x64 dependency DLLs"
+for d in \
+  bcrypt:0x182000000 \
+  rpcrt4:0x182100000 \
+  setupapi:0x182200000 \
+  sfc:0x182300000 \
+  shlwapi:0x182400000 \
+  userenv:0x182500000 \
+  version:0x182600000 \
+  winhttp:0x182700000 \
+  msi:0x182800000; do
+(
+  n=${d%%:*}; base=${d#*:}; up=$(echo $n | tr a-z A-Z)
+  DEF=win32/stub_$n.def
+  [ "$n" = msi ] && DEF=win32/stub_msi.def
+  $CLANG $UF -DBUILD_$up -c win32/w32_stub.c -o $B/win32/stub_$n.o
+  $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:$base /fixed /dynamicbase:no /def:$DEF /out:$B/win32/$n.dll $B/win32/stub_$n.o
 ) & pjob $!
 done
 pwait
@@ -227,6 +283,27 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\ole32.dll
 \Windows\System32\oleaut32.dll
 \Windows\System32\user32.dll
+\Windows\System32\gdi32.dll
+\Windows\System32\ws2_32.dll
+\Windows\System32\crypt32.dll
+\Windows\System32\cryptbase.dll
+\Windows\System32\msasn1.dll
+\Windows\System32\cryptnet.dll
+\Windows\System32\drvstore.dll
+\Windows\System32\devobj.dll
+\Windows\System32\wldp.dll
+\Windows\System32\wintrust.dll
+\Windows\System32\api-ms-win-appmodel-runtime-l1-1-2.dll
+\Windows\System32\shell32.dll
+\Windows\System32\bcrypt.dll
+\Windows\System32\rpcrt4.dll
+\Windows\System32\setupapi.dll
+\Windows\System32\sfc.dll
+\Windows\System32\shlwapi.dll
+\Windows\System32\userenv.dll
+\Windows\System32\version.dll
+\Windows\System32\winhttp.dll
+\Windows\System32\msi.dll
 \Windows\SysWOW64\ntdll.dll
 \Windows\SysWOW64\kernel32.dll
 \Windows\SysWOW64\advapi32.dll
