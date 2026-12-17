@@ -510,6 +510,39 @@ EXPORT void CoUninitialize(void) { if (g_co_init) { if (--g_co_init == 0) g_co_f
 /* OLE initialization is COM apartment initialization with OLE1 DDE disabled. */
 EXPORT HRESULT OleInitialize(void *reserved) { return CoInitializeEx(reserved, COINIT_APARTMENTTHREADED_ | COINIT_DISABLE_OLE1DDE_); }
 EXPORT void OleUninitialize(void) { CoUninitialize(); }
+
+/* Parse the canonical GUID text form into the Windows in-memory GUID layout. */
+static int guid_hex(WCHAR c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a') + 10;
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A') + 10;
+    return -1;
+}
+EXPORT HRESULT IIDFromString(const WCHAR *text, void *iid) {
+    if (!text || !iid) return E_POINTER_;
+    const WCHAR *p = text;
+    if (*p == '{') p++;
+    unsigned char b[16];
+    static const unsigned char sizes[5] = {4, 2, 2, 2, 6};
+    for (int group = 0, pos = 0; group < 5; group++) {
+        for (int j = 0; j < sizes[group]; j++, pos++) {
+            int hi = guid_hex(p[0]), lo = guid_hex(p[1]);
+            if (hi < 0 || lo < 0) return (HRESULT)0x800401F3u;
+            b[pos] = (unsigned char)((hi << 4) | lo);
+            p += 2;
+        }
+        if (group != 4) {
+            if (*p++ != '-') return (HRESULT)0x800401F3u;
+        }
+    }
+    if (*p == '}') p++;
+    if (*p) return (HRESULT)0x800401F3u;
+    unsigned char *out = (unsigned char *)iid;
+    out[0]=b[3]; out[1]=b[2]; out[2]=b[1]; out[3]=b[0];
+    out[4]=b[5]; out[5]=b[4]; out[6]=b[7]; out[7]=b[6];
+    for (int i=8;i<16;i++) out[i]=b[i];
+    return S_OK_;
+}
 EXPORT HRESULT CoInitializeSecurity(void *sd, LONG nauth, void *authsvc, void *res1, DWORD authn, DWORD imp, void *authlist, DWORD caps, void *res3) {
     if (!g_co_init) return CO_E_NOTINITIALIZED_;
     if (g_co_security_set) return RPC_E_TOO_LATE_;

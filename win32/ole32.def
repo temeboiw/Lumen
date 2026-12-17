@@ -14,3 +14,4 @@ EXPORTS
     CoRegisterClassObject
     CoRevokeClassObject
     StringFromGUID2
+    IIDFromString
