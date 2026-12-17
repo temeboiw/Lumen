@@ -3,7 +3,7 @@
 Original code. Run from build.sh before anything is compiled (idempotent). Writes into win32/:
   k32_more.inc, k32_stubs.inc      extra kernel32 exports (real ones / honest "not supported" stubs)   -> included at the end of kernel32.c
   adv_stubs.inc, ole_stubs.inc, usr_stubs.inc                                                         -> included by w32_extra.c
-  w32_stub.c + stub_<dll>.def      nine DLLs that did not exist at all (bcrypt msi rpcrt4 setupapi sfc shlwapi userenv version winhttp)
+  w32_stub.c + stub_<dll>.def      DLLs that did not exist at all (including bcrypt, setupapi, winhttp and comctl32)
   advapi32.def ole32.def user32.def are merged with the new names (existing names are kept).
 Every stub states what it does in its kind: it never pretends to have done work. nargs is the stdcall argument count in 4-byte words
 (it only matters on x86: it is what the callee pops)."""
@@ -417,6 +417,52 @@ EXPORT int PathIsURLW(const WCHAR *p) {                                         
  ('winhttp', 0x2C000000, [('WinHttpOpen',5,'ns'),('WinHttpCloseHandle',1,'one'),('WinHttpConnect',4,'ns'),('WinHttpCrackUrl',4,'ns'),('WinHttpOpenRequest',7,'ns'),
     ('WinHttpQueryDataAvailable',2,'ns'),('WinHttpQueryHeaders',6,'ns'),('WinHttpReadData',4,'ns'),('WinHttpReceiveResponse',2,'ns'),
     ('WinHttpSendRequest',7,'ns'),('WinHttpSetOption',4,'ns')], '', []),
+ ('comctl32', 0x2E000000, [], r'''
+/* Common-controls compatibility surface. InitCommonControlsEx is safe and real
+ * for this headless runtime; controls and image lists need USER/GDI windowing,
+ * which is not implemented yet, so those APIs fail explicitly. */
+typedef struct { DWORD dwSize; DWORD dwICC; } LUMEN_INITCOMMONCONTROLSEX;
+EXPORT BOOL InitCommonControls(void) { return 1; }
+EXPORT BOOL InitCommonControlsEx(const LUMEN_INITCOMMONCONTROLSEX *p) {
+    if (!p || p->dwSize < sizeof(*p)) { STUB_SETERR(87); return 0; }
+    return 1;
+}
+EXPORT HRESULT DllGetVersion(void *v) {
+    (void)v; return (HRESULT)(int32_t)0x80004001u;
+}
+EXPORT void InitMUILanguage(uint16_t lang) { (void)lang; }
+EXPORT uint16_t GetMUILanguage(void) { return 0x0409; }
+EXPORT intptr_t ImageList_Create(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3,uintptr_t a4) { (void)a0;(void)a1;(void)a2;(void)a3;(void)a4; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_Destroy(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_GetImageCount(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_Add(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return -1; }
+EXPORT intptr_t ImageList_AddMasked(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return -1; }
+EXPORT intptr_t ImageList_ReplaceIcon(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return -1; }
+EXPORT intptr_t ImageList_Remove(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_Replace(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3) { (void)a0;(void)a1;(void)a2;(void)a3; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_Draw(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3,uintptr_t a4,uintptr_t a5) { (void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_GetIconSize(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_SetIconSize(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_SetBkColor(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return (intptr_t)-1; }
+EXPORT intptr_t ImageList_GetBkColor(uintptr_t a0) { (void)a0; STUB_SETERR(50); return (intptr_t)-1; }
+EXPORT intptr_t ImageList_GetImageInfo(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_LoadImageW(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3,uintptr_t a4,uintptr_t a5) { (void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_GetIcon(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_SetOverlayImage(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_BeginDrag(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3) { (void)a0;(void)a1;(void)a2;(void)a3; STUB_SETERR(50); return 0; }
+EXPORT void ImageList_EndDrag(void) { STUB_SETERR(50); }
+EXPORT intptr_t ImageList_DragEnter(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_DragLeave(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_DragMove(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_DragShowNolock(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_GetDragImage(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_SetDragCursorImage(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+''', ['InitCommonControls','InitCommonControlsEx','DllGetVersion','InitMUILanguage','GetMUILanguage',
+'ImageList_Create','ImageList_Destroy','ImageList_GetImageCount','ImageList_Add','ImageList_AddMasked','ImageList_ReplaceIcon',
+'ImageList_Remove','ImageList_Replace','ImageList_Draw','ImageList_GetIconSize','ImageList_SetIconSize','ImageList_SetBkColor',
+'ImageList_GetBkColor','ImageList_GetImageInfo','ImageList_LoadImageW','ImageList_GetIcon','ImageList_SetOverlayImage',
+'ImageList_BeginDrag','ImageList_EndDrag','ImageList_DragEnter','ImageList_DragLeave','ImageList_DragMove',
+'ImageList_DragShowNolock','ImageList_GetDragImage','ImageList_SetDragCursorImage']),
 ]
 MSI_ORD = [8, 32, 70, 88, 92, 116, 141, 157, 159, 160, 281]   # msi.dll is imported by ordinal; ordinals are exported as MsiOrdN
 
