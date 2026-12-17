@@ -283,7 +283,6 @@ EXPORT __attribute__((noreturn)) void FreeLibraryAndExitThread(HANDLE mod, DWORD
 /* Additional installer-facing APIs. These operate on Lumen's UTF-16 strings;
  * short-path and profile APIs are deliberately conservative until 8.3 aliases
  * and INI persistence are implemented by the VFS. */
-static WCHAR k32_ascii_fold_w(WCHAR c) { return c >= 'A' && c <= 'Z' ? (WCHAR)(c + 32) : c; }
 static char k32_ascii_fold_a(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 EXPORT int lstrcmpiA(const char *a, const char *b) {
     if (!a || !b) return a == b ? 0 : (a ? 1 : -1);
@@ -339,7 +338,7 @@ EXPORT DWORD SearchPathW(const WCHAR *path, const WCHAR *name, const WCHAR *ext,
     for (DWORD i = 0; i < n; i++) out[i] = name[i];
     if (!hasext) for (DWORD i = 0; i < e; i++) out[n + i] = ext[i];
     out[total] = 0;
-    if (filepart) { DWORD i = total; while (i && out[i - 1] != '\\\\' && out[i - 1] != '/') i--; *filepart = out + i; }
+    if (filepart) { DWORD i = total; while (i && out[i - 1] != '\\' && out[i - 1] != '/') i--; *filepart = out + i; }
     if (GetFileAttributesW(out) == 0xFFFFFFFFu) { SetLastError(2); return 0; }
     return total;
 }
