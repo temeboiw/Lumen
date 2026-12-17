@@ -279,6 +279,80 @@ EXPORT DWORD GetProcessId(HANDLE h) { if (h == GetCurrentProcess()) return GetCu
 EXPORT BOOL GetProcessAffinityMask(HANDLE h, uintptr_t *proc, uintptr_t *sys) { (void)h; if (proc) *proc = 1; if (sys) *sys = 1; return 1; }
 EXPORT uintptr_t SetThreadAffinityMask(HANDLE h, uintptr_t mask) { (void)h; (void)mask; return 1; }   /* one CPU: the previous mask */
 EXPORT __attribute__((noreturn)) void FreeLibraryAndExitThread(HANDLE mod, DWORD code) { FreeLibrary(mod); ExitThread(code); }
+
+/* Additional installer-facing APIs. These operate on Lumen's UTF-16 strings;
+ * short-path and profile APIs are deliberately conservative until 8.3 aliases
+ * and INI persistence are implemented by the VFS. */
+static WCHAR k32_ascii_fold_w(WCHAR c) { return c >= 'A' && c <= 'Z' ? (WCHAR)(c + 32) : c; }
+static char k32_ascii_fold_a(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+EXPORT int lstrcmpiA(const char *a, const char *b) {
+    if (!a || !b) return a == b ? 0 : (a ? 1 : -1);
+    while (*a && k32_ascii_fold_a(*a) == k32_ascii_fold_a(*b)) { a++; b++; }
+    return (int)(unsigned char)k32_ascii_fold_a(*a) - (int)(unsigned char)k32_ascii_fold_a(*b);
+}
+EXPORT WCHAR *lstrcpynW(WCHAR *dst, const WCHAR *src, int count) {
+    if (!dst || !src || count <= 0) return dst;
+    int i = 0; for (; i < count - 1 && src[i]; i++) dst[i] = src[i];
+    dst[i] = 0; return dst;
+}
+EXPORT int lstrlenA(const char *s) { int n = 0; if (s) while (s[n]) n++; return n; }
+EXPORT char *lstrcpyA(char *dst, const char *src) {
+    if (!dst || !src) return dst;
+    char *r = dst; while ((*dst++ = *src++)) {} return r;
+}
+EXPORT WCHAR *lstrcatW(WCHAR *dst, const WCHAR *src) {
+    if (!dst || !src) return dst;
+    WCHAR *r = dst; while (*dst) dst++; while ((*dst++ = *src++)) {} return r;
+}
+EXPORT int CompareFileTime(const void *pa, const void *pb) {
+    if (!pa || !pb) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    const DWORD *a = (const DWORD *)pa, *b = (const DWORD *)pb;
+    uint64_t x = ((uint64_t)a[1] << 32) | a[0], y = ((uint64_t)b[1] << 32) | b[0];
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+EXPORT int MulDiv(int number, int numerator, int denominator) {
+    if (!denominator) { SetLastError(ERROR_INVALID_PARAMETER); return -1; }
+    int64_t v = (int64_t)number * numerator;
+    int64_t half = denominator < 0 ? -(int64_t)denominator / 2 : (int64_t)denominator / 2;
+    v += ((v < 0) != (denominator < 0)) ? -half : half;
+    v /= denominator;
+    if (v > 2147483647LL || v < (-2147483647LL - 1)) return -1;
+    return (int)v;
+}
+EXPORT DWORD GetShortPathNameW(const WCHAR *src, WCHAR *dst, DWORD cap) {
+    if (!src) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    DWORD n = 0; while (src[n]) n++;
+    if (!dst || cap == 0) return n + 1;
+    if (cap <= n) { SetLastError(122); return n + 1; }
+    for (DWORD i = 0; i <= n; i++) dst[i] = src[i];
+    return n;
+}
+EXPORT DWORD SearchPathW(const WCHAR *path, const WCHAR *name, const WCHAR *ext, DWORD cap, WCHAR *out, WCHAR **filepart) {
+    (void)path;
+    if (filepart) *filepart = 0;
+    if (!name || !out || !cap) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    DWORD n = 0; while (name[n]) n++;
+    DWORD e = 0; if (ext) while (ext[e]) e++;
+    int hasext = 0; for (DWORD i = 0; i < n; i++) if (name[i] == '.') hasext = 1;
+    DWORD total = n + ((!hasext && e) ? e : 0);
+    if (total + 1 > cap) { SetLastError(122); return total + 1; }
+    for (DWORD i = 0; i < n; i++) out[i] = name[i];
+    if (!hasext) for (DWORD i = 0; i < e; i++) out[n + i] = ext[i];
+    out[total] = 0;
+    if (filepart) { DWORD i = total; while (i && out[i - 1] != '\\\\' && out[i - 1] != '/') i--; *filepart = out + i; }
+    if (GetFileAttributesW(out) == 0xFFFFFFFFu) { SetLastError(2); return 0; }
+    return total;
+}
+EXPORT BOOL WritePrivateProfileStringW(const WCHAR *section, const WCHAR *key, const WCHAR *value, const WCHAR *file) {
+    (void)section; (void)key; (void)value; (void)file; SetLastError(ERROR_NOT_SUPPORTED); return 0;
+}
+EXPORT DWORD GetPrivateProfileStringW(const WCHAR *section, const WCHAR *key, const WCHAR *def, WCHAR *out, DWORD cap, const WCHAR *file) {
+    (void)section; (void)key; (void)file;
+    if (!out || !cap) return 0;
+    DWORD n = 0; if (def) while (def[n] && n + 1 < cap) { out[n] = def[n]; n++; }
+    out[n] = 0; return n;
+}
+
 '''
 
 # ------------------------------------------------------------------ advapi32 / ole32 / user32 ------------------------------------------------------------------

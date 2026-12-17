@@ -240,3 +240,14 @@ EXPORTS
     lstrcmpW
     lstrcmpiW
     lstrlenW
+    CompareFileTime
+    GetShortPathNameW
+    SearchPathW
+    WritePrivateProfileStringW
+    GetPrivateProfileStringW
+    lstrcmpiA
+    lstrcpynW
+    lstrlenA
+    lstrcpyA
+    lstrcatW
+    MulDiv
