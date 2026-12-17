@@ -300,7 +300,7 @@ EXPORT int LookupPrivilegeValueW(const WCHAR *sys, const WCHAR *name, uint32_t *
 }
 '''
 ADV_RAW_NAMES = ['LookupPrivilegeValueW']
-OLE_STUBS = [('CoCreateInstance',5,'hrcls'),('CoRegisterClassObject',5,'hr'),('CoRevokeClassObject',1,'hr')]
+OLE_STUBS = [('CoCreateInstance',5,'hrcls')]    # CoRegisterClassObject / CoRevokeClassObject are real (win32/w32_extra.c): NVI2.DLL's DllMain fails on E_NOTIMPL
 OLE_RAW = r'''
 EXPORT int StringFromGUID2(const uint8_t *g, WCHAR *out, int cch) {
     static const char hex[] = "0123456789ABCDEF"; char t[40]; int n = 0;
@@ -316,7 +316,7 @@ EXPORT int StringFromGUID2(const uint8_t *g, WCHAR *out, int cch) {
     return n + 1;
 }
 '''
-OLE_RAW_NAMES = ['StringFromGUID2']
+OLE_RAW_NAMES = ['StringFromGUID2', 'CoRegisterClassObject', 'CoRevokeClassObject']
 USR_STUBS = [('AllowSetForegroundWindow',1,'one'),('LoadStringW',4,'zero'),('SendMessageTimeoutW',7,'zero')]
 USR_RAW = r'''
 EXPORT WCHAR *CharNextW(WCHAR *p) { return (p && *p) ? p + 1 : p; }

@@ -511,6 +511,43 @@ EXPORT HRESULT CoInitializeSecurity(void *sd, LONG nauth, void *authsvc, void *r
     g_co_security_set = 1;
     return S_OK_;
 }
+/* Class-object registry. Nothing here activates COM servers, but installers (NVIDIA's NVI2.DLL among them) register their
+ * class factories from DllMain and treat any failure as fatal, so a registration is accepted, kept and AddRef'ed, and
+ * CoRevokeClassObject releases it again. */
+#define CO_CLASS_MAX 64
+typedef struct { void *unk; DWORD cookie; unsigned char clsid[16]; } co_class_t;
+static co_class_t g_co_cls[CO_CLASS_MAX];
+static DWORD g_co_cookie;
+typedef DWORD (__attribute__((stdcall)) *co_unk_fn)(void *);
+static void co_unk_call(void *unk, int slot) {                                   /* IUnknown slot 1 = AddRef, 2 = Release */
+    co_unk_fn *vt = *(co_unk_fn **)unk;
+    if (vt && vt[slot]) vt[slot](unk);
+}
+EXPORT HRESULT CoRegisterClassObject(const void *rclsid, void *punk, DWORD ctx, DWORD flags, DWORD *cookie) {
+    (void)ctx; (void)flags;
+    if (!cookie) return E_POINTER_;
+    *cookie = 0;
+    if (!rclsid || !punk) return E_INVALIDARG_;
+    if (!g_co_init) return CO_E_NOTINITIALIZED_;
+    for (int i = 0; i < CO_CLASS_MAX; i++) {
+        if (g_co_cls[i].unk) continue;
+        if (++g_co_cookie == 0) g_co_cookie = 1;
+        g_co_cls[i].unk = punk; g_co_cls[i].cookie = g_co_cookie; memcpy(g_co_cls[i].clsid, rclsid, 16);
+        co_unk_call(punk, 1);
+        *cookie = g_co_cookie;
+        return S_OK_;
+    }
+    return E_OUTOFMEMORY_;
+}
+EXPORT HRESULT CoRevokeClassObject(DWORD cookie) {
+    for (int i = 0; i < CO_CLASS_MAX; i++) {
+        if (!g_co_cls[i].unk || g_co_cls[i].cookie != cookie) continue;
+        void *u = g_co_cls[i].unk; g_co_cls[i].unk = 0; g_co_cls[i].cookie = 0;
+        co_unk_call(u, 2);
+        return S_OK_;
+    }
+    return E_INVALIDARG_;
+}
 EXPORT HRESULT CoGetMalloc(DWORD context, IMalloc **out) {
     if (!out) return E_POINTER_;
     if (context != MEMCTX_TASK_) return E_INVALIDARG_;

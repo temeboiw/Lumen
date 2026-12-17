@@ -11,8 +11,6 @@ static void stub_seterr(unsigned e) {
 #define STUB_SETERR(e) stub_seterr(e)
 #endif
 EXPORT intptr_t CoCreateInstance(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; return (intptr_t)(int32_t)0x80040154u; }   /* hrcls */
-EXPORT intptr_t CoRegisterClassObject(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4) { (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; return (intptr_t)(int32_t)0x80004001u; }   /* hr */
-EXPORT intptr_t CoRevokeClassObject(uintptr_t a0) { (void)a0; return (intptr_t)(int32_t)0x80004001u; }   /* hr */
 
 EXPORT int StringFromGUID2(const uint8_t *g, WCHAR *out, int cch) {
     static const char hex[] = "0123456789ABCDEF"; char t[40]; int n = 0;
