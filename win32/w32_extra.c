@@ -507,6 +507,9 @@ EXPORT HRESULT CoInitializeEx(void *reserved, DWORD flags) {
 }
 EXPORT HRESULT CoInitialize(const void *reserved) { return CoInitializeEx((void *)reserved, COINIT_APARTMENTTHREADED_); }
 EXPORT void CoUninitialize(void) { if (g_co_init) { if (--g_co_init == 0) g_co_flags = 0; } }
+/* OLE initialization is COM apartment initialization with OLE1 DDE disabled. */
+EXPORT HRESULT OleInitialize(void *reserved) { return CoInitializeEx(reserved, COINIT_APARTMENTTHREADED_ | COINIT_DISABLE_OLE1DDE_); }
+EXPORT void OleUninitialize(void) { CoUninitialize(); }
 EXPORT HRESULT CoInitializeSecurity(void *sd, LONG nauth, void *authsvc, void *res1, DWORD authn, DWORD imp, void *authlist, DWORD caps, void *res3) {
     if (!g_co_init) return CO_E_NOTINITIALIZED_;
     if (g_co_security_set) return RPC_E_TOO_LATE_;

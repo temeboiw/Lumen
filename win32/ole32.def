@@ -8,6 +8,8 @@ EXPORTS
     CoTaskMemRealloc
     CoInitializeSecurity
     CoUninitialize
+    OleInitialize
+    OleUninitialize
     CoCreateInstance
     CoRegisterClassObject
     CoRevokeClassObject
