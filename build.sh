@@ -113,7 +113,7 @@ for d in \
     devobj)    EXP="LumenDevObjStub" ;;
     wldp)      EXP="WldpGetLockdownPolicy WldpIsDynamicCodePolicyEnabled WldpQueryDynamicCodeTrust" ;;
     wintrust)  EXP="WinVerifyTrust WinVerifyTrustEx WTHelperProvDataFromStateData WTHelperGetProvSignerFromChain WTHelperGetProvCertFromChain" ;;
-    shell32)   EXP="SHGetFolderPathW SHGetKnownFolderPath ShellExecuteExW ExtractIconW SHBrowseForFolderW SHGetPathFromIDListW SHGetFileInfoW" ;;
+    shell32)   EXP="SHGetFolderPathW SHGetKnownFolderPath ShellExecuteExW ExtractIconW SHBrowseForFolderW SHGetPathFromIDListW SHGetFileInfoW SHFileOperationW" ;;
     appmodel)  EXP="GetCurrentPackageId GetCurrentPackageFullName GetCurrentPackageFamilyName GetCurrentPackagePath GetCurrentApplicationUserModelId" ;;
   esac
   { printf 'LIBRARY %s.dll\nEXPORTS\n' "$outname"; for e in $EXP; do printf '    %s\n' "$e"; done; } > $B/win32/crypt_$n.def

@@ -605,5 +605,24 @@ EXPORT BOOL ShellExecuteExW(LPVOID info) { (void)info; set_err(ERROR_NOT_SUPPORT
 EXPORT HANDLE ExtractIconW(HANDLE inst, const WCHAR *file, DWORD index) { (void)inst; (void)file; (void)index; return 0; }
 EXPORT LPVOID SHBrowseForFolderW(LPVOID info) { (void)info; return 0; }
 EXPORT BOOL SHGetPathFromIDListW(LPVOID pidl, WCHAR *path) { (void)pidl; if (path) path[0] = 0; return 0; }
+/* SHFILEOPSTRUCTW has pointer-sized fields and a 16-bit fFlags. Keep the
+ * native layout for each build architecture; file operations are not wired
+ * to the VFS yet, so report the documented unsupported-operation error. */
+typedef struct {
+    HANDLE hwnd;
+    UINT32 wFunc;
+    const WCHAR *pFrom;
+    const WCHAR *pTo;
+    uint16_t fFlags;
+    BOOL fAnyOperationsAborted;
+    HANDLE hNameMappings;
+    const WCHAR *lpszProgressTitle;
+} LUMEN_SHFILEOPSTRUCTW;
+EXPORT int SHFileOperationW(LUMEN_SHFILEOPSTRUCTW *op) {
+    if (!op) return (int)ERROR_INVALID_PARAMETER;
+    op->fAnyOperationsAborted = 0;
+    op->hNameMappings = 0;
+    return (int)ERROR_NOT_SUPPORTED;
+}
 EXPORT DWORD SHGetFileInfoW(const WCHAR *path, DWORD attr, LPVOID info, DWORD cb, DWORD flags) { (void)path; (void)attr; (void)info; (void)cb; (void)flags; return 0; }
 #endif /* BUILD_SHELL32 */
