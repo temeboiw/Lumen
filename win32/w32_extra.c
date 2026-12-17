@@ -329,6 +329,10 @@ EXPORT LONG RegEnumKeyExW(void *hkey, DWORD idx, WCHAR *name, DWORD *cch, DWORD 
     if (last) { last->lo = 0; last->hi = 0; }
     return ERROR_SUCCESS;
 }
+/* RegEnumKeyW is the legacy four-argument form of RegEnumKeyExW. */
+EXPORT LONG RegEnumKeyW(void *hkey, DWORD idx, WCHAR *name, DWORD cch) {
+    return RegEnumKeyExW(hkey, idx, name, &cch, 0, 0, 0, 0);
+}
 EXPORT LONG RegEnumValueW(void *hkey, DWORD idx, WCHAR *name, DWORD *cch, DWORD *res, DWORD *type, BYTE *data, DWORD *cb) {
     (void)res;
     Key *k = hk(hkey);
