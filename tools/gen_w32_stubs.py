@@ -327,8 +327,27 @@ EXPORT WCHAR *CharUpperW(WCHAR *p) {                                            
 }
 EXPORT void *GetLastActivePopup(void *h) { return h; }
 EXPORT int GetSystemMetrics(int i) { return i == 0 ? 1024 : i == 1 ? 768 : 0; }  /* SM_CXSCREEN / SM_CYSCREEN placeholders; everything else 0 */
+/* MSGBOXPARAMSW has pointer-sized fields; this layout works for both PE32 and PE32+. */
+typedef struct {
+    uint32_t cbSize;
+    void *hwndOwner;
+    void *hInstance;
+    const WCHAR *lpszText;
+    const WCHAR *lpszCaption;
+    uint32_t dwStyle;
+    const WCHAR *lpszIcon;
+    uintptr_t dwContextHelpId;
+    void *lpfnMsgBoxCallback;
+    uint32_t dwLanguageId;
+} LUMEN_MSGBOXPARAMSW;
+EXPORT int MessageBoxIndirectW(const LUMEN_MSGBOXPARAMSW *p) {
+    if (!p || p->cbSize < sizeof(*p)) { STUB_SETERR(87); return 0; }
+    /* Lumen has no window manager yet: reuse the existing console-backed
+       MessageBoxW implementation and select its documented default result. */
+    return MessageBoxW(p->hwndOwner, p->lpszText, p->lpszCaption, p->dwStyle);
+}
 '''
-USR_RAW_NAMES = ['CharNextW', 'CharUpperW', 'GetLastActivePopup', 'GetSystemMetrics']
+USR_RAW_NAMES = ['CharNextW', 'CharUpperW', 'GetLastActivePopup', 'GetSystemMetrics', 'MessageBoxIndirectW']
 
 
 # ------------------------------------------------------------------ oleaut32 (ordinal exports) ------------------------------------------------------------------

@@ -1,6 +1,7 @@
 LIBRARY user32.dll
 EXPORTS
     MessageBoxW
+    MessageBoxIndirectW
     AllowSetForegroundWindow
     LoadStringW
     SendMessageTimeoutW
