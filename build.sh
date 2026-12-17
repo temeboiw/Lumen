@@ -270,6 +270,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\SysWOW64\w32ldrdll2.dll
 \Windows\SysWOW64\w32ldrdll3.dll
 \readme.txt
+\Windows\System32\notepadsetup.exe
 EOT
 
 # Every executable produced by this build is installed and preloaded automatically.
@@ -281,7 +282,10 @@ done
 # files dropped into extras/ (e.g. a program to try on Lumen) are copied to \Windows\System32 and preloaded like everything else
 for f in extras/*; do
   if [ -f "$f" ]; then
-    printf '%s\n' "\\Windows\\System32\\$(basename "$f")" >> $B/config/bootfiles.txt
+    dest="\\Windows\\System32\\$(basename "$f")"
+    if ! grep -Fqx "$dest" "$B/config/bootfiles.txt"; then
+      printf '%s\n' "$dest" >> $B/config/bootfiles.txt
+    fi
     sz=$(wc -c < "$f"); if [ "$sz" -gt 8388608 ]; then echo "WARNING: extras/$(basename "$f") is $sz bytes; Lumen keeps at most 8388608 bytes per file"; fi
   fi
 done
