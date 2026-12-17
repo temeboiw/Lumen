@@ -108,9 +108,15 @@ static NT_FILE_ENTRY *nt_file_get(HANDLE h) {
     return &nt_files[i];
 }
 static HANDLE nt_file_alloc(NT_FILE_ENTRY **out) {
-    for(uint32_t i=0;i<NT_FILE_SLOTS;i++)if(!nt_files[i].used){
-        zero(&nt_files[i],sizeof nt_files[i]);nt_files[i].used=1;*out=&nt_files[i];return NT_FILE_TAG|i;
-    }return 0;
+    for (uint32_t i = 0; i < NT_FILE_SLOTS; i++) {
+        if (!nt_files[i].used) {
+            zero(&nt_files[i], sizeof nt_files[i]);
+            nt_files[i].used = 1;
+            *out = &nt_files[i];
+            return NT_FILE_TAG | i;
+        }
+    }
+    return 0;
 }
 EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,IO_STATUS_BLOCK_X86 *ios,
                               int64_t *allocation,ULONG attrs,ULONG share,ULONG disposition,ULONG options,

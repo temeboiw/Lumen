@@ -428,7 +428,7 @@ EXPORT int InitCommonControlsEx(const LUMEN_INITCOMMONCONTROLSEX *p) {
     return 1;
 }
 EXPORT int32_t DllGetVersion(void *v) {
-    (void)v; return (HRESULT)(int32_t)0x80004001u;
+    (void)v; return (int32_t)0x80004001u;
 }
 EXPORT void InitMUILanguage(uint16_t lang) { (void)lang; }
 EXPORT uint16_t GetMUILanguage(void) { return 0x0409; }
