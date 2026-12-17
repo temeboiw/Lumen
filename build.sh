@@ -234,6 +234,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\SysWOW64\oleaut32.dll
 \Windows\SysWOW64\user32.dll
 \Windows\SysWOW64\comctl32.dll
+\Windows\SysWOW64\gdi32.dll
 \Windows\SysWOW64\crypt32.dll
 \Windows\SysWOW64\cryptbase.dll
 \Windows\SysWOW64\msasn1.dll

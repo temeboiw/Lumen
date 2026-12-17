@@ -534,6 +534,7 @@ EXPORT int PathIsURLW(const WCHAR *p) {                                         
  ('winhttp', 0x2C000000, [('WinHttpOpen',5,'ns'),('WinHttpCloseHandle',1,'one'),('WinHttpConnect',4,'ns'),('WinHttpCrackUrl',4,'ns'),('WinHttpOpenRequest',7,'ns'),
     ('WinHttpQueryDataAvailable',2,'ns'),('WinHttpQueryHeaders',6,'ns'),('WinHttpReadData',4,'ns'),('WinHttpReceiveResponse',2,'ns'),
     ('WinHttpSendRequest',7,'ns'),('WinHttpSetOption',4,'ns')], '', []),
+ ('gdi32', 0x2F000000, [('GetDeviceCaps',2,'zero'),('SetBkColor',2,'zero'),('SelectObject',2,'zero'),('DeleteObject',1,'zero'),('CreateBrushIndirect',1,'zero'),('CreateFontIndirectW',1,'zero'),('SetBkMode',2,'zero'),('SetTextColor',2,'zero')], '', []),
  ('comctl32', 0x2E000000, [], r'''
 /* Common-controls compatibility surface. InitCommonControlsEx is safe and real
  * for this headless runtime; controls and image lists need USER/GDI windowing,
