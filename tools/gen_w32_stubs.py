@@ -317,7 +317,7 @@ EXPORT int StringFromGUID2(const uint8_t *g, WCHAR *out, int cch) {
 }
 '''
 OLE_RAW_NAMES = ['StringFromGUID2', 'CoRegisterClassObject', 'CoRevokeClassObject']
-USR_STUBS = [('AllowSetForegroundWindow',1,'one'),('LoadStringW',4,'zero'),('SendMessageTimeoutW',7,'zero')]
+USR_STUBS = [('AllowSetForegroundWindow',1,'one'),('GetDlgItemTextW',4,'ns'),('LoadStringW',4,'zero'),('SendMessageTimeoutW',7,'zero')]
 USR_RAW = r'''
 EXPORT WCHAR *CharNextW(WCHAR *p) { return (p && *p) ? p + 1 : p; }
 EXPORT WCHAR *CharUpperW(WCHAR *p) {                                              /* a character (high word zero) or a string; ASCII only */
