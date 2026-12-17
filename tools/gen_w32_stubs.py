@@ -455,8 +455,8 @@ EXPORT intptr_t ImageList_DragEnter(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (v
 EXPORT intptr_t ImageList_DragLeave(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
 EXPORT intptr_t ImageList_DragMove(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
 EXPORT intptr_t ImageList_DragShowNolock(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_GetDragImage(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_SetDragCursorImage(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_GetDragImage(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
+EXPORT intptr_t ImageList_SetDragCursorImage(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3) { (void)a0;(void)a1;(void)a2;(void)a3; STUB_SETERR(50); return 0; }
 ''', ['InitCommonControls','InitCommonControlsEx','DllGetVersion','InitMUILanguage','GetMUILanguage',
 'ImageList_Create','ImageList_Destroy','ImageList_GetImageCount','ImageList_Add','ImageList_AddMasked','ImageList_ReplaceIcon',
 'ImageList_Remove','ImageList_Replace','ImageList_Draw','ImageList_GetIconSize','ImageList_SetIconSize','ImageList_SetBkColor',
