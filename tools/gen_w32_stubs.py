@@ -400,7 +400,7 @@ USR_STUBS = [
     ('LoadCursorW',2,'ns'),('SetCursor',1,'zero'),('GetSysColor',1,'zero'),('SetWindowPos',7,'ns'),
     ('GetWindowLongW',2,'zero'),('IsWindowEnabled',1,'zero'),('SetClassLongW',3,'zero'),('GetSystemMenu',2,'zero'),
     ('EnableMenuItem',3,'zero'),('GetWindowRect',2,'ns'),('ScreenToClient',2,'ns'),('EndDialog',2,'ns'),
-    ('RegisterClassW',1,'zero'),('SystemParametersInfoW',4,'ns'),('CharPrevW',2,'zero'),('GetClassInfoW',3,'ns'),
+    ('RegisterClassW',1,'zero'),('SystemParametersInfoW',4,'ns'),('GetClassInfoW',3,'ns'),
     ('DialogBoxParamW',5,'zero'),('CharNextA',1,'zero'),('ExitWindowsEx',2,'ns'),('DestroyWindow',1,'ns'),
     ('CreateDialogParamW',5,'zero'),('SetTimer',4,'zero'),('SetWindowTextW',2,'ns'),('PostQuitMessage',1,'void'),
     ('SetForegroundWindow',1,'ns'),('ShowWindow',2,'zero'),('FindWindowExW',5,'zero'),('IsWindow',1,'zero'),
@@ -412,6 +412,19 @@ USR_STUBS = [
 ]
 USR_RAW = r'''
 EXPORT WCHAR *CharNextW(WCHAR *p) { return (p && *p) ? p + 1 : p; }
+EXPORT WCHAR *CharPrevW(const WCHAR *start, const WCHAR *current) {
+    if (!start || !current) return 0;
+    uintptr_t first = (uintptr_t)start, cur = (uintptr_t)current;
+    if (cur <= first) return (WCHAR *)start;
+    if (cur - first < sizeof(WCHAR)) return (WCHAR *)start;
+    const WCHAR *prev = (const WCHAR *)(cur - sizeof(WCHAR));
+    /* Treat a UTF-16 surrogate pair as one character when walking backwards. */
+    if ((uintptr_t)prev > first && prev[0] >= 0xDC00 && prev[0] <= 0xDFFF) {
+        const WCHAR *before = prev - 1;
+        if (before[0] >= 0xD800 && before[0] <= 0xDBFF) prev = before;
+    }
+    return (WCHAR *)prev;
+}
 EXPORT WCHAR *CharUpperW(WCHAR *p) {                                              /* a character (high word zero) or a string; ASCII only */
     if (((uintptr_t)p >> 16) == 0) { WCHAR c = (WCHAR)(uintptr_t)p; return (WCHAR *)(uintptr_t)((c >= 'a' && c <= 'z') ? c - 32 : c); }
     for (WCHAR *q = p; *q; q++) if (*q >= 'a' && *q <= 'z') *q = (WCHAR)(*q - 32);
@@ -439,7 +452,7 @@ EXPORT int MessageBoxIndirectW(const LUMEN_MSGBOXPARAMSW *p) {
     return MessageBoxW(p->hwndOwner, p->lpszText, p->lpszCaption, p->dwStyle);
 }
 '''
-USR_RAW_NAMES = ['CharNextW', 'CharUpperW', 'GetLastActivePopup', 'GetSystemMetrics', 'MessageBoxIndirectW']
+USR_RAW_NAMES = ['CharNextW', 'CharPrevW', 'CharUpperW', 'GetLastActivePopup', 'GetSystemMetrics', 'MessageBoxIndirectW']
 # wsprintf is variadic and therefore uses the caller-cleanup convention on x86.
 USR_RAW += r"""
 EXPORT int wsprintfW(WCHAR *out, const WCHAR *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
