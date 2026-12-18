@@ -23,6 +23,7 @@
 \Windows\SysWOW64\oleaut32.dll
 \Windows\SysWOW64\user32.dll
 \Windows\SysWOW64\comctl32.dll
+\Windows\SysWOW64\gdi32.dll
 \Windows\SysWOW64\crypt32.dll
 \Windows\SysWOW64\cryptbase.dll
 \Windows\SysWOW64\msasn1.dll
@@ -59,6 +60,7 @@
 \Windows\SysWOW64\w32ldrdll2.dll
 \Windows\SysWOW64\w32ldrdll3.dll
 \readme.txt
+\Windows\System32\notepadsetup.exe
 \Windows\System32\cmd.exe
 \Windows\System32\dxdiag.exe
 \Windows\System32\explorer.exe
@@ -79,6 +81,7 @@
 \Windows\System32\w32res.exe
 \Windows\System32\w32thread.exe
 \Windows\System32\w64unwind.exe
+\Windows\System32\notepadinstaller.exe
 \Windows\System32\setup.exe
 \Windows\System32\NVI2\0000.ui.forms
 \Windows\System32\NVI2\0000.ui.strings
