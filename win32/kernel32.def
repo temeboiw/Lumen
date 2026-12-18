@@ -166,6 +166,7 @@ EXPORTS
     LocalFree
     LockResource
     MapViewOfFile
+    MoveFileW
     MoveFileExW
     MultiByteToWideChar
     OpenEventA
