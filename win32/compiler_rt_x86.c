@@ -56,6 +56,38 @@ __attribute__((stdcall)) uint64_t lumen_aullrem(uint64_t numerator, uint64_t den
     return r;
 }
 
+/* MSVC's signed 64-bit division helpers. Work in unsigned magnitudes so this
+ * code never emits a recursive signed divide helper call, including INT64_MIN. */
+__attribute__((stdcall)) int64_t lumen_alldiv(int64_t numerator, int64_t denominator)
+    __asm__("__alldiv");
+__attribute__((stdcall)) int64_t lumen_allrem(int64_t numerator, int64_t denominator)
+    __asm__("__allrem");
+
+__attribute__((stdcall)) int64_t lumen_alldiv(int64_t numerator, int64_t denominator) {
+    uint64_t n = (uint64_t)numerator;
+    uint64_t d = (uint64_t)denominator;
+    int negative = (numerator < 0) != (denominator < 0);
+    uint64_t q, r;
+
+    if (!d) return (int64_t)UINT64_MAX;
+    if (numerator < 0) n = 0 - n;
+    if (denominator < 0) d = 0 - d;
+    udivmod64(n, d, &q, &r);
+    return (int64_t)(negative ? 0 - q : q);
+}
+
+__attribute__((stdcall)) int64_t lumen_allrem(int64_t numerator, int64_t denominator) {
+    uint64_t n = (uint64_t)numerator;
+    uint64_t d = (uint64_t)denominator;
+    uint64_t q, r;
+
+    if (!d) return numerator;
+    if (numerator < 0) n = 0 - n;
+    if (denominator < 0) d = 0 - d;
+    udivmod64(n, d, &q, &r);
+    return (int64_t)(numerator < 0 ? 0 - r : r);
+}
+
 /* MSVC-compatible x86 stack probe. EAX contains the requested allocation
  * size. Probe each intervening page; the caller adjusts ESP after return. */
 void lumen_chkstk(void) __asm__("__chkstk");
