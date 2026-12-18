@@ -56,6 +56,40 @@ __attribute__((stdcall)) uint64_t lumen_aullrem(uint64_t numerator, uint64_t den
     return r;
 }
 
+/* MSVC-compatible signed 64-bit division / remainder helpers for Windows I386.
+ * LLVM emits these symbols when lowering signed long long division.
+ * The helpers use the same __stdcall four-dword argument convention as
+ * __aulldiv/__aullrem and return the 64-bit result in edx:eax. */
+static uint64_t abs_i64_bits(int64_t value) {
+    uint64_t bits = (uint64_t)value;
+    return value < 0 ? (~bits + 1u) : bits;
+}
+
+__attribute__((stdcall)) int64_t lumen_alldiv(int64_t numerator, int64_t denominator)
+    __asm__("__alldiv");
+__attribute__((stdcall)) int64_t lumen_allrem(int64_t numerator, int64_t denominator)
+    __asm__("__allrem");
+
+__attribute__((stdcall)) int64_t lumen_alldiv(int64_t numerator, int64_t denominator) {
+    if (!denominator) return -1;
+
+    uint64_t q, r;
+    udivmod64(abs_i64_bits(numerator), abs_i64_bits(denominator), &q, &r);
+    if ((numerator < 0) != (denominator < 0))
+        q = ~q + 1u;
+    return (int64_t)q;
+}
+
+__attribute__((stdcall)) int64_t lumen_allrem(int64_t numerator, int64_t denominator) {
+    if (!denominator) return numerator;
+
+    uint64_t q, r;
+    udivmod64(abs_i64_bits(numerator), abs_i64_bits(denominator), &q, &r);
+    if (numerator < 0)
+        r = ~r + 1u;
+    return (int64_t)r;
+}
+
 /* MSVC-compatible x86 stack probe. EAX contains the requested allocation
  * size. Probe each intervening page; the caller adjusts ESP after return. */
 void lumen_chkstk(void) __asm__("__chkstk");
