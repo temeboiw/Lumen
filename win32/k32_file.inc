@@ -387,9 +387,6 @@ EXPORT BOOL DeleteFileW(const WCHAR *name) {
     if (sc(SYS_UNLINK, (long long)lp, 0, 0) < 0) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
     return 1;
 }
-EXPORT BOOL MoveFileW(const WCHAR *from, const WCHAR *to) {
-    return MoveFileExW(from, to, 0);
-}
 EXPORT BOOL MoveFileExW(const WCHAR *from, const WCHAR *to, DWORD flags) {
     char a[96], b[96], par[96]; dirent_t d;
     if (wpath_to_lumen(from, a) || wpath_to_lumen(to, b)) return 0;
@@ -419,6 +416,9 @@ EXPORT BOOL MoveFileExW(const WCHAR *from, const WCHAR *to, DWORD flags) {
         sc(SYS_UNLINK, (long long)a, 0, 0);
     }
     return 1;
+}
+EXPORT BOOL MoveFileW(const WCHAR *from, const WCHAR *to) {
+    return MoveFileExW(from, to, 0);
 }
 
 /* ---- current directory and well-known directories ---- */
