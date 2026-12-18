@@ -644,7 +644,10 @@ typedef uint16_t WCHAR;
 for dll, base, stubs, raw, rawn in NEWDLLS:
     c.append('\n#ifdef BUILD_%s\n%s%s#endif\n' % (dll.upper(), emit(stubs), raw))
     names = [s[0] for s in stubs] + rawn
-    write('stub_%s.def' % dll, 'LIBRARY %s.dll\nEXPORTS\n' % dll + ''.join('    %s\n' % n for n in names))
+    # The installer imports COMCTL32 ordinal 17, which is InitCommonControls.
+    # Keep the name export too, but assign its stable legacy ordinal explicitly.
+    exports = ''.join('    %s%s\n' % (n, ' @17' if dll == 'comctl32' and n == 'InitCommonControls' else '') for n in names)
+    write('stub_%s.def' % dll, 'LIBRARY %s.dll\nEXPORTS\n' % dll + exports)
 c.append('\n#ifdef BUILD_MSI\n' + ''.join('EXPORT intptr_t MsiOrd%d(void) { return 120; }   /* ordinal %d: signature unknown, reports ERROR_CALL_NOT_IMPLEMENTED */\n' % (o, o) for o in MSI_ORD) + '#endif\n')
 write('stub_msi.def', 'LIBRARY msi.dll\nEXPORTS\n' + ''.join('    MsiOrd%d @%d\n' % (o, o) for o in MSI_ORD))
 write('w32_stub.c', ''.join(c))
