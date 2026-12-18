@@ -271,7 +271,6 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\SysWOW64\w32ldrdll2.dll
 \Windows\SysWOW64\w32ldrdll3.dll
 \readme.txt
-\Windows\System32\notepadsetup.exe
 EOT
 
 # Every executable produced by this build is installed and preloaded automatically.
