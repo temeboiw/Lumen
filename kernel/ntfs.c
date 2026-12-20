@@ -89,7 +89,7 @@ static int ntfs_load_bitmap(ntfs_volume_t*v){
     for(uint32_t p=first;p+24<=used;){uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if(type==0x80&&rec[p+9]==0){if(!rec[p+8]){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;v->bitmap_size=vl;return -1;}
             if(al<64)return -1;uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;
-            memcpy(v->bitmap_runs,rec+p+ro,rl+1);v->bitmap_runs_len=rl+1;v->bitmap_size=le64(rec+p+48);uint64_t clusters=v->total_sectors/(v->cluster_size/v->sector_size);if(!v->bitmap_size||clusters>UINT64_MAX-7||v->bitmap_size<(clusters+7)/8)return -1;uint64_t last_byte=(clusters-1)>>3,last_vcn=last_byte/v->cluster_size,last_lcn;if(run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,last_vcn,&last_lcn)!=0)return -1;return 0;
+            memcpy(v->bitmap_runs,rec+p+ro,rl+1);v->bitmap_runs_len=rl+1;v->bitmap_size=le64(rec+p+48);uint64_t clusters=v->total_sectors/(v->cluster_size/v->sector_size);if(!v->bitmap_size||clusters>UINT64_MAX-7||v->bitmap_size<(clusters+7)/8)return -1;uint64_t last_byte=(clusters-1)>>3,last_vcn=last_byte/v->cluster_size,last_lcn;if(run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,last_vcn,&last_lcn)!=0||last_lcn>=clusters)return -1;return 0;
         }p+=al;
     }return -1;
 }
