@@ -81,12 +81,12 @@ At startup, Session Manager launches `explorer.exe`; the desktop hosts File Expl
 | `user/` | User-mode runtime/library, shell, desktop, system utilities, and sample programs. |
 | `user/shcore.c` | The command interpreter (parsing, built-in commands, redirection, program start-up) shared by `cmd.exe` and the desktop's Command Prompt. |
 | `user/vt.h` | Terminal emulator (colour cell grid, scrollback, ANSI SGR) used by the desktop's Command Prompt window. |
-| `tools/` | Font/initrd helpers and ISO construction script. |
+| `tools/` | Build helpers and GPT disk-image construction script. |
 | `build.sh` | Main build entry point. |
 | `build_kernel.sh` | Kernel-mode image build script. |
 | `assets/lumen-prism.svg` | Lumen prism logo used by this README. |
 
-Generated files currently present in the repository include `build/`, `lumen.iso`, and `OVMF.fd`. The `build/` directory contains compiled PE images and intermediate object/library files.
+Generated files currently present in the repository include `build/`, `lumendisk.img`, and `OVMF.fd`. The `build/` directory contains compiled PE images and intermediate object/library files.
 
 ## Current implementation
 
@@ -103,7 +103,7 @@ The boot manager is built as `BOOTX64.EFI`. Its source describes and implements 
 5. Obtains a UEFI Graphics Output Protocol framebuffer.
 6. Exits UEFI boot services and enters the kernel with a `BootInfo` structure.
 
-The boot image is assembled as an El Torito UEFI image, with an appended EFI partition image in the ISO build script.
+The boot disk is a GPT raw image with a FAT32 EFI System Partition and a separate NTFS data partition. The UEFI boot manager currently reads its kernel and startup files from the FAT32 partition.
 
 ### Kernel and architecture
 
@@ -183,7 +183,7 @@ The main script:
 3. Compiles the x64 user-mode programs and Win32 DLLs.
 4. Builds separate I386 SysWOW64 `ntdll.dll`, `kernel32.dll`, `advapi32.dll`, and `user32.dll` images.
 5. Generates boot configuration files and stages x86 DLLs under `C:\\Windows\\SysWOW64`.
-6. Calls `tools/mkiso.sh` to construct the bootable ISO.
+6. Calls `tools/mkdisk.sh` to construct a GPT disk image with a FAT32 EFI System Partition and an NTFS data partition.
 
 A successful build produces:
 
@@ -243,7 +243,7 @@ Lumen is an early-stage operating system. The repository provides a bootable-sys
 
 Known scope limitations visible in the current source include:
 
-- The filesystem is RAM-backed, not persistent disk storage.
+- The disk image has an EFI FAT32 partition and an NTFS data partition, but kernel block I/O and NTFS mounting/writes are not implemented yet; the active VFS remains RAM-backed.
 - SysWOW64 now has a PE32 mapper with HIGHLOW relocation support, recursive static-import DLL loading, export forwarding, I386 `ntdll.dll` / `kernel32.dll` / `advapi32.dll` / `user32.dll` build targets, and minimal PEB/TEB/process-parameter setup. This is a limited compatibility runtime: dynamic `LdrLoadDll`, TLS callbacks, `DllMain`, structured exception handling, broad Windows API coverage, and several common installer DLLs are still missing. Do not assume arbitrary installers such as `setup.exe` will run.
 - The driver set is small; the repository currently contains the i8042 PS/2 driver.
 - Hardware support is limited to the devices and platform services implemented in the source.
@@ -257,7 +257,7 @@ These are development areas, not promises that a particular future release will 
 The most valuable next engineering milestones are foundational:
 
 1. Strengthen virtual-memory permission enforcement and process isolation.
-2. Add a persistent storage path and a clearly defined filesystem/VFS layer.
+2. Add kernel block-device I/O, mount the NTFS data partition, and connect persistent file operations to the VFS.
 3. Complete SysWOW64 dynamic DLL loading, TLS and DLL initialization, exception handling, and the wider Win32 API surface; then extend PE32+ loading with safe import resolution and DLL dependency handling.
 4. Expand PCI/ACPI hardware discovery and the driver framework.
 5. Mature process/thread management, synchronization, and lifecycle handling.
