@@ -40,7 +40,7 @@ static int wait_clear(volatile uint8_t*p,uint32_t off,uint32_t mask){for(uint32_
 static int stop_port(volatile uint8_t*p){uint32_t c=hr(p,P_CMD);hw(p,P_CMD,c&~(CMD_ST|CMD_FRE));if(wait_clear(p,P_CMD,CMD_CR|CMD_FR))return -1;return 0;}
 static int start_port(volatile uint8_t*p){uint32_t c=hr(p,P_CMD);hw(p,P_CMD,c|CMD_FRE);hw(p,P_CMD,c|CMD_FRE|CMD_ST);return 0;}
 static int command(AHCI*a,uint8_t op,uint64_t lba,uint16_t count,int write){
- if(!a->active||!count||count>8||lba>=a->sectors||count>a->sectors-lba)return -1;
+ if(!a->active||!count||count>8||(op!=ATA_IDENTIFY&&(lba>=a->sectors||count>a->sectors-lba)))return -1;
  while(__atomic_test_and_set(&a->lock,__ATOMIC_ACQUIRE))__asm__ volatile("pause");
  if(wait_clear(a->port,P_TFD,0x88)){__atomic_clear(&a->lock,__ATOMIC_RELEASE);return -1;}
  memset(a->ct,0,0x100);memset(a->cl,0,0x20);a->cl->cfl=5;a->cl->w=write?1:0;a->cl->prdtl=1;a->cl->ctba=(uint32_t)a->ctp;a->cl->ctbau=(uint32_t)(a->ctp>>32);
@@ -66,7 +66,7 @@ static int port_start(AHCI*a,uint32_t i){
  if(!a->cl||!a->fb||!a->ct||!a->data)return -1;
  memset(a->cl,0,1024);memset(a->fb,0,256);memset(a->ct,0,4096);memset(a->data,0,AHCI_DMA_BYTES);
  hw(p,P_CLB,(uint32_t)a->clp);hw(p,P_CLBU,(uint32_t)(a->clp>>32));hw(p,P_FB,(uint32_t)a->fbp);hw(p,P_FBU,(uint32_t)(a->fbp>>32));hw(p,P_IS,0xFFFFFFFFu);hw(p,P_SERR,0xFFFFFFFFu);hw(p,P_IE,0);
- start_port(a);
+ start_port(a);a->active=1;
  /* IDENTIFY DEVICE: one 512-byte DMA transfer. */
  if(command(a,ATA_IDENTIFY,0,1,0))return -1;
  uint16_t*w=(uint16_t*)a->data;a->sectors=(uint64_t)w[100]|((uint64_t)w[101]<<16)|((uint64_t)w[102]<<32)|((uint64_t)w[103]<<48);
