@@ -1,0 +1,39 @@
+/* Host structural tests for the NTFS $I30 B-tree primitives. */
+#include "../kernel/ntfs.c"
+#include <stdio.h>
+#include <stdlib.h>
+
+static void test_require(int ok,const char*what){if(!ok){fprintf(stderr,"NTFS index test failed: %s\n",what);exit(1);}}
+static void test_put64(uint8_t*p,uint64_t v){for(int i=0;i<8;i++)p[i]=(uint8_t)(v>>(i*8));}
+static void make_entry(uint8_t*out,uint64_t ref,const char*name){
+    uint8_t key[68];memset(key,0,sizeof key);test_put64(key,5);key[64]=1;key[65]=1;ix_put16(key+66,(uint16_t)(uint8_t)name[0]);
+    memset(out,0,88);test_put64(out,ref);ix_put16(out+8,88);ix_put16(out+10,sizeof key);memcpy(out+16,key,sizeof key);
+}
+int main(void){
+    for(uint32_t i=0;i<65536;i++)ntfs_ix_upcase[i]=(uint16_t)i;
+    for(uint32_t c='a';c<='z';c++)ntfs_ix_upcase[c]=(uint16_t)(c-'a'+'A');
+    ntfs_ix_count=0;
+    uint8_t e[88];make_entry(e,30,"z");test_require(ix_add_raw(e,88,68)==0,"insert z");
+    make_entry(e,10,"a");test_require(ix_add_raw(e,88,68)==0,"insert a");
+    make_entry(e,20,"m");test_require(ix_add_raw(e,88,68)==0,"insert m");
+    ix_sort_entries();
+    test_require(ntfs_ix_entries[0].bytes[16+66]=='a',"case-folded sort first");
+    test_require(ntfs_ix_entries[1].bytes[16+66]=='m',"sort middle");
+    test_require(ntfs_ix_entries[2].bytes[16+66]=='z',"sort last");
+    test_require(ix_same_filename(ntfs_ix_entries[0].bytes+16,ntfs_ix_entries[0].bytes+16),"same filename");
+    uint8_t upper[68];memset(upper,0,sizeof upper);upper[64]=1;upper[65]=1;ix_put16(upper+66,'A');
+    test_require(ix_same_filename(ntfs_ix_entries[0].bytes+16,upper),"case-insensitive duplicate detection");
+    ntfs_ix_node_t children[3]={{.vcn=11,.max_entry=0},{.vcn=22,.max_entry=1},{.vcn=33,.max_entry=2}};
+    uint8_t parent[1024];uint32_t used=ix_make_internal_entries(children,3,parent,sizeof parent);
+    test_require(used>0,"build internal B-tree separators");
+    test_require(le16(parent+8)>=24&&le16(parent+12)==1,"internal entry flags");
+    test_require(le64(parent+le16(parent+8)-8)==11,"left child VCN");
+    test_require(ix_group_size(4,0)==2&&ix_group_size(4,2)==2,"balanced four-child grouping");
+    test_require(ix_group_size(7,0)==3&&ix_group_size(7,3)==2&&ix_group_size(7,5)==2,"balanced seven-child grouping");
+    uint8_t key[68];memset(key,0,sizeof key);key[64]=1;key[65]=1;ix_put16(key+66,'q');
+    test_require(ix_apply_mutation(99,key,sizeof key,0)==0,"apply index insertion");
+    test_require(ix_apply_mutation(100,key,sizeof key,0)<0,"reject case-insensitive duplicate");
+    test_require(ix_apply_mutation(99,key,sizeof key,1)==0,"apply index deletion");
+    puts("NTFS INDEX B-TREE STRUCTURAL TEST PASS");
+    return 0;
+}
