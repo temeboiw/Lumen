@@ -699,8 +699,6 @@ int NtfsInitializeVolumes(void){
     else DbgPrint("ntfs: %d NTFS volume(s) discovered; MFT bootstrap completed where valid\n",total);
     return total;
 }
-);ix_put16(alloc+66,'I');ix_put16(alloc+68,'3');ix_put16(alloc+70,'0');memcpy(alloc+72,mp,ml);
-    ix_put32(bitmap,0xB0);ix_put32(bitmap+4,40);bitmap[9]=4;ix_put16(bitmap+10,24);ix_put32(bitmap+16,1);ix_put16(bitmap+20,32);ix_put16(bitmap+24,'
     if(v->dirty||v->record_size>sizeof ntfs_ix_rec)return -1;
     if((dir&0x0000FFFFFFFFFFFFULL)==5&&!(dir>>48)){if(read_mft_record(v,5,ntfs_ix_rec))return -1;dir=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
     if(read_checked_mft_reference(v,dir,ntfs_ix_rec)||read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
