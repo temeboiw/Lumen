@@ -296,7 +296,7 @@ __declspec(dllexport) NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTR
     ULONG options,void *ea,ULONG ea_len) {
     (void)allocation;(void)attrs;
     if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios||ea||ea_len)return (NTSTATUS)0xC000000Du;
-    NT_IO_REQUEST r={0};r.operation=NT_IO_CREATE_FILE;
+    *out=0;NT_IO_REQUEST r={0};r.operation=NT_IO_CREATE_FILE;
     UNICODE_STRING *u=(UNICODE_STRING *)(uintptr_t)oa->ObjectName;
     r.object_name=u->Buffer;r.name_length=u->Length;r.name_maximum_length=u->MaximumLength;
     r.root_directory=oa->RootDirectory;r.desired_access=access;r.share_access=share;
@@ -306,7 +306,7 @@ __declspec(dllexport) NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTR
 __declspec(dllexport) NTSTATUS NtOpenFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES *oa,
     IO_STATUS_BLOCK *ios,ULONG share,ULONG options) {
     if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios)return (NTSTATUS)0xC000000Du;
-    NT_IO_REQUEST r={0};r.operation=NT_IO_OPEN_FILE;
+    *out=0;NT_IO_REQUEST r={0};r.operation=NT_IO_OPEN_FILE;
     UNICODE_STRING *u=(UNICODE_STRING *)(uintptr_t)oa->ObjectName;
     r.object_name=u->Buffer;r.name_length=u->Length;r.name_maximum_length=u->MaximumLength;
     r.root_directory=oa->RootDirectory;r.desired_access=access;r.share_access=share;r.options=options;

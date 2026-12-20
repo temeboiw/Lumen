@@ -98,7 +98,7 @@ EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,
                               void *ea,ULONG ea_len) {
     (void)allocation;(void)attrs;
     if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios||ea||ea_len)return STATUS_INVALID_PARAMETER;
-    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_CREATE_FILE;
+    *out=0;NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_CREATE_FILE;
     r.object_name=(uint32_t)(uintptr_t)oa->ObjectName->Buffer;
     r.name_length=oa->ObjectName->Length;r.name_maximum_length=oa->ObjectName->MaximumLength;
     r.desired_access=access;r.share_access=share;r.disposition=disposition;r.options=options;
@@ -107,7 +107,7 @@ EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,
 }
 EXPORT NTSTATUS NtOpenFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,IO_STATUS_BLOCK_X86 *ios,ULONG share,ULONG options) {
     if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios)return STATUS_INVALID_PARAMETER;
-    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_OPEN_FILE;
+    *out=0;NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_OPEN_FILE;
     r.object_name=(uint32_t)(uintptr_t)oa->ObjectName->Buffer;r.name_length=oa->ObjectName->Length;
     r.name_maximum_length=oa->ObjectName->MaximumLength;r.root_directory=oa->RootDirectory;
     r.desired_access=access;r.share_access=share;r.options=options;
