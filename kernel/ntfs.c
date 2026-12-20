@@ -208,6 +208,10 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64
     return -1;
 }
 
+static long long ntfs_write_attr_stream(ntfs_volume_t*,uint64_t,uint32_t,const char*,uint64_t,const uint8_t*,uint64_t);
+static int ntfs_write_mft_record(ntfs_volume_t*,uint64_t,const uint8_t*);
+static void ntfs_volume_lock(ntfs_volume_t*);
+static void ntfs_volume_unlock(ntfs_volume_t*);
 /* Writable $I30 index engine. Mutations rebuild a sorted B-tree using
    copy-on-write INDEX_ALLOCATION blocks; the resident INDEX_ROOT is switched
    only after every replacement block is durable. */
@@ -366,10 +370,10 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     }
     if(!as||!bms||!bs)return -1;
     /* Copy-on-write: old blocks stay allocated until the root switch succeeds. */
-    ntfs_ix_count=ntfs_ix_count;uint32_t node_count=0,at=0;
+    uint32_t node_count=0,at=0;
     while(at<ntfs_ix_count){uint32_t bytes=0,start=at;while(at<ntfs_ix_count&&bytes+ntfs_ix_entries[at].len<=bs-80){bytes+=ntfs_ix_entries[at].len;at++;}if(at==start)return -1;if(node_count>=NTFS_IX_MAX_BLOCKS||ix_write_leaf(v,dir,bs,as,bms,start,at-start,&ntfs_ix_nodes_a[node_count]))return -1;node_count++;}
     ntfs_ix_node_t*cur=ntfs_ix_nodes_a,*next=ntfs_ix_nodes_b;
-    uint32_t root_limit=2;
+    uint32_t root_limit=1;
     while(node_count>root_limit){
         uint32_t nn=0,pos=0;
         while(pos<node_count){uint32_t cnt=0,bytes=0;while(pos+cnt<node_count){uint32_t add=cnt?ix_align8(24+ntfs_ix_entries[cur[pos+cnt-1].max_entry].keylen):0;if(cnt&&bytes+add>bs-80)break;bytes+=add;cnt++;}if(cnt<2)return -1;if(nn>=NTFS_IX_MAX_BLOCKS||ix_write_parent(v,dir,bs,as,bms,cur+pos,cnt,&next[nn]))return -1;nn++;pos+=cnt;}
