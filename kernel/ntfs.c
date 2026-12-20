@@ -376,6 +376,18 @@ static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t att
 
 
 
+static int ix_encode_runlist(const uint64_t*clusters,uint32_t count,uint8_t*out,uint32_t capacity,uint32_t*out_length){
+    if(!clusters||!count||!out||!out_length)return -1;
+    uint32_t used=0;int64_t previous=0;
+    for(uint32_t i=0;i<count;){
+        uint32_t run=1;while(i+run<count&&clusters[i+run]==clusters[i]+run)run++;
+        if(clusters[i]>INT64_MAX||used+10>=capacity)return -1;
+        int64_t delta=(int64_t)clusters[i]-previous;out[used++]=0x11;out[used++]=(uint8_t)run;
+        for(uint32_t b=0;b<8;b++)out[used++]=(uint8_t)((uint64_t)delta>>(8*b));
+        previous=(int64_t)clusters[i];i+=run;
+    }
+    if(used>=capacity)return -1;out[used++]=0;*out_length=used;return 0;
+}
 #define NTFS_IX_INITIAL_BLOCKS 128
 #define NTFS_IX_FALLBACK_BLOCKS 16
 static int ix_create_initial_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t block_size){
@@ -395,13 +407,7 @@ static int ix_create_initial_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t bl
         }
     }
     if(got<NTFS_IX_FALLBACK_BLOCKS)return -1;
-    uint8_t mp[256];uint32_t ml=0;int64_t previous=0;
-    for(uint32_t i=0;i<got;){
-        uint32_t nrun=1;while(i+nrun<got&&clusters[i+nrun]==clusters[i]+nrun)nrun++;
-        if(clusters[i]>INT64_MAX)return -1;
-        int64_t delta=(int64_t)clusters[i]-previous;mp[ml++]=0x11;mp[ml++]=(uint8_t)nrun;for(uint32_t k=0;k<8;k++)mp[ml++]=(uint8_t)((uint64_t)delta>>(8*k));previous=(int64_t)clusters[i];i+=nrun;
-    }
-    mp[ml++]=0;
+    uint8_t mp[256];uint32_t ml=0;if(ix_encode_runlist(clusters,got,mp,sizeof mp,&ml))return -1;
     uint32_t bitmap_bytes=(got+7)/8,bitmap_attr_len=ix_align8(32+bitmap_bytes);
     uint8_t alloc[512],bitmap[64];memset(alloc,0,sizeof alloc);memset(bitmap,0,sizeof bitmap);
     uint32_t alen=ix_align8(72+ml);if(alen>sizeof alloc)return -1;
