@@ -243,7 +243,7 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64
             uint64_t size=0;if(rec[p+8]==0){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;size=vl;if(offset>=size)return 0;if(length>size-offset)length=size-offset;memcpy(buffer,rec+p+vo+offset,(size_t)length);return (long long)length;}
             if(al<64)return -1;size=le64(rec+p+48);if(offset>=size)return 0;if(length>size-offset)length=size-offset;
             uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;if(ntfs_mapping_pairs_size(rec+p+ro,al-ro,&rl))return -1;
-            uint64_t done=0;while(done<length){uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size;uint64_t lcn=0;int run_status=run_vcn_lcn_ex(rec+p+ro,rl+1,vcn,&lcn);uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
+            uint64_t done=0;while(done<length){uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size;uint64_t lcn=0;int run_status=run_vcn_lcn_ex(rec+p+ro,rl,vcn,&lcn);uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
                 if(run_status==1){memset((uint8_t*)buffer+done,0,take);}else if(run_status<0||ntfs_read_cluster_bytes(v,lcn,(uint32_t)co,take,(uint8_t*)buffer+done))return -1;
                 done+=take;
             }return (long long)done;
@@ -755,8 +755,7 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
             uint16_t af=le16(rec+p+12);if(af&(0x0001u|0x4000u|0x8000u))return -1;
             uint64_t size=le64(rec+p+48),initialized=le64(rec+p+56);
             if(offset>size||length>size-offset||offset+length>initialized)return -1;
-            uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;
-            while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;rl++;
+            uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;if(ntfs_mapping_pairs_size(rec+p+ro,al-ro,&rl))return -1;
             if(!v->write_transaction&&ntfs_set_volume_dirty(v,1))return -1;
             if(v->write_transaction)v->write_transaction_modified=1;
             uint64_t done=0;
