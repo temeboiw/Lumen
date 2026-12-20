@@ -59,7 +59,7 @@ for f in extras/*; do
 done
 # Preserve the complete extras directory tree (including NVI2) on the EFI volume.
 if [ -d extras ]; then
-  find extras -mindepth 2 -type d -print | sort | while IFS= read -r d; do
+  find extras -mindepth 1 -type d -print | sort | while IFS= read -r d; do
     rel=${d#extras/}
     dst="::/Windows/System32/$rel"
     mmd -i "$ESP" "$dst" 2>/dev/null || true
