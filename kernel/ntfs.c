@@ -545,7 +545,6 @@ static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove
     }
     /* The whole operation is protected by the on-disk dirty flag. Reuse the old
        blocks in-place so a full index allocation can still be rebuilt. */
-    for(uint32_t i=0;i<ntfs_ix_old_count;i++)ntfs_ix_new_bitmap[ntfs_ix_old_slots[i]>>3]&=(uint8_t)~(1u<<(ntfs_ix_old_slots[i]&7));
     uint32_t required_blocks=ix_required_blocks(ntfs_ix_count,bs),current_slots=(uint32_t)(as/bs);
     if(required_blocks>NTFS_IX_MAX_BLOCKS)return -1;
     if(required_blocks>current_slots){
@@ -553,6 +552,7 @@ static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove
         if(ix_grow_allocation(v,dir,add,bs)||read_checked_mft_reference(v,dir,ntfs_ix_rec)||ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||ix_load_upcase(v)||ix_apply_file_names(dir,child,remove))return -1;
         ix_sort_entries();root_cap=le32(ntfs_ix_rec+28)-le32(ntfs_ix_rec+24)+le32(ntfs_ix_rec+ra+4)-64;
     }
+    for(uint32_t i=0;i<ntfs_ix_old_count;i++)ntfs_ix_new_bitmap[ntfs_ix_old_slots[i]>>3]&=(uint8_t)~(1u<<(ntfs_ix_old_slots[i]&7));
     uint32_t node_count=0,at=0;
     while(at<ntfs_ix_count){uint32_t bytes=0,start=at;while(at<ntfs_ix_count&&bytes+ntfs_ix_entries[at].len<=bs-80){bytes+=ntfs_ix_entries[at].len;at++;}if((at-start<2&&at!=ntfs_ix_count)||node_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_leaf_first[node_count]=(uint16_t)start;ntfs_ix_leaf_count[node_count]=(uint16_t)(at-start);node_count++;}
     uint32_t leafpos=0;for(uint32_t i=0;i<node_count;i++){if(ntfs_ix_leaf_first[i]!=leafpos||ix_write_leaf(v,dir,bs,as,bms,ntfs_ix_leaf_first[i],ntfs_ix_leaf_count[i],&ntfs_ix_nodes_a[i]))return -1;leafpos+=ntfs_ix_leaf_count[i];}if(leafpos!=ntfs_ix_count)return -1;
