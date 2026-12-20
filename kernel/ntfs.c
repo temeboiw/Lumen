@@ -155,6 +155,20 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64
     }
     return -1;
 }
+int NtfsReadDirectory(const char*path,int index,dirent_t*out){
+    if(!path||!out||index<0)return -1;
+    for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if(volumes[vi].valid&&volumes[vi].root_valid){ntfs_volume_t*v=&volumes[vi];uint64_t ref;if(ntfs_find_path(v,path,&ref))continue;uint8_t rec[65536];if(ref==5){if(read_mft_record(v,5,rec))return -1;}else if(read_mft_reference(v,ref,rec))return -1;if(!(le16(rec+22)&2))return -1;
+        uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;uint32_t p=first;
+        while(p+24<=used){uint32_t type=le32(rec+p);if(type==0xFFFFFFFFu)break;uint32_t al=le32(rec+p+4);if(al<24||p+al>used)return -1;
+            if(type==0x90&&rec[p+8]==0){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo||vl<32)return -1;uint8_t*root=rec+p+vo;uint32_t eo=le32(root+16),il=le32(root+20);if(eo>vl-16||il>vl-16||il<eo)return -1;uint32_t q=16+eo,end=16+il;int found=0;
+                while(q+16<=end){uint64_t childref=le64(root+q);uint16_t el=le16(root+q+8),kl=le16(root+q+10),fl=le16(root+q+12);if(el<16||q+el>end||kl>el-16)return -1;
+                    if(kl>=66){const uint8_t*k=root+q+16;uint8_t chars=k[64],ns=k[65];if(ns!=2&&(uint32_t)66+(uint32_t)chars*2<=kl&&chars>0){if(found++==index){uint64_t child=childref&0x0000FFFFFFFFFFFFULL;uint8_t childrec[65536];if(read_mft_reference(v,childref,childrec))return -1;uint32_t flags=le32(k+56);int isdir=(flags&0x10000000u)||((le16(childrec+22)&2)!=0);memset(out,0,sizeof(*out));uint32_t copy=chars;if(copy>47)copy=47;for(uint32_t z=0;z<copy;z++){uint16_t wc=le16(k+66+z*2);out->name[z]=(wc<128)?(char)wc:'?';}out->size=isdir?0:le64(k+48);out->type=isdir?2u:1u;return 0;}}}
+                    if(fl&2)break;q+=el;
+                }return -1;
+            }p+=al;
+        }return -1;
+    }return -1;
+}
 int NtfsGetFileInfo(const char*path,uint64_t*size,int*is_directory){
     if(!path||!size||!is_directory)return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){uint64_t ref;if(ntfs_find_path(&volumes[i],path,&ref))continue;uint8_t rec[65536];int root=(ref==5);if(root?read_mft_record(&volumes[i],5,rec):read_mft_reference(&volumes[i],ref,rec))return -1;
