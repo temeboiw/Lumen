@@ -16,7 +16,7 @@ command -v "$QEMU" >/dev/null 2>&1 || { echo "run: $QEMU not found" >&2; exit 1;
 [ -s "$DISK" ] || { echo "run: GPT disk image not found: $DISK (run sh build.sh first)" >&2; exit 1; }
 [ -n "$OVMF" ] && [ -f "$OVMF" ] || { echo "run: set OVMF=/path/to/OVMF_CODE.fd" >&2; exit 1; }
 
- echo "Lumen GPT disk: $DISK"
+echo "Lumen GPT disk: $DISK"
 echo "UEFI firmware: $OVMF"
 echo "Lumen serial console: type commands here (COM1 / stdio)"
 echo "VNC remains available at 127.0.0.1:5901"
