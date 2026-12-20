@@ -295,8 +295,9 @@ static int ix_load(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t*root_attr,u
     }
     if(!*root_attr)return -1;
     int has_children=(le32(rec+*root_value+28)&1u)!=0;
-    long long an=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,0,0,alloc_size);
-    long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,0,0,bitmap_size);
+    uint8_t size_probe=0;
+    long long an=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,&size_probe,0,alloc_size);
+    long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,&size_probe,0,bitmap_size);
     if(an<0&&bn<0)return has_children?-1:0;
     if(an<0||bn<0||!*alloc_size||!*bitmap_size||*bitmap_size>sizeof(ntfs_ix_bitmap)||*alloc_size%*block_size||*block_size<v->cluster_size||*block_size%v->cluster_size)return -1;
     if(ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,ntfs_ix_bitmap,*bitmap_size,bitmap_size)!=(long long)*bitmap_size)return -1;
