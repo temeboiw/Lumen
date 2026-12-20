@@ -246,8 +246,14 @@ static int ix_name_compare(const uint8_t*a,const uint8_t*b){
 }
 static int ix_entry_compare(const ntfs_ix_entry_t*a,const ntfs_ix_entry_t*b){return ix_name_compare(a->bytes+16,b->bytes+16);}
 static int ix_same_filename(const uint8_t*a,const uint8_t*b){if(a[64]!=b[64])return 0;for(uint32_t i=0;i<a[64];i++)if(ntfs_ix_upcase[le16(a+66+i*2)]!=ntfs_ix_upcase[le16(b+66+i*2)])return 0;return 1;}
+static void ix_swap_entries(uint32_t a,uint32_t b){if(a==b)return;ntfs_ix_entry_t t=ntfs_ix_entries[a];ntfs_ix_entries[a]=ntfs_ix_entries[b];ntfs_ix_entries[b]=t;}
+static void ix_sift_entries(uint32_t root,uint32_t end){
+    for(;;){uint32_t child=root*2+1;if(child>end)return;if(child+1<=end&&ix_entry_compare(&ntfs_ix_entries[child],&ntfs_ix_entries[child+1])<0)child++;if(ix_entry_compare(&ntfs_ix_entries[root],&ntfs_ix_entries[child])>=0)return;ix_swap_entries(root,child);root=child;}
+}
 static void ix_sort_entries(void){
-    for(uint32_t i=1;i<ntfs_ix_count;i++){ntfs_ix_entry_t x=ntfs_ix_entries[i];uint32_t j=i;while(j&&ix_entry_compare(&ntfs_ix_entries[j-1],&x)>0){ntfs_ix_entries[j]=ntfs_ix_entries[j-1];j--;}ntfs_ix_entries[j]=x;}
+    if(ntfs_ix_count<2)return;
+    for(uint32_t start=(ntfs_ix_count-2)/2+1;start>0;){start--;ix_sift_entries(start,ntfs_ix_count-1);}
+    for(uint32_t end=ntfs_ix_count-1;end>0;end--){ix_swap_entries(0,end);ix_sift_entries(0,end-1);}
 }
 static int ix_add_raw(const uint8_t*e,uint16_t el,uint16_t kl){
     if(ntfs_ix_count>=NTFS_IX_MAX_ENTRIES||kl<66||kl>NTFS_IX_KEY_MAX||el<16+kl)return -1;
@@ -369,7 +375,7 @@ static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t att
 
 
 
-#define NTFS_IX_INITIAL_BLOCKS 64
+#define NTFS_IX_INITIAL_BLOCKS 128
 #define NTFS_IX_FALLBACK_BLOCKS 8
 static int ix_create_initial_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t block_size){
     if(!v||(v->dirty&&!v->write_transaction)||block_size!=v->cluster_size||block_size<512)return -1;
