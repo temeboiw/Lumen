@@ -375,16 +375,16 @@ static int ix_create_initial_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t bl
         int used=ntfs_cluster_allocated(v,c);if(used<0)return -1;if(used)continue;
         if(ntfs_bitmap_update(v,c,1))return -1;clusters[got++]=c;
     }
-    if(got!=NTFS_IX_INITIAL_BLOCKS)return -1;
+    if(got!=NTFS_IX_INITIAL_BLOCKS){for(uint32_t i=0;i<got;i++)ntfs_bitmap_update(v,clusters[i],0);return -1;}
     uint8_t mp[256];uint32_t ml=0;int64_t previous=0;
     for(uint32_t i=0;i<got;){
         uint32_t run=1;while(i+run<got&&clusters[i+run]==clusters[i]+run)run++;
         if(clusters[i]>INT64_MAX)return -1;
-        int64_t delta=(int64_t)clusters[i]-previous;mp[ml++]=0x11;mp[ml++]=(uint8_t)run;for(uint32_t b=0;b<8;b++)mp[ml++]=(uint8_t)((uint64_t)delta>>(8*b));previous=(int64_t)clusters[i+run-1];i+=run;
+        int64_t delta=(int64_t)clusters[i]-previous;mp[ml++]=0x11;mp[ml++]=(uint8_t)run;for(uint32_t b=0;b<8;b++)mp[ml++]=(uint8_t)((uint64_t)delta>>(8*b));previous=(int64_t)clusters[i];i+=run;
     }
     mp[ml++]=0;
     uint8_t alloc[512],bitmap[64];memset(alloc,0,sizeof alloc);memset(bitmap,0,sizeof bitmap);
-    uint32_t alen=ix_align8(72+ml);if(alen>sizeof alloc)return -1;
+    uint32_t alen=ix_align8(72+ml);if(alen>sizeof alloc){for(uint32_t i=0;i<got;i++)ntfs_bitmap_update(v,clusters[i],0);return -1;}
     ix_put32(alloc,0xA0);ix_put32(alloc+4,alen);alloc[8]=1;alloc[9]=4;ix_put16(alloc+10,64);ix_put64(alloc+16,0);ix_put64(alloc+24,got-1);ix_put16(alloc+32,72);
     ix_put64(alloc+40,(uint64_t)got*v->cluster_size);ix_put64(alloc+48,(uint64_t)got*block_size);ix_put64(alloc+56,(uint64_t)got*block_size);
     ix_put16(alloc+64,'
@@ -629,11 +629,15 @@ static int ntfs_bitmap_update(ntfs_volume_t*v,uint64_t cluster,int allocated){
     if(allocated)value|=mask;else value&=(uint8_t)~mask;
     return ntfs_write_record_data(v,v->bitmap_reference,byte,&value,1)==1?0:-1;
 }
+static int ntfs_runlist_contains_lcn(const uint8_t*r,uint16_t n,uint64_t wanted){
+    uint16_t p=0;int64_t lcn=0;
+    while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return 0;uint64_t len=0,raw=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;if(!len)return 0;if(b){for(uint8_t i=0;i<b;i++)raw|=(uint64_t)r[p+i]<<(8*i);if(b<8&&(r[p+b-1]&0x80))raw|=(~0ULL)<<(8*b);int64_t d=(int64_t)raw;if((d>0&&lcn>INT64_MAX-d)||(d<0&&lcn<INT64_MIN-d))return 0;lcn+=d;if(lcn>=0&&wanted>=(uint64_t)lcn&&wanted-(uint64_t)lcn<len)return 1;}p+=b;
+    }return 0;
+}
 static int ntfs_cluster_is_metadata(ntfs_volume_t*v,uint64_t cluster){
-    uint64_t mft=0,mirror=0;if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,0,&mft)==0&&cluster==mft)return 1;
-    if(cluster==v->mftmirr_lcn)return 1;
-    for(uint64_t vc=0;vc<2;vc++){uint64_t l=0;if(run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,vc,&l)==0&&cluster==l)return 1;}
-    return 0;
+    if(ntfs_runlist_contains_lcn(v->mft_runs,v->mft_runs_len,cluster)||ntfs_runlist_contains_lcn(v->bitmap_runs,v->bitmap_runs_len,cluster))return 1;
+    uint64_t mirror_clusters=((uint64_t)4*v->record_size+v->cluster_size-1)/v->cluster_size;
+    return cluster>=v->mftmirr_lcn&&cluster-v->mftmirr_lcn<mirror_clusters;
 }
 static long long ntfs_allocate_cluster(ntfs_volume_t*v){
     if(!v||v->dirty||!v->bitmap_runs_len)return -1;ntfs_volume_lock(v);
@@ -974,8 +978,10 @@ int NtfsInitializeVolumes(void){
     return total;
 }
 );ix_put16(bitmap+26,'I');ix_put16(bitmap+28,'3');ix_put16(bitmap+30,'0');bitmap[32]=0;
-    uint32_t used=le32(ntfs_ix_rec+24),allocated=le32(ntfs_ix_rec+28);if(used<4||used>allocated)return -1;
-    uint32_t insert=used-4,extra=alen+40;if(extra>allocated-used)return -1;
+    uint32_t used=le32(ntfs_ix_rec+24),allocated=le32(ntfs_ix_rec+28);if(used<4||used>allocated){for(uint32_t i=0;i<got;i++)ntfs_bitmap_update(v,clusters[i],0);return -1;}
+    uint16_t next_id=0;for(uint32_t p=le32(ntfs_ix_rec+20);p+8<=used;){uint32_t t=le32(ntfs_ix_rec+p),l=le32(ntfs_ix_rec+p+4);if(t==0xFFFFFFFFu)break;if(l<24||p+l>used)return -1;uint16_t id=le16(ntfs_ix_rec+p+14);if(id>=next_id){if(id==0xFFFFu)return -1;next_id=id+1;}p+=l;}
+    ix_put16(alloc+14,next_id);ix_put16(bitmap+14,(uint16_t)(next_id+1));
+    uint32_t insert=used-4,extra=alen+40;if(extra>allocated-used){for(uint32_t i=0;i<got;i++)ntfs_bitmap_update(v,clusters[i],0);return -1;}
     memmove(ntfs_ix_rec+insert+extra,ntfs_ix_rec+insert,used-insert);memcpy(ntfs_ix_rec+insert,alloc,alen);memcpy(ntfs_ix_rec+insert+alen,bitmap,40);ix_put32(ntfs_ix_rec+24,used+extra);
     return ntfs_write_mft_record(v,dir&0x0000FFFFFFFFFFFFULL,ntfs_ix_rec);
 }
