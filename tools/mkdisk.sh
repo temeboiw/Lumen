@@ -57,8 +57,9 @@ for f in extras/*; do
   [ -f "$f" ] || continue
   mc "$f" "$S/"
 done
-# Preserve extras recursively. Create each destination directory explicitly and
-# fail immediately if mtools cannot create it; never hide a missing directory.
+# Preserve extras recursively on the EFI filesystem. Copy each file to its
+# exact destination path so mtools never has to infer whether the target is a
+# directory or a filename.
 if [ -d extras ]; then
   find extras -mindepth 1 -type d -print | sort | while IFS= read -r d; do
     rel=${d#extras/}
@@ -67,10 +68,17 @@ if [ -d extras ]; then
   done
   find extras -mindepth 2 -type f -print | sort | while IFS= read -r f; do
     rel=${f#extras/}
-    dir=${rel%/*}
-    dst="::/Windows/System32/$dir"
+    dst="::/Windows/System32/$rel"
     mc "$f" "$dst"
   done
+  if [ -d extras/NVI2 ]; then
+    mdir -i "$ESP" ::/Windows/System32/NVI2 >/dev/null || die "NVI2 directory was not staged on the EFI partition"
+    for f in extras/NVI2/*; do
+      [ -f "$f" ] || continue
+      name=$(basename "$f")
+      mdir -i "$ESP" "::/Windows/System32/NVI2/$name" >/dev/null || die "NVI2 file missing from EFI image: $name"
+    done
+  fi
 fi
 
 # Create GPT metadata, then write the two formatted filesystems at their offsets.
