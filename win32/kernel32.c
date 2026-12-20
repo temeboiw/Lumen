@@ -407,7 +407,12 @@ EXPORT LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD protect) 
     if (!p) g_last_error = ERROR_NOT_ENOUGH_MEMORY;
     return p;
 }
-EXPORT BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) { (void)addr; (void)size; (void)type; return 1; }
+EXPORT BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
+    if (!addr || !size || type != 0x4000u || ((uintptr_t)addr & 4095u)) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    long long r = sc(SYS_VM_FREE, (uintptr_t)addr, size, 0);
+    if (r != 0) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    return 1;
+}
 EXPORT BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD prot, DWORD *old) {
     (void)addr; (void)size;
     if (prot & 0xF0) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }    /* PAGE_EXECUTE_*: the kernel cannot change page flags yet */
