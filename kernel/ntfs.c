@@ -129,9 +129,8 @@ static int ntfs_load_bitmap(ntfs_volume_t*v){
             if(al<64){DbgPrint("ntfs: nonresident $Bitmap DATA header too short (%u)\n",al);return -1;}
             uint16_t ro=le16(rec+p+32);
             if(ro<64||ro>=al){DbgPrint("ntfs: $Bitmap runlist offset invalid (offset=%u attr=%u)\n",ro,al);return -1;}
-            uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;
-            if(ro+rl>=al||rl>=256){DbgPrint("ntfs: $Bitmap runlist unterminated/too large (offset=%u attr=%u)\n",ro,al);return -1;}
-            memcpy(v->bitmap_runs,rec+p+ro,rl+1);v->bitmap_runs_len=rl+1;
+            uint16_t rl=0;if(ntfs_mapping_pairs_size(rec+p+ro,al-ro,&rl)){DbgPrint("ntfs: $Bitmap runlist malformed/unterminated (offset=%u attr=%u)\\n",ro,al);return -1;}
+            memcpy(v->bitmap_runs,rec+p+ro,rl);v->bitmap_runs_len=rl;
             v->bitmap_size=le64(rec+p+48);
             uint64_t clusters=v->total_sectors/(v->cluster_size/v->sector_size);
             if(!v->bitmap_size||clusters>UINT64_MAX-7||v->bitmap_size<(clusters+7)/8){DbgPrint("ntfs: $Bitmap stream size invalid (size=%llu required=%llu clusters=%llu)\n",(unsigned long long)v->bitmap_size,(unsigned long long)((clusters+7)/8),(unsigned long long)clusters);return -1;}
