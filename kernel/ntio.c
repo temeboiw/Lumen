@@ -235,13 +235,26 @@ static uint32_t copy_name(proc_t *p,const NT_IO_REQUEST *r,char name[256]) {
     if (!r->object_name||!r->name_length||(r->name_length&1u)||r->name_length>510u||
         r->name_maximum_length<r->name_length||
         !vmm_user_ok(p->cr3,r->object_name,r->name_length,0)) return ST_INVALID_PARAMETER;
-    uint32_t chars=r->name_length/2;
+    uint32_t chars=r->name_length/2,out=0;
     for (uint32_t i=0;i<chars;i++) {
-        uint16_t c; memcpy(&c,(const void *)(uintptr_t)(r->object_name+i*2),2);
-        if (!c||c>0x7Fu) return ST_NAME_INVALID;
-        name[i]=(char)c;
+        uint16_t w; memcpy(&w,(const void *)(uintptr_t)(r->object_name+i*2),2);
+        uint32_t cp=w;
+        if (w>=0xD800u&&w<=0xDBFFu) {
+            if (++i>=chars) return ST_NAME_INVALID;
+            uint16_t lo; memcpy(&lo,(const void *)(uintptr_t)(r->object_name+i*2),2);
+            if (lo<0xDC00u||lo>0xDFFFu) return ST_NAME_INVALID;
+            cp=0x10000u+(((uint32_t)w-0xD800u)<<10)+(lo-0xDC00u);
+        } else if (w>=0xDC00u&&w<=0xDFFFu) return ST_NAME_INVALID;
+        if (!cp) return ST_NAME_INVALID;
+        char enc[4]; uint32_t n;
+        if (cp<0x80u) { enc[0]=(char)cp; n=1; }
+        else if (cp<0x800u) { enc[0]=(char)(0xC0u|(cp>>6)); enc[1]=(char)(0x80u|(cp&0x3Fu)); n=2; }
+        else if (cp<0x10000u) { enc[0]=(char)(0xE0u|(cp>>12)); enc[1]=(char)(0x80u|((cp>>6)&0x3Fu)); enc[2]=(char)(0x80u|(cp&0x3Fu)); n=3; }
+        else { enc[0]=(char)(0xF0u|(cp>>18)); enc[1]=(char)(0x80u|((cp>>12)&0x3Fu)); enc[2]=(char)(0x80u|((cp>>6)&0x3Fu)); enc[3]=(char)(0x80u|(cp&0x3Fu)); n=4; }
+        if (out+n>=256u) return ST_NAME_INVALID;
+        memcpy(name+out,enc,n); out+=n;
     }
-    name[chars]=0;
+    name[out]=0;
     return ST_SUCCESS;
 }
 int64_t NtIoSystemService(uint64_t user_request) {

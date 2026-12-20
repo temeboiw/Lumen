@@ -196,10 +196,66 @@ static long long ntfs_read_attr_stream(ntfs_volume_t*v,const uint8_t*rec,uint32_
         }p+=al;
     }return -1;
 }
+static int ntfs_utf8_next(const char **text,uint32_t *cp){
+    const uint8_t *s=(const uint8_t *)*text;uint32_t c=s[0],n;
+    if(c<0x80u){*cp=c;n=1;}
+    else if(c>=0xC2u&&c<=0xDFu){*cp=c&0x1Fu;n=2;}
+    else if(c>=0xE0u&&c<=0xEFu){*cp=c&0x0Fu;n=3;}
+    else if(c>=0xF0u&&c<=0xF4u){*cp=c&7u;n=4;}
+    else return -1;
+    for(uint32_t i=1;i<n;i++){if((s[i]&0xC0u)!=0x80u)return -1;*cp=(*cp<<6)|(s[i]&0x3Fu);}
+    if((n==2&&*cp<0x80u)||(n==3&&*cp<0x800u)||(n==4&&*cp<0x10000u)||*cp>0x10FFFFu||
+       (*cp>=0xD800u&&*cp<=0xDFFFu))return -1;
+    *text+=(int)n;return 0;
+}
+static uint32_t ntfs_fold_char(uint32_t c){
+    if(c>='A'&&c<='Z')return c+32u;
+    if((c>=0x00C0u&&c<=0x00D6u)||(c>=0x00D8u&&c<=0x00DEu))return c+32u;
+    if(c>=0x0391u&&c<=0x03ABu&&c!=0x03A2u)return c+32u;
+    if(c>=0x0410u&&c<=0x042Fu)return c+32u;
+    return c;
+}
 static int ntfs_index_entry_match(const uint8_t *entry,uint16_t el,uint16_t kl,const char*name,uint64_t*ref,dirent_t*out){
-    if(kl<66||kl>el-16)return 0;const uint8_t*k=entry+16;uint8_t chars=k[64],ns=k[65];if((uint32_t)66+(uint32_t)chars*2>kl||!chars||ns==2)return 0;
-    if(name){if(strlen(name)!=chars)return 0;for(uint32_t z=0;z<chars;z++){uint16_t wc=le16(k+66+z*2);char a=name[z];if(a>='A'&&a<='Z')a+=32;if(wc>='A'&&wc<='Z')wc+=32;if(wc!=(uint8_t)a)return 0;}}
-    if(ref)*ref=le64(entry);if(out){memset(out,0,sizeof(*out));uint32_t flags=le32(k+56);int isdir=(flags&0x10000000u)!=0;uint32_t copy=chars>47?47:chars;for(uint32_t z=0;z<copy;z++){uint16_t wc=le16(k+66+z*2);out->name[z]=wc<128?(char)wc:'?';}out->size=isdir?0:le64(k+48);out->type=isdir?2u:1u;}return 1;
+    if(kl<66||kl>el-16)return 0;
+    const uint8_t*k=entry+16;uint8_t chars=k[64],ns=k[65];
+    if((uint32_t)66+(uint32_t)chars*2>kl||!chars||ns==2)return 0;
+    if(name){
+        const char *p=name;uint32_t units=0;
+        while(*p){
+            uint32_t cp;if(ntfs_utf8_next(&p,&cp))return 0;
+            cp=ntfs_fold_char(cp);
+            uint16_t u0,u1;uint32_t un=1;
+            if(cp<=0xFFFFu)u0=(uint16_t)cp;
+            else{cp-=0x10000u;u0=(uint16_t)(0xD800u+(cp>>10));u1=(uint16_t)(0xDC00u+(cp&0x3FFu));un=2;}
+            if(units+un>chars)return 0;
+            uint16_t d0=le16(k+66+units*2);
+            if(ntfs_fold_char(d0)!=u0)return 0;
+            if(un==2&&le16(k+66+(units+1)*2)!=u1)return 0;
+            units+=un;
+        }
+        if(units!=chars)return 0;
+    }
+    if(ref)*ref=le64(entry);
+    if(out){
+        memset(out,0,sizeof(*out));uint32_t flags=le32(k+56);int isdir=(flags&0x10000000u)!=0;
+        uint32_t at=0;
+        for(uint32_t z=0;z<chars;z++){
+            uint32_t cp=le16(k+66+z*2);
+            if(cp>=0xD800u&&cp<=0xDBFFu&&z+1<chars){
+                uint32_t lo=le16(k+66+(z+1)*2);
+                if(lo>=0xDC00u&&lo<=0xDFFFu){cp=0x10000u+((cp-0xD800u)<<10)+(lo-0xDC00u);z++;}
+            }
+            char enc[4];uint32_t n;
+            if(cp<0x80u){enc[0]=(char)cp;n=1;}
+            else if(cp<0x800u){enc[0]=(char)(0xC0u|(cp>>6));enc[1]=(char)(0x80u|(cp&0x3Fu));n=2;}
+            else if(cp<0x10000u){enc[0]=(char)(0xE0u|(cp>>12));enc[1]=(char)(0x80u|((cp>>6)&0x3Fu));enc[2]=(char)(0x80u|(cp&0x3Fu));n=3;}
+            else{enc[0]=(char)(0xF0u|(cp>>18));enc[1]=(char)(0x80u|((cp>>12)&0x3Fu));enc[2]=(char)(0x80u|((cp>>6)&0x3Fu));enc[3]=(char)(0x80u|(cp&0x3Fu));n=4;}
+            if(at+n>=sizeof out->name)break;
+            memcpy(out->name+at,enc,n);at+=n;
+        }
+        out->size=isdir?0:le64(k+48);out->type=isdir?2u:1u;
+    }
+    return 1;
 }
 static int ntfs_find_path(ntfs_volume_t*v,const char*path,uint64_t*out);
 #define NTFS_DIR_CACHE_MAX 4096u
