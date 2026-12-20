@@ -1,5 +1,5 @@
 #!/bin/sh
-# LUMEN OS (NT-style) build script. Needs: clang, lld (lld-link), xorriso, mtools.
+# LUMEN OS (NT-style) build script. Needs: clang, lld (lld-link), mtools, dosfstools, ntfs-3g, gdisk.
 # Works in proot / proot-distro / Termux: userspace tools only, no root, no mounts, no loop devices.
 set -e
 cd "$(dirname "$0")"
