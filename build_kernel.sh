@@ -26,7 +26,7 @@ $LLD_LINK /dll /noentry /subsystem:native $LF /def:bootvid/bootvid.def /out:$B/b
 # ntoskrnl.exe (wow64.c provides the width-correct PE32 inspection boundary)
 OBJS=""
 for f in lib arch mem input proc syscall ramfs ntfs pool pci blk dxgkrnl wow64 ldr kmain; do OBJS="$OBJS $B/k_$f.o"; done
-for f in lib arch mem input proc syscall ramfs pool pci blk dxgkrnl wow64 ldr kmain; do
+for f in lib arch mem input proc syscall ramfs ntfs pool pci blk dxgkrnl wow64 ldr kmain; do
 ( $CLANG $CF -c kernel/$f.c -o $B/k_$f.o ) & pjob $!
 done
 pwait
