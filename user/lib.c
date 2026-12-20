@@ -96,6 +96,7 @@ int sys_unlink(const char *p) { return (int)lumen_syscall(SYS_UNLINK, (long long
 int sys_mkdir(const char *p) { return (int)lumen_syscall(SYS_MKDIR, (long long)p, 0, 0); }
 int sys_readdir(const char *p, int i, dirent_t *d) { return (int)lumen_syscall(SYS_READDIR, (long long)p, i, (long long)d); }
 int sys_stat(const char *p, dirent_t *d) { return (int)lumen_syscall(SYS_STAT, (long long)p, (long long)d, 0); }
+int sys_ntfs_index_test(void) { return (int)lumen_syscall(SYS_NTFS_INDEX_TEST, 0, 0, 0); }
 int mouse_get(mouse_t *m) { return (int)lumen_syscall(SYS_MOUSE, (long long)m, 0, 0); }
 void *sbrk(long long n) { long long r = lumen_syscall(SYS_SBRK, n, 0, 0); return r == -1 ? (void *)-1 : (void *)r; }
 
