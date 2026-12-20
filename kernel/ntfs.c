@@ -153,10 +153,10 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t index,uint64_t o
     }
     return -1;
 }
-int NtfsReadFile(const char*path,uint64_t offset,void*buffer,uint64_t length){
+long long NtfsReadFile(const char*path,uint64_t offset,void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){
-        uint64_t index;if(!ntfs_find_path(&volumes[i],path,&index))return (int)ntfs_read_record_data(&volumes[i],index,offset,buffer,length);
+        uint64_t index;if(!ntfs_find_path(&volumes[i],path,&index))return ntfs_read_record_data(&volumes[i],index,offset,buffer,length);
     }
     return -1;
 }
