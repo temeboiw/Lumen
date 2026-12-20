@@ -38,7 +38,9 @@ void pmm_init(const BootInfo *bi) {
     for (uint64_t i = 0; i < bi->mem_count; i++) {
         uint64_t end;
         if (m[i].type != MEM_USABLE || !range_end(m[i].base, m[i].length, &end)) continue;
-        uint64_t start = m[i].base < 0x100000 ? 0x100000 : ((m[i].base + PAGE_MASK) & ~PAGE_MASK);
+        uint64_t start = m[i].base < 0x100000 ? 0x100000 : m[i].base;
+        if (start > UINT64_MAX - PAGE_MASK) continue;
+        start = (start + PAGE_MASK) & ~PAGE_MASK;
         if (end > start && end - start >= both_pages * PAGE_SIZE) { bphys = start; break; }
     }
     if (!bphys) kpanic("PMM: no memory for allocation bitmaps");
@@ -139,7 +141,7 @@ int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags) {
         !canonical(va) || (pa & ~PHYS_MASK)) return -1;
     const uint64_t allowed = PTE_W | PTE_U | PTE_PWT | PTE_PCD | PTE_NX | PTE_NOFREE | PTE_PAT;
     if (flags & ~allowed) return -1;
-    uint64_t *tables[4], entries[3], created[3] = {0, 0, 0};
+    uint64_t *tables[4], created[3] = {0, 0, 0};
     uint32_t idx[4] = { (uint32_t)((va >> 39) & 511), (uint32_t)((va >> 30) & 511), (uint32_t)((va >> 21) & 511), (uint32_t)((va >> 12) & 511) };
     tables[0] = (uint64_t *)P2V(pml4);
     for (int l = 0; l < 3; l++) {
@@ -159,7 +161,6 @@ int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags) {
             if (flags & PTE_W) tables[l][idx[l]] |= PTE_W;
             e = tables[l][idx[l]];
         }
-        entries[l] = e;
         tables[l + 1] = (uint64_t *)P2V(PTE_ADDR(e));
     }
     if (tables[3] == 0 || (tables[3][idx[3]] & PTE_P)) goto fail;
