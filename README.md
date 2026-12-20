@@ -136,7 +136,7 @@ The kernel starts `smss.exe` as its initial user-mode system process. The source
 
 The current filesystem is a **writable RAM filesystem**, populated during boot with files preloaded by the UEFI boot manager. It presents a Windows-style directory layout, including paths under `C:\Windows\System32`.
 
-Because this filesystem is RAM-backed, changes are not persistent across a reboot. A persistent disk filesystem is not yet documented as implemented.
+The disk image now includes a formatted NTFS data partition, but the kernel does not yet have block-device I/O or an NTFS VFS driver to mount and write it. The active VFS is still RAM-backed, so file changes do not persist across reboot.
 
 ### User-mode environment
 
@@ -163,8 +163,10 @@ The build scripts expect these tools to be available:
 - Clang with the x86-64 Windows target support.
 - LLVM `lld-link`.
 - Python 3.
-- `xorriso`.
-- `mtools` (including `mformat`, `mmd`, and `mcopy`).
+- `dosfstools` (`mkfs.fat`) for FAT32 formatting.
+- `ntfs-3g` (`mkntfs`) for NTFS formatting.
+- `gdisk` (`sgdisk`) for GPT partition tables.
+- `mtools` (including `mmd` and `mcopy`).
 
 The exact package names and installation commands depend on the Linux distribution.
 
@@ -208,7 +210,7 @@ The launcher connects the guest's COM1 serial port to the current terminal with 
 The launcher looks for a system OVMF image and then the repository's `OVMF.fd`. Override paths or VM sizing when needed:
 
 ```sh
-OVMF=/path/to/OVMF_CODE.fd LUMEN_ISO=./lumen.iso LUMEN_MEMORY=2048 LUMEN_CPUS=4 sh tools/run-termux.sh
+OVMF=/path/to/OVMF_CODE.fd LUMEN_DISK=./lumendisk.img LUMEN_MEMORY=2048 LUMEN_CPUS=4 sh tools/run-termux.sh
 ```
 
 QEMU and OVMF must be installed in the environment where the script runs.
