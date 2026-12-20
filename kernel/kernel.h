@@ -184,6 +184,7 @@ void vfs_init_boot(const BootInfo *bi);
 int NtfsInitializeVolumes(void);
 long long NtfsReadFile(const char *path, uint64_t offset, void *buffer, uint64_t length);
 int NtfsGetFileInfo(const char *path, uint64_t *size, int *is_directory);
+int NtfsReadDirectory(const char *path, int index, dirent_t *out);
 int  vfs_open(proc_t *p, const char *path, int flags);
 long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n);
 long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n);
