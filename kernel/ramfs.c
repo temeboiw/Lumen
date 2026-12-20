@@ -154,7 +154,12 @@ int vfs_open(proc_t *p, const char *path, int flags) {
         if (nodes[n].type == 2) return -1;
         if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
     } else {
-        if (!((flags & O_CREATE) && (flags & O_WRITE))) { uint64_t size; int dir; if (!(flags & (O_READ|O_WRITE)) || NtfsGetFileInfo(np, &size, &dir) || dir) return -1; memset(f, 0, sizeof *f); f->kind = 2; f->size = size; f->flags = flags; f->pos = (flags & O_APPEND) ? size : 0; memcpy(f->path, np, strlen(np) + 1); return fd; }
+        uint64_t disk_size = 0; int disk_dir = 0;
+        if (!NtfsGetFileInfo(np, &disk_size, &disk_dir)) {
+            if (disk_dir || (flags & O_TRUNC) || !(flags & (O_READ|O_WRITE))) return -1;
+            memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
+        }
+        if (!((flags & O_CREATE) && (flags & O_WRITE))) return -1;
         n = new_node(np, 1);
         if (n < 0) return -1;
     }
