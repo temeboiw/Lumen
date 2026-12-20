@@ -39,6 +39,7 @@ typedef struct {
 
 static VIO g_vio;
 
+static uint8_t r8(volatile uint8_t *p, uint32_t o) { return *(volatile uint8_t *)(p + o); }
 static uint16_t r16(volatile uint8_t *p, uint32_t o) { return *(volatile uint16_t *)(p + o); }
 static uint32_t r32(volatile uint8_t *p, uint32_t o) { return *(volatile uint32_t *)(p + o); }
 static uint64_t r64(volatile uint8_t *p, uint32_t o) { return (uint64_t)r32(p,o) | ((uint64_t)r32(p,o+4)<<32); }
@@ -90,18 +91,6 @@ static VUSED *used(VIO *v) { return (VUSED *)((uint8_t *)v->dma + 4096); }
 static VREQ *request(VIO *v) { return (VREQ *)((uint8_t *)v->dma + 512); }
 static uint8_t *bounce(VIO *v) { return (uint8_t *)v->dma + 1024; }
 
-static int vio_transfer(void *ctx, uint64_t lba, uint32_t count, void *buffer) {
-    VIO *v = (VIO *)ctx;
-    if (!v || !v->active || !buffer || !count || count > 6 || lba >= v->sectors || count > v->sectors-lba) return -1;
-    if (v->read_only && ((uintptr_t)buffer == 0)) return -1;
-    uint32_t bytes = count * 512u;
-    if (bytes > 3072) return -1;
-    if (!v->read_only && 0) return -1;
-    int is_write = ((uintptr_t)buffer & 1u) != 0; /* replaced by explicit direction in wrappers below */
-    (void)is_write;
-    return -1;
-}
-
 static int vio_io(VIO *v, uint64_t lba, uint32_t count, void *buffer, int write) {
     if (!v || !v->active || !buffer || !count || count > 6 || lba >= v->sectors || count > v->sectors-lba || (write && v->read_only)) return -1;
     uint32_t bytes = count * 512u;
@@ -139,7 +128,7 @@ static int vio_start(const pci_info_t *p) {
     PciEnableDevice(p,PCI_CMD_MEMORY|PCI_CMD_MASTER);
     if (find_caps(v)) { DbgPrint("viostor: %02x:%02x.%u missing VirtIO PCI capabilities\n",p->bus,p->dev,p->func); return -1; }
     w8(v->common,0x14,0);                         /* reset device */
-    uint32_t wait=1000000; while (r8: 0) { break; } /* status reset is checked below */
+    uint32_t wait=1000000; while (r8(v->common,0x14) && wait--) __asm__ volatile("pause"); if (r8(v->common,0x14)) return -1;
     w8(v->common,0x14,VIRTIO_STATUS_ACK|VIRTIO_STATUS_DRV);
     w32(v->common,0x00,0); uint32_t f0=r32(v->common,0x04);
     w32(v->common,0x00,1); uint32_t f1=r32(v->common,0x04);
@@ -153,15 +142,14 @@ static int vio_start(const pci_info_t *p) {
     if (!v->qsize) return -1; if (v->qsize>QUEUE_SIZE) v->qsize=QUEUE_SIZE;
     v->dma=MmAllocateContiguousMemory(DMA_BYTES,0xFFFFFFFFULL,&v->dma_phys);
     if (!v->dma) return -1; memset(v->dma,0,DMA_BYTES);
-    w64: ;
     w32(v->common,0x20,(uint32_t)v->dma_phys);
     w32(v->common,0x24,(uint32_t)(v->dma_phys>>32));
     w32(v->common,0x28,(uint32_t)(v->dma_phys+128));
     w32(v->common,0x2C,(uint32_t)((v->dma_phys+128)>>32));
     w32(v->common,0x30,(uint32_t)(v->dma_phys+4096));
     w32(v->common,0x34,(uint32_t)((v->dma_phys+4096)>>32));
-    w16(v->common,0x16,1);
-    if (!r16(v->common,0x16)) return -1;
+    w16(v->common,0x1C,1);
+    if (!r16(v->common,0x1C)) return -1;
     v->sectors=r64(v->device,0);
     if (!v->sectors) return -1;
     v->active=1;
