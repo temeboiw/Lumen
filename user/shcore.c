@@ -53,7 +53,7 @@ static void abspath(const char *arg, char *out) {
     }
     clean[n]=0;
     if(clean[0]=='/'||clean[0]=='\\')snprintf(tmp,sizeof tmp,"%s",clean);
-    else if(clean[1]==':')snprintf(tmp,sizeof tmp,"%s",clean);
+    else if(n>=2&&clean[1]==':')snprintf(tmp,sizeof tmp,"%s",clean);
     else snprintf(tmp,sizeof tmp,"%s/%s",cwd,clean);
     if(path_norm(tmp,out))snprintf(out,96,"/");
 }
