@@ -298,12 +298,16 @@ static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,co
 static int ntfs_directory_cache_load(ntfs_volume_t*v,const char*path){
     if(ntfs_dir_cache_valid&&!strcmp(ntfs_dir_cache_path,path))return 0;
     ntfs_dir_cache_valid=0;ntfs_dir_cache_count=0;
+    DbgPrint("ntfs: readdir cache begin %s\\n",path);
     uint64_t ref=0;
-    if(ntfs_find_path(v,path,&ref))return -1;
+    if(ntfs_find_path(v,path,&ref)){DbgPrint("ntfs: readdir path lookup failed %s\\n",path);return -1;}
+    DbgPrint("ntfs: readdir path resolved ref=%llu\\n",(unsigned long long)ref);
     static uint8_t rec[65536];
-    if(ref==5?read_mft_record(v,5,rec):read_checked_mft_reference(v,ref,rec))return -1;
-    if(!(le16(rec+22)&2u))return -1;
+    if(ref==5?read_mft_record(v,5,rec):read_checked_mft_reference(v,ref,rec)){DbgPrint("ntfs: readdir MFT read failed\\n");return -1;}
+    if(!(le16(rec+22)&2u)){DbgPrint("ntfs: readdir target is not directory\\n");return -1;}
+    DbgPrint("ntfs: readdir collecting index\\n");
     int n=ntfs_index_entries(v,rec,le32(rec+24),0,-2,0,0);
+    DbgPrint("ntfs: readdir index collection returned %d\\n",n);
     if(n<0||n>NTFS_DIR_CACHE_MAX){ntfs_dir_cache_count=0;return -1;}
     size_t len=strlen(path);if(len>=sizeof ntfs_dir_cache_path)return -1;
     memcpy(ntfs_dir_cache_path,path,len+1);ntfs_dir_cache_count=(uint32_t)n;ntfs_dir_cache_valid=1;
