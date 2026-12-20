@@ -19,6 +19,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld mtools dosfstools ntfs-3g gdisk python3
+      - name: Run host regression tests
+        run: sh tests/run.sh
       - name: Build kernel, Windows compatibility layers, and GPT disk
         run: bash ./build.sh
       - name: Verify generated GPT disk
