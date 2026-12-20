@@ -68,11 +68,8 @@ check_toolchain() {
     LUMEN_TOOLCHAIN_OK=1; export LUMEN_TOOLCHAIN_OK
 }
 
-check_iso_tools() {
-    if [ -z "$XORRISO" ]; then XORRISO=$(command -v xorriso || true); fi
-    [ -n "$XORRISO" ] || die "xorriso not found. Install it with:  $(pkg_hint)"
-    for t in mformat mmd mcopy; do
-        command -v $t >/dev/null 2>&1 || die "$t (package mtools) not found. Install it with:  $(pkg_hint)"
+check_disk_tools() {
+    for t in mmd mcopy mkfs.fat mkntfs sgdisk; do
+        command -v "$t" >/dev/null 2>&1 || die "$t not found. Install disk-image tools with:  $(pkg_hint)"
     done
-    export XORRISO
 }
