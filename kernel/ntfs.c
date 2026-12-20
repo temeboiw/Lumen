@@ -201,22 +201,114 @@ static int ntfs_index_entry_match(const uint8_t *entry,uint16_t el,uint16_t kl,c
     if(name){if(strlen(name)!=chars)return 0;for(uint32_t z=0;z<chars;z++){uint16_t wc=le16(k+66+z*2);char a=name[z];if(a>='A'&&a<='Z')a+=32;if(wc>='A'&&wc<='Z')wc+=32;if(wc!=(uint8_t)a)return 0;}}
     if(ref)*ref=le64(entry);if(out){memset(out,0,sizeof(*out));uint32_t flags=le32(k+56);int isdir=(flags&0x10000000u)!=0;uint32_t copy=chars>47?47:chars;for(uint32_t z=0;z<copy;z++){uint16_t wc=le16(k+66+z*2);out->name[z]=wc<128?(char)wc:'?';}out->size=isdir?0:le64(k+48);out->type=isdir?2u:1u;}return 1;
 }
-static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,const char*name,int wanted, uint64_t*outref,dirent_t*outdir){
-    uint32_t first=le16(rec+20);if(first<48||used>v->record_size||first>=used)return -1;int found=0;
-    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x90&&rec[p+8]==0){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo||vl<32)return -1;const uint8_t*root=rec+p+vo;uint32_t block_size=le32(root+8),eo=le32(root+16),il=le32(root+20),flags=le32(root+28);if(eo>vl-16||il>vl-16||il<eo||block_size<512||block_size>65536||(block_size&(block_size-1)))return -1;
-            uint32_t q=16+eo,end=16+il;while(q+16<=end){uint16_t el=le16(root+q+8),kl=le16(root+q+10),fl=le16(root+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(!(fl&2)&&ntfs_index_entry_match(root+q,el,kl,name,outref,outdir)){if(name)return 0;if(found++==wanted)return 0;}if(fl&2)break;q+=el;}
-            if(!(flags&1u))return -1;
-            uint8_t bitmap[8192];uint64_t bitmap_size=0;long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,bitmap,sizeof bitmap,&bitmap_size);if(bn<0||bitmap_size>sizeof bitmap)return -1;
-            uint64_t alloc_size=0;uint8_t size_probe=0;if(ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,&size_probe,0,&alloc_size)<0||!alloc_size||alloc_size%block_size)return -1;
-            static uint8_t block[65536];uint64_t blocks=alloc_size/block_size;if(blocks>bitmap_size*8)blocks=bitmap_size*8;
-            for(uint64_t bi=0;bi<blocks;bi++){if(!(bitmap[bi>>3]&(1u<<(bi&7))))continue;uint64_t got=0;long long nr=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",bi*block_size,block,block_size,&got);if(nr!=(long long)block_size||got<block_size||memcmp(block,"INDX",4))return -1;
-                uint16_t usa=le16(block+4),uc=le16(block+6);uint32_t sectors=block_size/v->sector_size;if(!sectors||block_size%v->sector_size||uc!=sectors+1||usa<24||usa+(uint32_t)uc*2>block_size)return -1;uint16_t seq=le16(block+usa);int fix=1;for(uint32_t si=0;si<sectors;si++){uint8_t*tail=block+(si+1)*v->sector_size-2;if(le16(tail)!=seq){fix=0;break;}memcpy(tail,block+usa+2*(si+1),2);}if(!fix)return -1;
-                uint32_t be=le32(block+24),bl=le32(block+28);if(be>block_size-24||bl>block_size-24||bl<be)return -1;q=24+be;end=24+bl;while(q+16<=end){uint16_t el=le16(block+q+8),kl=le16(block+q+10),fl=le16(block+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(!(fl&2)&&ntfs_index_entry_match(block+q,el,kl,name,outref,outdir)){if(name)return 0;if(found++==wanted)return 0;}if(fl&2)break;q+=el;}
-            }return -1;
-        }p+=al;
-    }return -1;
+#define NTFS_DIR_CACHE_MAX 4096u
+static dirent_t ntfs_dir_cache[NTFS_DIR_CACHE_MAX];
+static uint32_t ntfs_dir_cache_count;
+static char ntfs_dir_cache_path[96];
+static int ntfs_dir_cache_valid;
+static volatile uint32_t ntfs_dir_cache_lock;
+
+static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,const char*name,int wanted,uint64_t*outref,dirent_t*outdir){
+    uint32_t first=le16(rec+20);
+    if(first<48||used>v->record_size||first>=used)return -1;
+    int found=0,collect=(name==0&&wanted==-2);
+    for(uint32_t p=first;p+24<=used;){
+        uint32_t t=le32(rec+p),al=le32(rec+p+4);
+        if(t==0xFFFFFFFFu)break;
+        if(al<24||p+al>used)return -1;
+        if(t==0x90&&rec[p+8]==0){
+            uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);
+            if(vo>al||vl>al-vo||vl<32)return -1;
+            const uint8_t*root=rec+p+vo;
+            uint32_t block_size=le32(root+8),eo=le32(root+16),il=le32(root+20),flags=le32(root+28);
+            if(eo>vl-16||il>vl-16||il<eo||block_size<512||block_size>65536||(block_size&(block_size-1)))return -1;
+            uint32_t q=16+eo,end=16+il;
+            while(q+16<=end){
+                uint16_t el=le16(root+q+8),kl=le16(root+q+10),fl=le16(root+q+12);
+                if(el<16||q+el>end||kl>el-16)return -1;
+                if(!(fl&2u)){
+                    if(collect){
+                        dirent_t item;
+                        if(ntfs_index_entry_match(root+q,el,kl,0,0,&item)){
+                            if(ntfs_dir_cache_count>=NTFS_DIR_CACHE_MAX)return -1;
+                            ntfs_dir_cache[ntfs_dir_cache_count++]=item;
+                        }
+                    }else if(ntfs_index_entry_match(root+q,el,kl,name,outref,outdir)){
+                        if(name)return 0;
+                        if(found++==wanted)return 0;
+                    }
+                }
+                if(fl&2u)break;
+                q+=el;
+            }
+            if(!(flags&1u))return collect?(int)ntfs_dir_cache_count:-1;
+            uint8_t bitmap[8192];uint64_t bitmap_size=0;
+            long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,bitmap,sizeof bitmap,&bitmap_size);
+            if(bn<0||bitmap_size>sizeof bitmap)return -1;
+            uint64_t alloc_size=0;uint8_t size_probe=0;
+            if(ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,&size_probe,0,&alloc_size)<0||!alloc_size||alloc_size%block_size)return -1;
+            static uint8_t block[65536];
+            uint64_t blocks=alloc_size/block_size;
+            if(blocks>bitmap_size*8)blocks=bitmap_size*8;
+            for(uint64_t bi=0;bi<blocks;bi++){
+                if(!(bitmap[bi>>3]&(1u<<(bi&7))))continue;
+                uint64_t got=0;
+                long long nr=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",bi*block_size,block,block_size,&got);
+                if(nr!=(long long)block_size||got<block_size||memcmp(block,"INDX",4))return -1;
+                uint16_t usa=le16(block+4),uc=le16(block+6);
+                uint32_t sectors=block_size/v->sector_size;
+                if(!sectors||block_size%v->sector_size||uc!=sectors+1||usa<24||usa+(uint32_t)uc*2>block_size)return -1;
+                uint16_t seq=le16(block+usa);int fix=1;
+                for(uint32_t si=0;si<sectors;si++){
+                    uint8_t*tail=block+(si+1)*v->sector_size-2;
+                    if(le16(tail)!=seq){fix=0;break;}
+                    memcpy(tail,block+usa+2*(si+1),2);
+                }
+                if(!fix)return -1;
+                uint32_t be=le32(block+24),bl=le32(block+28);
+                if(be>block_size-24||bl>block_size-24||bl<be)return -1;
+                q=24+be;end=24+bl;
+                while(q+16<=end){
+                    uint16_t el=le16(block+q+8),kl=le16(block+q+10),fl=le16(block+q+12);
+                    if(el<16||q+el>end||kl>el-16)return -1;
+                    if(!(fl&2u)){
+                        if(collect){
+                            dirent_t item;
+                            if(ntfs_index_entry_match(block+q,el,kl,0,0,&item)){
+                                if(ntfs_dir_cache_count>=NTFS_DIR_CACHE_MAX)return -1;
+                                ntfs_dir_cache[ntfs_dir_cache_count++]=item;
+                            }
+                        }else if(ntfs_index_entry_match(block+q,el,kl,name,outref,outdir)){
+                            if(name)return 0;
+                            if(found++==wanted)return 0;
+                        }
+                    }
+                    if(fl&2u)break;
+                    q+=el;
+                }
+            }
+            return collect?(int)ntfs_dir_cache_count:-1;
+        }
+        p+=al;
+    }
+    return collect?(int)ntfs_dir_cache_count:-1;
 }
+
+static int ntfs_directory_cache_load(ntfs_volume_t*v,const char*path){
+    if(ntfs_dir_cache_valid&&!strcmp(ntfs_dir_cache_path,path))return 0;
+    ntfs_dir_cache_valid=0;ntfs_dir_cache_count=0;
+    uint64_t ref=0;
+    if(ntfs_find_path(v,path,&ref))return -1;
+    static uint8_t rec[65536];
+    if(ref==5?read_mft_record(v,5,rec):read_checked_mft_reference(v,ref,rec))return -1;
+    if(!(le16(rec+22)&2u))return -1;
+    int n=ntfs_index_entries(v,rec,le32(rec+24),0,-2,0,0);
+    if(n<0||n>NTFS_DIR_CACHE_MAX){ntfs_dir_cache_count=0;return -1;}
+    size_t len=strlen(path);if(len>=sizeof ntfs_dir_cache_path)return -1;
+    memcpy(ntfs_dir_cache_path,path,len+1);ntfs_dir_cache_count=(uint32_t)n;ntfs_dir_cache_valid=1;
+    return 0;
+}
+
 
 /* Read and validate $I30 root and allocated index blocks, including USA fixups. */
 static int ntfs_index_find(ntfs_volume_t*v,uint64_t dir,const char*name,uint64_t*out){
@@ -709,11 +801,27 @@ int NtfsDeleteDirectoryEntry(const char*directory,const char*child){
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
 
+int NtfsGetDirectoryCount(const char*path,int*count){
+    if(!path||!count)return -1;
+    while(__atomic_test_and_set(&ntfs_dir_cache_lock,__ATOMIC_ACQUIRE)){}
+    int result=-1;
+    for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if((int)vi==ntfs_mount_index&&volumes[vi].valid&&volumes[vi].root_valid){
+        if(!ntfs_directory_cache_load(&volumes[vi],path)){*count=(int)ntfs_dir_cache_count;result=0;}
+        break;
+    }
+    __atomic_clear(&ntfs_dir_cache_lock,__ATOMIC_RELEASE);
+    return result;
+}
 int NtfsReadDirectory(const char*path,int index,dirent_t*out){
     if(!path||!out||index<0)return -1;
-    for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if((int)vi==ntfs_mount_index&&volumes[vi].valid&&volumes[vi].root_valid){ntfs_volume_t*v=&volumes[vi];uint64_t ref;if(ntfs_find_path(v,path,&ref))continue;static uint8_t rec[65536];if(ref==5){if(read_mft_record(v,5,rec))return -1;}else if(read_checked_mft_reference(v,ref,rec))return -1;if(!(le16(rec+22)&2))return -1;
-        if(ntfs_index_entries(v,rec,le32(rec+24),0,index,0,out)==0){uint64_t child;if(ntfs_index_find(v,ref,out->name,&child))return -1;static uint8_t cr[65536];if(read_checked_mft_reference(v,child,cr))return -1;if(le16(cr+22)&2)out->type=2;return 0;}return -1;
-    }return -1;
+    while(__atomic_test_and_set(&ntfs_dir_cache_lock,__ATOMIC_ACQUIRE)){}
+    int result=-1;
+    for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if((int)vi==ntfs_mount_index&&volumes[vi].valid&&volumes[vi].root_valid){
+        if(!ntfs_directory_cache_load(&volumes[vi],path)&&index<(int)ntfs_dir_cache_count){*out=ntfs_dir_cache[index];result=0;}
+        break;
+    }
+    __atomic_clear(&ntfs_dir_cache_lock,__ATOMIC_RELEASE);
+    return result;
 }
 int NtfsGetFileInfo(const char*path,uint64_t*size,int*is_directory){
     if(!path||!size||!is_directory)return -1;
