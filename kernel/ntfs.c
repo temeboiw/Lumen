@@ -230,6 +230,108 @@ static int ntfs_set_volume_dirty(ntfs_volume_t*v,int dirty){
     uint16_t flags=le16(b+0xAA);if(dirty)flags|=1u;else flags&=(uint16_t)~1u;b[0xAA]=(uint8_t)flags;b[0xAB]=(uint8_t)(flags>>8);
     if(IoWriteBlocks(v->device_id,v->first_lba,1,b))return -1;v->volume_flags=flags;v->dirty=dirty;return 0;
 }
+
+/* Write a logical NTFS stream through its existing mapping pairs. The caller
+   serializes metadata updates with the volume lock. Only initialized,
+   uncompressed, unencrypted, non-sparse streams are writable here. */
+static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint32_t wanted_type,const char*name,uint64_t offset,const uint8_t*buffer,uint64_t length){
+    if(!v||v->dirty||(!buffer&&length)||!length)return length? -1:0;
+    uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
+    uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
+    for(uint32_t p=first;p+24<=used;){
+        uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(type==wanted_type&&ntfs_attr_name_is(rec+p,al,name)){
+            if(!rec[p+8]||al<64)return -1;
+            uint16_t af=le16(rec+p+12);if(af&(0x0001u|0x4000u|0x8000u))return -1;
+            uint64_t size=le64(rec+p+48),initialized=le64(rec+p+56);
+            if(offset>size||length>size-offset||offset+length>initialized)return -1;
+            uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;
+            while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;rl++;
+            if(ntfs_set_volume_dirty(v,1))return -1;
+            uint64_t done=0;
+            while(done<length){
+                uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size,lcn=0;
+                if(run_vcn_lcn_ex(rec+p+ro,rl,vcn,&lcn)!=0){v->dirty=1;return -1;}
+                uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
+                uint32_t part=0;
+                while(part<take){
+                    uint64_t bp=co+part;uint32_t in=(uint32_t)(bp%v->sector_size),n=v->sector_size-in;if(n>take-part)n=take-part;
+                    uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+bp/v->sector_size;
+                    uint8_t sector[4096];if(v->sector_size>sizeof sector||IoReadBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}
+                    memcpy(sector+in,buffer+done+part,n);if(IoWriteBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}part+=n;
+                }
+                done+=take;
+            }
+            if(ntfs_set_volume_dirty(v,0))return -1;
+            return (long long)done;
+        }
+        p+=al;
+    }
+    return -1;
+}
+/* Persist an already-fixed-up FILE record back into the $MFT stream. USA
+   fixups are rebuilt on a private copy so callers retain their parsed view. */
+static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fixed){
+    if(!v||v->dirty||!fixed||index>UINT64_MAX/v->record_size||v->record_size>65536)return -1;
+    uint8_t raw[65536];memcpy(raw,fixed,v->record_size);
+    uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(raw,"FILE",4))return -1;
+    uint16_t usa=le16(raw+4),count=le16(raw+6);if(count!=sectors+1||usa<48||usa+(uint32_t)count*2>v->record_size)return -1;
+    uint16_t seq=(uint16_t)(le16(raw+usa)+1u);if(!seq)seq=1;raw[usa]=(uint8_t)seq;raw[usa+1]=(uint8_t)(seq>>8);
+    uint64_t pos=index*(uint64_t)v->record_size;uint32_t done=0;
+    if(ntfs_set_volume_dirty(v,1))return -1;
+    while(done<v->record_size){
+        uint64_t vcn=pos/v->cluster_size,co=pos%v->cluster_size,lcn=0;
+        if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,vcn,&lcn)!=0){v->dirty=1;return -1;}
+        uint32_t take=v->cluster_size-(uint32_t)co;if(take>v->record_size-done)take=v->record_size-done;
+        uint32_t part=0;
+        while(part<take){
+            uint64_t bp=co+part;uint32_t in=(uint32_t)(bp%v->sector_size),n=v->sector_size-in;if(n>take-part)n=take-part;
+            uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+bp/v->sector_size;
+            uint8_t sector[4096];if(v->sector_size>sizeof sector||IoReadBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}
+            uint64_t record_byte=(uint64_t)done+part;
+            if(in==0&&n==v->sector_size&&record_byte%v->sector_size==0){
+                uint32_t si=(uint32_t)(record_byte/v->sector_size);
+                uint8_t*tail=raw+record_byte+v->sector_size-2;
+                raw[usa+2+si*2]=tail[0];raw[usa+3+si*2]=tail[1];tail[0]=(uint8_t)seq;tail[1]=(uint8_t)(seq>>8);
+            }
+            memcpy(sector+in,raw+record_byte,n);if(IoWriteBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}part+=n;
+        }
+        done+=take;pos+=take;
+    }
+    return ntfs_set_volume_dirty(v,0);
+}
+/* $MFT::$BITMAP owns record numbers. Allocation updates the bit before
+   initializing the corresponding FILE record; a failed initialization leaves
+   the bit allocated rather than exposing a partially initialized free slot. */
+static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
+    if(!v||v->dirty)return -1;uint8_t mft[65536];if(read_mft_record(v,0,mft))return -1;
+    uint64_t bitmap_size=0;if(ntfs_read_attr_stream(v,mft,le32(mft+24),0xB0,"",0,0,0,&bitmap_size)<0||!bitmap_size)return -1;
+    uint64_t max_records=bitmap_size*8;if(max_records>0x0000FFFFFFFFFFFFULL)max_records=0x0000FFFFFFFFFFFFULL;
+    uint64_t mft_ref=((uint64_t)le16(mft+16)<<48);
+    for(uint64_t recno=24;recno<max_records;recno++){
+        uint64_t byte=recno>>3;uint8_t value=0;
+        if(ntfs_read_attr_stream(v,mft,le32(mft+24),0xB0,"",byte,&value,1,0)!=1)return -1;
+        uint8_t mask=(uint8_t)(1u<<(recno&7));if(value&mask)continue;
+        value|=mask;
+        if(ntfs_write_attr_stream(v,mft_ref,0xB0,"",byte,&value,1)!=1)return -1;
+        uint8_t fresh[65536];memset(fresh,0,v->record_size);memcpy(fresh,"FILE",4);
+        uint32_t sectors=v->record_size/v->sector_size;uint16_t usa=48,count=(uint16_t)(sectors+1);
+        uint32_t first=(uint32_t)((usa+(uint32_t)count*2+7u)&~7u);
+        if(first+4>v->record_size)return -1;
+        fresh[4]=(uint8_t)usa;fresh[5]=(uint8_t)(usa>>8);fresh[6]=(uint8_t)count;fresh[7]=(uint8_t)(count>>8);
+        fresh[16]=1;fresh[20]=(uint8_t)first;fresh[21]=(uint8_t)(first>>8);fresh[22]=1;
+        uint32_t used=first+4,allocated=v->record_size;
+        memcpy(fresh+24,&used,4);memcpy(fresh+28,&allocated,4);
+        fresh[44]=(uint8_t)recno;fresh[45]=(uint8_t)(recno>>8);fresh[46]=(uint8_t)(recno>>16);fresh[47]=(uint8_t)(recno>>24);
+        fresh[first]=0xFF;fresh[first+1]=0xFF;fresh[first+2]=0xFF;fresh[first+3]=0xFF;
+        uint16_t seq=1;fresh[usa]=(uint8_t)seq;fresh[usa+1]=(uint8_t)(seq>>8);
+        for(uint32_t si=0;si<sectors;si++){uint8_t*tail=fresh+(si+1)*v->sector_size-2;fresh[usa+2+si*2]=tail[0];fresh[usa+3+si*2]=tail[1];tail[0]=(uint8_t)seq;tail[1]=(uint8_t)(seq>>8);}
+        if(ntfs_write_mft_record(v,recno,fresh))return -1;
+        return (long long)recno;
+    }
+    return -1;
+}
+
 static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint64_t offset,const uint8_t*buffer,uint64_t length){
     if(v->dirty||!buffer&&length||!length)return length? -1:0;
     uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
