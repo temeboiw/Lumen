@@ -14,7 +14,7 @@ typedef struct {
     uint8_t mft_runs[256]; uint16_t mft_runs_len;
     uint8_t bitmap_runs[256]; uint16_t bitmap_runs_len; uint64_t bitmap_size, bitmap_reference;
     uint16_t volume_flags;
-    int valid, dirty, mft_valid, root_valid; volatile uint32_t write_lock;
+    int valid, dirty, mft_valid, root_valid, write_transaction, write_transaction_modified; volatile uint32_t write_lock;
 } ntfs_volume_t;
 static ntfs_volume_t volumes[NTFS_MAX_VOLUMES];
 static uint32_t ntfs_crc32(const uint8_t *p, size_t n) {
@@ -369,7 +369,7 @@ static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t att
 
 #define NTFS_IX_INITIAL_BLOCKS 8
 static int ix_create_initial_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t block_size){
-    if(!v||v->dirty||block_size!=v->cluster_size||block_size<512)return -1;
+    if(!v||(v->dirty&&!v->write_transaction)||block_size!=v->cluster_size||block_size<512)return -1;
     uint64_t clusters[NTFS_IX_INITIAL_BLOCKS],total=v->total_sectors/(v->cluster_size/v->sector_size);uint32_t got=0;
     for(uint64_t c=16;c<total&&got<NTFS_IX_INITIAL_BLOCKS;c++){
         if(ntfs_cluster_is_metadata(v,c))continue;
@@ -407,8 +407,8 @@ static int ix_apply_mutation(uint64_t child,const uint8_t*key,uint32_t keylen,in
     uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);
     return ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen);
 }
-static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
-    if(v->dirty||v->record_size>sizeof ntfs_ix_rec)return -1;
+static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
+    if((v->dirty&&!v->write_transaction)||v->record_size>sizeof ntfs_ix_rec)return -1;
     if((dir&0x0000FFFFFFFFFFFFULL)==5&&!(dir>>48)){if(read_mft_record(v,5,ntfs_ix_rec))return -1;dir=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
     if(read_checked_mft_reference(v,dir,ntfs_ix_rec)||read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
     if(!(le16(ntfs_ix_rec+22)&2))return -1;
@@ -457,6 +457,17 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     return 0;
 }
 
+static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
+    if(!v||v->dirty||v->write_transaction)return -1;
+    if(ntfs_set_volume_dirty(v,1))return -1;
+    v->write_transaction=1;v->write_transaction_modified=0;
+    int result=ix_mutate_body(v,dir,child,remove);
+    int modified=v->write_transaction_modified;
+    v->write_transaction=0;v->write_transaction_modified=0;
+    if(result){if(!modified)ntfs_set_volume_dirty(v,0);return -1;}
+    return ntfs_set_volume_dirty(v,0);
+}
+
 int NtfsInsertDirectoryEntryRef(uint64_t directory_reference,uint64_t child_reference){
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
@@ -502,7 +513,7 @@ static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fi
    serializes metadata updates with the volume lock. Only initialized,
    uncompressed, unencrypted, non-sparse streams are writable here. */
 static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint32_t wanted_type,const char*name,uint64_t offset,const uint8_t*buffer,uint64_t length){
-    if(!v||v->dirty||(!buffer&&length)||!length)return length? -1:0;
+    if(!v||(v->dirty&&!v->write_transaction)||(!buffer&&length)||!length)return length? -1:0;
     uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
     uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
     for(uint32_t p=first;p+24<=used;){
@@ -520,7 +531,8 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
             if(offset>size||length>size-offset||offset+length>initialized)return -1;
             uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;
             while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;rl++;
-            if(ntfs_set_volume_dirty(v,1))return -1;
+            if(!v->write_transaction&&ntfs_set_volume_dirty(v,1))return -1;
+            if(v->write_transaction)v->write_transaction_modified=1;
             uint64_t done=0;
             while(done<length){
                 uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size,lcn=0;
@@ -535,7 +547,7 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
                 }
                 done+=take;
             }
-            if(ntfs_set_volume_dirty(v,0))return -1;
+            if(!v->write_transaction&&ntfs_set_volume_dirty(v,0))return -1;
             return (long long)done;
         }
         p+=al;
@@ -545,13 +557,14 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
 /* Persist an already-fixed-up FILE record back into the $MFT stream. USA
    fixups are rebuilt on a private copy so callers retain their parsed view. */
 static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fixed){
-    if(!v||v->dirty||!fixed||index>UINT64_MAX/v->record_size||v->record_size>65536)return -1;
+    if(!v||(v->dirty&&!v->write_transaction)||!fixed||index>UINT64_MAX/v->record_size||v->record_size>65536)return -1;
     uint8_t raw[65536];memcpy(raw,fixed,v->record_size);
     uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(raw,"FILE",4))return -1;
     uint16_t usa=le16(raw+4),count=le16(raw+6);if(count!=sectors+1||usa<48||usa+(uint32_t)count*2>v->record_size)return -1;
     uint16_t seq=(uint16_t)(le16(raw+usa)+1u);if(!seq)seq=1;raw[usa]=(uint8_t)seq;raw[usa+1]=(uint8_t)(seq>>8);
     uint64_t pos=index*(uint64_t)v->record_size;uint32_t done=0;
-    if(ntfs_set_volume_dirty(v,1))return -1;
+    if(!v->write_transaction&&ntfs_set_volume_dirty(v,1))return -1;
+    if(v->write_transaction)v->write_transaction_modified=1;
     while(done<v->record_size){
         uint64_t vcn=pos/v->cluster_size,co=pos%v->cluster_size,lcn=0;
         if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,vcn,&lcn)!=0){v->dirty=1;return -1;}
@@ -571,7 +584,7 @@ static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fi
         }
         done+=take;pos+=take;
     }
-    return ntfs_set_volume_dirty(v,0);
+    return v->write_transaction?0:ntfs_set_volume_dirty(v,0);
 }
 /* $MFT::$BITMAP owns record numbers. Allocation updates the bit before
    initializing the corresponding FILE record; a failed initialization leaves
@@ -608,7 +621,7 @@ static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
 }
 
 static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint64_t offset,const uint8_t*buffer,uint64_t length){
-    if(v->dirty||!buffer&&length||!length)return length? -1:0;
+    if((v->dirty&&!v->write_transaction)||(!buffer&&length)||!length)return length? -1:0;
     uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
     uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
     for(uint32_t p=first;p+24<=used;){
@@ -618,7 +631,8 @@ static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint6
             uint16_t attr_flags=le16(rec+p+12);if(attr_flags&(0x0001u|0x4000u|0x8000u))return -1;
             uint64_t data_size=le64(rec+p+48),initialized=le64(rec+p+56);if(offset>data_size||length>data_size-offset||offset+length>initialized)return -1;
             uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;rl++;
-            if(ntfs_set_volume_dirty(v,1))return -1;
+            if(!v->write_transaction&&ntfs_set_volume_dirty(v,1))return -1;
+            if(v->write_transaction)v->write_transaction_modified=1;
             uint64_t done=0;while(done<length){
                 uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size,lcn=0;int m=run_vcn_lcn_ex(rec+p+ro,rl,vcn,&lcn);if(m!=0){v->dirty=1;return -1;}
                 uint64_t byte_in_cluster=co;uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
@@ -629,7 +643,7 @@ static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint6
                     memcpy(sector+in,buffer+done+part,n);if(IoWriteBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}part+=n;
                 }done+=take;
             }
-            if(ntfs_set_volume_dirty(v,0))return -1;
+            if(!v->write_transaction&&ntfs_set_volume_dirty(v,0))return -1;
             return (long long)done;
         }p+=al;
     }return -1;
@@ -638,7 +652,7 @@ static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint6
 static void ntfs_volume_lock(ntfs_volume_t*v){uint32_t expected;do{expected=0;if(!__atomic_compare_exchange_n(&v->write_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){} }while(expected);}
 static void ntfs_volume_unlock(ntfs_volume_t*v){__atomic_store_n(&v->write_lock,0,__ATOMIC_RELEASE);}
 static int ntfs_bitmap_update(ntfs_volume_t*v,uint64_t cluster,int allocated){
-    if(!v||v->dirty||cluster>=v->total_sectors/(v->cluster_size/v->sector_size))return -1;
+    if(!v||(v->dirty&&!v->write_transaction)||cluster>=v->total_sectors/(v->cluster_size/v->sector_size))return -1;
     uint64_t byte=cluster>>3;uint8_t value=0;if(ntfs_read_record_data(v,v->bitmap_reference,byte,&value,1)!=1)return -1;
     uint8_t mask=(uint8_t)(1u<<(cluster&7));int was=(value&mask)!=0;if(was==allocated)return allocated?0:-1;
     if(allocated)value|=mask;else value&=(uint8_t)~mask;
