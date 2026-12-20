@@ -221,7 +221,7 @@ int vfs_readdir(const char *path, int idx, dirent_t *out) {
     int d=find(np); if(strcmp(np,"/")){if(d>=0&&nodes[d].type!=2)return -1;uint64_t z;int isdir;if(NtfsGetFileInfo(np,&z,&isdir)){if(d<0||nodes[d].type!=2)return -1;}else if(!isdir)return -1;}
     int k=0;
     for(int raw=0;raw<4096;raw++){dirent_t e;if(NtfsReadDirectory(np,raw,&e))break;if(k++==idx){*out=e;return 0;}}
-    for(int i=0;i<RF_MAX;i++){if(!nodes[i].type||!is_child(nodes[i].path,np))continue;int duplicate=0;for(int raw=0;raw<4096;raw++){dirent_t e;if(NtfsReadDirectory(np,raw,&e))break;if(!kstricmp(e.name,nodes[i].path+last_slash(nodes[i].path)+1)){duplicate=1;break;}}if(duplicate)continue;if(k++==idx){fill(out,nodes[i].path+last_slash(nodes[i].path)+1,nodes[i].size,(uint32_t)nodes[i].type);return 0;}}
+    for(int i=0;i<RF_MAX;i++){if(!nodes[i].type||!is_child(nodes[i].path,np))continue;uint64_t disk_size;int disk_dir;if(!NtfsGetFileInfo(nodes[i].path,&disk_size,&disk_dir))continue;if(k++==idx){fill(out,nodes[i].path+last_slash(nodes[i].path)+1,nodes[i].size,(uint32_t)nodes[i].type);return 0;}}
     return -1;
 }
 int vfs_stat(const char *path, dirent_t *out) {
