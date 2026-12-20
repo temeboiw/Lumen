@@ -49,6 +49,7 @@ struct nt_file_object {
     proc_t *owner;
     int32_t fd;
     uint8_t used, directory;
+    uint32_t directory_cursor;
     char path[96];
 };
 static nt_file_object_t file_objects[MAX_PROC * MAX_NT_HANDLES];
@@ -299,6 +300,44 @@ int64_t NtIoSystemService(uint64_t user_request) {
     } else if (r.operation==NT_IO_READ_FILE||r.operation==NT_IO_WRITE_FILE) {
         status=transfer(current,r.handle,(void *)(uintptr_t)r.buffer,r.length,r.byte_offset,
                         r.operation==NT_IO_WRITE_FILE,1,&r.information);
+    } else if (r.operation==NT_IO_QUERY_DIRECTORY) {
+        nt_file_object_t *o=lookup(current,r.handle);
+        if (!o) status=ST_INVALID_HANDLE;
+        else if (!o->directory) status=ST_NOT_A_DIRECTORY;
+        else if (r.information_class!=12u||!r.buffer||r.length<12u||r.length>65536u||
+                 !vmm_user_ok(current->cr3,r.buffer,r.length,1)) status=ST_INVALID_PARAMETER;
+        else {
+            if (r.flags&1u) o->directory_cursor=0;
+            dirent_t de;
+            if (vfs_readdir(o->path,(int)o->directory_cursor,&de)) status=0x80000006u;
+            else {
+                uint32_t chars=0; while(chars<48u&&de.name[chars]) chars++;
+                uint32_t need=12u+chars*2u;
+                if (need>r.length) status=0xC0000023u;
+                else {
+                    uint8_t *dst=(uint8_t *)(uintptr_t)r.buffer;
+                    uint32_t next=0,index=o->directory_cursor,bytes=chars*2u;
+                    memcpy(dst,&next,4); memcpy(dst+4,&index,4); memcpy(dst+8,&bytes,4);
+                    for(uint32_t i=0;i<chars;i++){uint16_t w=(uint8_t)de.name[i];memcpy(dst+12+i*2,&w,2);}
+                    o->directory_cursor++; r.information=need; status=ST_SUCCESS;
+                }
+            }
+        }
+    } else if (r.operation==NT_IO_QUERY_INFORMATION) {
+        nt_file_object_t *o=lookup(current,r.handle);
+        dirent_t de;
+        if (!o) status=ST_INVALID_HANDLE;
+        else if (!r.buffer||!vmm_user_ok(current->cr3,r.buffer,r.length,1)||vfs_stat(o->path,&de)) status=ST_INVALID_PARAMETER;
+        else if (r.information_class==4u&&r.length>=40u) {
+            uint8_t *dst=(uint8_t *)(uintptr_t)r.buffer; memset(dst,0,40);
+            uint32_t attrs=de.type==2u?0x10u:0x80u; memcpy(dst+32,&attrs,4);
+            r.information=40; status=ST_SUCCESS;
+        } else if (r.information_class==5u&&r.length>=24u) {
+            uint8_t *dst=(uint8_t *)(uintptr_t)r.buffer; memset(dst,0,24);
+            uint64_t size=de.size; uint32_t links=1; uint8_t directory=(uint8_t)(de.type==2u);
+            memcpy(dst,&size,8); memcpy(dst+8,&size,8); memcpy(dst+16,&links,4); dst[21]=directory;
+            r.information=24; status=ST_SUCCESS;
+        } else status=0xC0000004u;
     } else if (r.operation==NT_IO_CLOSE) status=close_handle(current,r.handle);
     r.status=status;
     memcpy((void *)(uintptr_t)user_request,&r,sizeof r);

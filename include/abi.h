@@ -25,6 +25,8 @@ enum {
 #define NT_IO_READ_FILE   3u
 #define NT_IO_WRITE_FILE  4u
 #define NT_IO_CLOSE       5u
+#define NT_IO_QUERY_DIRECTORY 6u
+#define NT_IO_QUERY_INFORMATION 7u
 typedef struct {
     uint32_t size, operation;
     uint64_t object_name;
@@ -34,8 +36,9 @@ typedef struct {
     uint64_t root_directory, handle, buffer, length;
     int64_t byte_offset;
     uint32_t status, information;
+    uint32_t information_class, flags;
 } NT_IO_REQUEST;
-_Static_assert(sizeof(NT_IO_REQUEST)==88, "NT I/O service ABI");
+_Static_assert(sizeof(NT_IO_REQUEST)==96, "NT I/O service ABI");
 
 /* ---- run-time loader (LoadLibrary): same numbers for x64 SYSCALL and x86 int 0x80 ----
  * SYS_LDR_LOAD   a=ASCII name/path, b=LDR_F_*            -> module base, or -(Win32 error)
