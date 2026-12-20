@@ -49,6 +49,19 @@ static void read_line(char *buf) {
 static void con_out(const char *s, long long n) { write(s, n); }
 static void con_clear(void) { clear_screen(); }
 
+/* Keep the console responsive while a child runs; Ctrl+C terminates that child. */
+static int wait_console_child(int pid){
+    int interrupted=0;
+    for(;;){
+        int found=0,zombie=0;psinfo_t p;
+        for(int i=0;ps_get(i,&p)==0;i++)if(p.pid==pid){found=1;if(p.state==3)zombie=1;break;}
+        if(!found||zombie)return wait_pid(pid);
+        int key=pollkey();
+        if(key==3&&!interrupted){printf("^C\\n");kill_pid(pid,1);interrupted=1;}
+        sleep_ms(10);
+    }
+}
+
 int main(void) {
     char line[SH_MAXLINE + 2];
     static const sh_io_t io = { con_out, con_clear, 0, 0 };
@@ -66,7 +79,7 @@ int main(void) {
         int arg = 0;
         switch (sh_exec(s, &arg)) {
         case SH_SPAWNED: {
-            int code = wait_pid(arg);
+            int code = wait_console_child(arg);
             sh_finish();
             if (code) printf("\x1b[90m[exit %d]\x1b[0m\n", code);
             break; }
