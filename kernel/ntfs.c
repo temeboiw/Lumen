@@ -39,7 +39,15 @@ static uint64_t run_vcn_lcn(const uint8_t*r,uint16_t n,uint64_t wanted){
     while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return UINT64_MAX;
         uint64_t len=0,delta=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;
         if(b){for(uint8_t i=0;i<b;i++)delta|=(uint64_t)r[p+i]<<(8*i);if(b<8&&(r[p+b-1]&0x80))delta|=(~0ULL)<<(8*b);lcn+=(int64_t)delta;}p+=b;
-        if(wanted>=vcn&&wanted-vcn<len)return b?(uint64_t)lcn+(wanted-vcn):UINT64_MAX;vcn+=len;
+        if(!len||vcn>UINT64_MAX-len)return UINT64_MAX;
+        if(b&&lcn<0)return UINT64_MAX;
+        if(wanted>=vcn&&wanted-vcn<len){
+            if(!b)return UINT64_MAX;
+            uint64_t base=(uint64_t)lcn,delta_vcn=wanted-vcn;
+            if(base>=UINT64_MAX-delta_vcn)return UINT64_MAX;
+            return base+delta_vcn;
+        }
+        vcn+=len;
     }return UINT64_MAX;
 }
 static int ntfs_read_cluster_bytes(ntfs_volume_t*v,uint64_t lcn,uint32_t offset,uint32_t length,uint8_t*out){
@@ -58,7 +66,11 @@ static int read_mft_record(ntfs_volume_t*v,uint64_t index,uint8_t*out){
         if(ntfs_read_cluster_bytes(v,lcn,(uint32_t)off,bytes,out+done))return -1;done+=bytes;pos+=bytes;
     }
     uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(out,"FILE",4))return -1;
-    uint16_t usa=le16(out+4),count=le16(out+6);if(count!=sectors+1||usa<8||usa+(uint32_t)count*2>v->record_size)return -1;
+    uint16_t usa=le16(out+4),count=le16(out+6),flags=le16(out+22);
+    uint32_t first_attr=le16(out+20),used=le32(out+24),allocated=le32(out+28);
+    if(count!=sectors+1||usa<8||usa+(uint32_t)count*2>v->record_size||
+       first_attr<48||first_attr>=used||used>v->record_size||
+       allocated>v->record_size||used>allocated||!(flags&1u))return -1;
     uint16_t seq=le16(out+usa);for(uint32_t i=0;i<sectors;i++){uint8_t*tail=out+(i+1)*v->sector_size-2;if(le16(tail)!=seq)return -1;memcpy(tail,out+usa+2*(i+1),2);}return 0;
 }
 static int read_mft_reference(ntfs_volume_t*v,uint64_t reference,uint8_t*out){uint64_t index=reference&0x0000FFFFFFFFFFFFULL;if(read_mft_record(v,index,out))return -1;return le16(out+16)==(uint16_t)(reference>>48)?0:-1;}
