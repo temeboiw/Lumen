@@ -34,22 +34,7 @@ static int ntfs_boot(int id,uint64_t start,uint64_t length,uint32_t disk_sector,
     if(!total||total>length||mft>=total||mirror>=total)return -1;
     memset(out,0,sizeof(*out));out->device_id=id;out->volume_flags=le16(b+0xAA);out->dirty=(out->volume_flags&1u)!=0;out->first_lba=start;out->last_lba=start+length-1;out->total_sectors=total;out->mft_lcn=mft;out->mftmirr_lcn=mirror;out->sector_size=bps;out->cluster_size=bps*spc;int8_t cr=(int8_t)b[64];if(cr==0||cr<-31)return -1;out->record_size=cr>0?(uint32_t)cr*out->cluster_size:(uint32_t)(1u<<(-cr));if(out->record_size<512||out->record_size>65536||out->record_size%bps)return -1;out->valid=1;return 0;
 }
-static uint64_t run_vcn_lcn(const uint8_t*r,uint16_t n,uint64_t wanted){
-    uint16_t p=0;uint64_t vcn=0;int64_t lcn=0;
-    while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return UINT64_MAX;
-        uint64_t len=0,delta=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;
-        if(b){for(uint8_t i=0;i<b;i++)delta|=(uint64_t)r[p+i]<<(8*i);if(b<8&&(r[p+b-1]&0x80))delta|=(~0ULL)<<(8*b);lcn+=(int64_t)delta;}p+=b;
-        if(!len||vcn>UINT64_MAX-len)return UINT64_MAX;
-        if(b&&lcn<0)return UINT64_MAX;
-        if(wanted>=vcn&&wanted-vcn<len){
-            if(!b)return UINT64_MAX;
-            uint64_t base=(uint64_t)lcn,delta_vcn=wanted-vcn;
-            if(base>=UINT64_MAX-delta_vcn)return UINT64_MAX;
-            return base+delta_vcn;
-        }
-        vcn+=len;
-    }return UINT64_MAX;
-}
+static int run_vcn_lcn_ex(const uint8_t*r,uint16_t n,uint64_t wanted,uint64_t*out){uint16_t p=0;uint64_t vcn=0;int64_t lcn=0;while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return -1;uint64_t len=0,raw=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;if(!len)return -1;if(b){for(uint8_t i=0;i<b;i++)raw|=(uint64_t)r[p+i]<<(8*i);if(b<8&&(r[p+b-1]&0x80))raw|=(~0ULL)<<(8*b);int64_t delta=(int64_t)raw;if((delta>0&&lcn>INT64_MAX-delta)||(delta<0&&lcn<INT64_MIN-delta))return -1;lcn+=delta;}p+=b;if(vcn>UINT64_MAX-len)return -1;if(wanted>=vcn&&wanted-vcn<len){if(!b)return 1;if(lcn<0||((uint64_t)lcn)>UINT64_MAX-(wanted-vcn))return -1;*out=(uint64_t)lcn+(wanted-vcn);return 0;}vcn+=len;}return -1;}
 static int ntfs_read_cluster_bytes(ntfs_volume_t*v,uint64_t lcn,uint32_t offset,uint32_t length,uint8_t*out){
     if(lcn>=v->total_sectors/(v->cluster_size/v->sector_size)||offset>v->cluster_size||length>v->cluster_size-offset)return -1;
     uint8_t sector[4096];uint32_t done=0;
@@ -61,7 +46,7 @@ static int ntfs_read_cluster_bytes(ntfs_volume_t*v,uint64_t lcn,uint32_t offset,
 static int read_mft_record(ntfs_volume_t*v,uint64_t index,uint8_t*out){
     if(!v->mft_valid||!v->mft_runs_len||index>UINT64_MAX/v->record_size)return -1;
     uint64_t pos=index*(uint64_t)v->record_size;uint32_t done=0;
-    while(done<v->record_size){uint64_t vcn=pos/v->cluster_size,off=pos%v->cluster_size;uint64_t lcn=run_vcn_lcn(v->mft_runs,v->mft_runs_len,vcn);if(lcn==UINT64_MAX)return -1;
+    while(done<v->record_size){uint64_t vcn=pos/v->cluster_size,off=pos%v->cluster_size;uint64_t lcn;if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,vcn,&lcn)!=0)return -1;
         uint32_t bytes=v->cluster_size-(uint32_t)off;if(bytes>v->record_size-done)bytes=v->record_size-done;
         if(ntfs_read_cluster_bytes(v,lcn,(uint32_t)off,bytes,out+done))return -1;done+=bytes;pos+=bytes;
     }
@@ -160,8 +145,8 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64
             uint64_t size=0;if(rec[p+8]==0){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;size=vl;if(offset>=size)return 0;if(length>size-offset)length=size-offset;memcpy(buffer,rec+p+vo+offset,(size_t)length);return (long long)length;}
             if(al<64)return -1;size=le64(rec+p+48);if(offset>=size)return 0;if(length>size-offset)length=size-offset;
             uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>256)return -1;
-            uint64_t done=0;while(done<length){uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size;uint64_t lcn=run_vcn_lcn(rec+p+ro,rl+1,vcn);uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
-                if(lcn==UINT64_MAX){memset((uint8_t*)buffer+done,0,take);}else if(ntfs_read_cluster_bytes(v,lcn,(uint32_t)co,take,(uint8_t*)buffer+done))return -1;
+            uint64_t done=0;while(done<length){uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size;uint64_t lcn=0;int run_status=run_vcn_lcn_ex(rec+p+ro,rl+1,vcn,&lcn);uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
+                if(run_status==1){memset((uint8_t*)buffer+done,0,take);}else if(run_status<0||ntfs_read_cluster_bytes(v,lcn,(uint32_t)co,take,(uint8_t*)buffer+done))return -1;
                 done+=take;
             }return (long long)done;
         }
