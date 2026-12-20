@@ -66,7 +66,7 @@ static int port_start(AHCI*a,uint32_t i){
  if(!a->cl||!a->fb||!a->ct||!a->data)return -1;
  memset(a->cl,0,1024);memset(a->fb,0,256);memset(a->ct,0,4096);memset(a->data,0,AHCI_DMA_BYTES);
  hw(p,P_CLB,(uint32_t)a->clp);hw(p,P_CLBU,(uint32_t)(a->clp>>32));hw(p,P_FB,(uint32_t)a->fbp);hw(p,P_FBU,(uint32_t)(a->fbp>>32));hw(p,P_IS,0xFFFFFFFFu);hw(p,P_SERR,0xFFFFFFFFu);hw(p,P_IE,0);
- start_port(a);a->active=1;
+ start_port(p);a->active=1;
  /* IDENTIFY DEVICE: one 512-byte DMA transfer. */
  if(command(a,ATA_IDENTIFY,0,1,0))return -1;
  uint16_t*w=(uint16_t*)a->data;a->sectors=(uint64_t)w[100]|((uint64_t)w[101]<<16)|((uint64_t)w[102]<<32)|((uint64_t)w[103]<<48);
