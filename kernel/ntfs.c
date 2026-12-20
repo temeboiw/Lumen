@@ -469,6 +469,7 @@ static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove
         ntfs_ix_node_t*tmp=cur;cur=next;next=tmp;node_count=nn;
     }
     uint32_t rb=node_count>1?ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0):0;if(node_count>1&&!rb)return -1;
+    for(uint32_t i=0;i+1<node_count;i++)if(ix_remove_leaf_key(v,dir,bs,cur[i].max_leaf_slot,cur[i].max_entry))return -1;
     if(ntfs_write_attr_stream(v,dir,0xB0,"$I30",0,ntfs_ix_new_bitmap,bms)!=(long long)bms)return -1;
     if(read_checked_mft_reference(v,dir,ntfs_ix_rec))return -1;
     if(ix_replace_root(v,dir,ntfs_ix_rec,ra,rv,rvl,ntfs_ix_rootentries,rb,1,cur[node_count-1].vcn))return -1;
