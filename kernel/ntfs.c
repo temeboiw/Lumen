@@ -437,7 +437,7 @@ static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove
     uint32_t used=le32(ntfs_ix_childrec+24),first=le32(ntfs_ix_childrec+20);if(first<48||used>v->record_size)return -1;
     uint8_t key[NTFS_IX_KEY_MAX];uint32_t keylen=0;int have=0;
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=ntfs_ix_childrec+p+vo;if(vl<66||vl>sizeof key||!k[64]||66u+(uint32_t)k[64]*2u>vl)continue;if((le64(k)&0x0000FFFFFFFFFFFFULL)==(dir&0x0000FFFFFFFFFFFFULL)){memcpy(key,k,vl);keylen=vl;have=1;break;}}
+        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=ntfs_ix_childrec+p+vo;if(vl<66||vl>sizeof key||!k[64]||66u+(uint32_t)k[64]*2u>vl)continue;if(le64(k)==dir){memcpy(key,k,vl);keylen=vl;have=1;break;}}
         p+=al;
     }
     if(!have||ix_apply_mutation(child,key,keylen,remove))return -1;
