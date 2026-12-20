@@ -48,6 +48,8 @@ void KiMain(BootInfo *bi) {
         int st = entry();
         ok("Io: DriverEntry(%s) returned %d", m[i].name, st);
     }
+    int ntfs_volumes = NtfsInitializeVolumes();
+    ok("Io: %d NTFS volume(s) validated", ntfs_volumes);
     DxgkStartAdapters();
     ok("Dxgkrnl: %d display adapter(s) started", DxgkGetAdapterCount());
     for (int i = 0; i < DxgkGetAdapterCount(); i++) {
