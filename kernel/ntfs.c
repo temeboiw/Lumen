@@ -597,6 +597,7 @@ int NtfsDeleteDirectoryEntryRef(uint64_t directory_reference,uint64_t child_refe
 }
 
 
+static long long ntfs_allocate_mft_record(ntfs_volume_t*);
 static int ntfs_free_mft_record(ntfs_volume_t*v,uint64_t recno){
     if(!v||v->dirty||v->write_transaction||recno<24||recno>0xFFFFFFFFULL)return -1;
     if(ntfs_set_volume_dirty(v,1))return -1;v->write_transaction=1;v->write_transaction_modified=0;
