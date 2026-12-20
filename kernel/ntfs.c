@@ -430,9 +430,26 @@ static int ix_apply_mutation(uint64_t child,const uint8_t*key,uint32_t keylen,in
     for(uint32_t i=0;i<ntfs_ix_count;i++)if(le64(ntfs_ix_entries[i].bytes)==child&&ntfs_ix_entries[i].keylen==keylen&&!memcmp(ntfs_ix_entries[i].bytes+16,key,keylen)){found=i;break;}
     if(remove){if(found==UINT32_MAX)return -1;for(uint32_t i=found+1;i<ntfs_ix_count;i++)ntfs_ix_entries[i-1]=ntfs_ix_entries[i];ntfs_ix_count--;return 0;}
     if(found!=UINT32_MAX)return -1;
-    for(uint32_t i=0;i<ntfs_ix_count;i++)if(ix_same_filename(ntfs_ix_entries[i].bytes+16,key))return -1;
+    for(uint32_t i=0;i<ntfs_ix_count;i++)if(le64(ntfs_ix_entries[i].bytes)!=child&&ix_same_filename(ntfs_ix_entries[i].bytes+16,key))return -1;
     uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);
     return ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen);
+}
+static int ix_apply_file_names(uint64_t dir,uint64_t child,int remove){
+    uint32_t used=le32(ntfs_ix_childrec+24),first=le32(ntfs_ix_childrec+20),count=0;
+    if(first<48||used>65536)return -1;
+    for(uint32_t p=first;p+24<=used;){
+        uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x30&&ntfs_ix_childrec[p+8]==0){
+            uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);
+            if(vo>al||vl>al-vo)return -1;
+            const uint8_t*k=ntfs_ix_childrec+p+vo;
+            if(vl>=66&&vl<=NTFS_IX_KEY_MAX&&k[64]&&66u+(uint32_t)k[64]*2u<=vl&&le64(k)==dir){
+                if(ix_apply_mutation(child,k,vl,remove))return -1;count++;
+            }
+        }
+        p+=al;
+    }
+    return count?0:-1;
 }
 static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     if((v->dirty&&!v->write_transaction)||v->record_size>sizeof ntfs_ix_rec)return -1;
@@ -441,13 +458,7 @@ static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove
     if(!(le16(ntfs_ix_rec+22)&2))return -1;
     uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;
     if(ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||ix_load_upcase(v))return -1;
-    uint32_t used=le32(ntfs_ix_childrec+24),first=le32(ntfs_ix_childrec+20);if(first<48||used>v->record_size)return -1;
-    uint8_t key[NTFS_IX_KEY_MAX];uint32_t keylen=0;int have=0;
-    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=ntfs_ix_childrec+p+vo;if(vl<66||vl>sizeof key||!k[64]||66u+(uint32_t)k[64]*2u>vl)continue;if(le64(k)==dir){memcpy(key,k,vl);keylen=vl;have=1;break;}}
-        p+=al;
-    }
-    if(!have||ix_apply_mutation(child,key,keylen,remove))return -1;
+    if(ix_apply_file_names(dir,child,remove))return -1;
     ix_sort_entries();
     uint32_t root_cap=le32(ntfs_ix_rec+28)-le32(ntfs_ix_rec+24)+le32(ntfs_ix_rec+ra+4)-64;
     uint32_t rootbytes=0;for(uint32_t i=0;i<ntfs_ix_count;i++){if(rootbytes+ntfs_ix_entries[i].len>sizeof ntfs_ix_rootdata)return -1;memcpy(ntfs_ix_rootdata+rootbytes,ntfs_ix_entries[i].bytes,ntfs_ix_entries[i].len);rootbytes+=ntfs_ix_entries[i].len;}
@@ -461,7 +472,7 @@ static int ix_mutate_body(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove
     if(!bs)return -1;
     if(!as||!bms){
         if(ix_create_initial_allocation(v,dir,bs)||read_checked_mft_reference(v,dir,ntfs_ix_rec))return -1;
-        if(ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||!as||!bms||ix_apply_mutation(child,key,keylen,remove))return -1;
+        if(ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||!as||!bms||ix_apply_file_names(dir,child,remove))return -1;
         ix_sort_entries();root_cap=le32(ntfs_ix_rec+28)-le32(ntfs_ix_rec+24)+le32(ntfs_ix_rec+ra+4)-64;
     }
     /* The whole operation is protected by the on-disk dirty flag. Reuse the old
