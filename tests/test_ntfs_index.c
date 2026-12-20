@@ -34,6 +34,13 @@ int main(void){
     test_require(ix_apply_mutation(99,key,sizeof key,0)==0,"apply index insertion");
     test_require(ix_apply_mutation(100,key,sizeof key,0)<0,"reject case-insensitive duplicate");
     test_require(ix_apply_mutation(99,key,sizeof key,1)==0,"apply index deletion");
+    uint64_t clusters[4]={200,201,100,101},lcn=0;uint8_t runs[64];uint32_t run_length=0;
+    test_require(ix_encode_runlist(clusters,4,runs,sizeof runs,&run_length)==0,"encode fragmented mapping pairs");
+    test_require(run_vcn_lcn_ex(runs,(uint16_t)run_length,0,&lcn)==0&&lcn==200,"decode first run");
+    test_require(run_vcn_lcn_ex(runs,(uint16_t)run_length,1,&lcn)==0&&lcn==201,"decode contiguous cluster");
+    test_require(run_vcn_lcn_ex(runs,(uint16_t)run_length,2,&lcn)==0&&lcn==100,"decode negative run delta");
+    test_require(run_vcn_lcn_ex(runs,(uint16_t)run_length,3,&lcn)==0&&lcn==101,"decode final cluster");
+    test_require(ntfs_runlist_contains_lcn(runs,(uint16_t)run_length,100)&&!ntfs_runlist_contains_lcn(runs,(uint16_t)run_length,102),"metadata run coverage");
     puts("NTFS INDEX B-TREE STRUCTURAL TEST PASS");
     return 0;
 }
