@@ -125,13 +125,21 @@ void syscall_dispatch(regs_t *r) {
         if (!vmm_user_ok(current->cr3, a, sizeof(rtc_t), 1)) break;
         HalReadRtc((rtc_t *)a); ret = 0; break;
     case SYS_SBRK: {
-        uint64_t old = current->brk, nw = old + (uint64_t)a;
-        if ((int64_t)a < 0 || nw > 0x1F000000ULL || nw < old) break;
-        for (uint64_t pg = (old + 4095) & ~4095ULL; pg < nw; pg += 4096) {
-            uint64_t f = pmm_alloc();
-            if (!f || vmm_map(current->cr3, pg, f, PTE_U | PTE_W | PTE_NX)) goto done;
+        uint64_t old = current->brk, limit = 0x1F000000ULL;
+        if ((int64_t)a < 0 || old > limit || a > limit - old) break;
+        uint64_t nw = old + a, first = (old + 4095ULL) & ~4095ULL, pg = first;
+        for (; pg < nw; pg += 4096ULL) {
+            uint64_t frame = pmm_alloc();
+            if (!frame) goto sbrk_rollback;
+            if (vmm_map(current->cr3, pg, frame, PTE_U | PTE_W | PTE_NX)) {
+                pmm_free(frame);
+                goto sbrk_rollback;
+            }
         }
-        current->brk = nw; ret = (int64_t)old; break; }
+        current->brk = nw; ret = (int64_t)old; break;
+sbrk_rollback:
+        for (uint64_t undo = first; undo < pg; undo += 4096ULL) vmm_unmap(current->cr3, undo);
+        break; }
     case SYS_MOUSE: {
         if (!vmm_user_ok(current->cr3, a, sizeof(mouse_t), 1)) break;
         mouse_t *m = (mouse_t *)a; mouse_get(&m->x, &m->y, &m->buttons); ret = 0; break; }
