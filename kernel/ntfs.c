@@ -12,7 +12,7 @@ typedef struct {
     uint64_t first_lba, last_lba, total_sectors, mft_lcn, mftmirr_lcn;
     uint32_t sector_size, cluster_size, record_size;
     uint8_t mft_runs[256]; uint16_t mft_runs_len;
-    uint8_t bitmap_runs[256]; uint16_t bitmap_runs_len; uint64_t bitmap_size;
+    uint8_t bitmap_runs[256]; uint16_t bitmap_runs_len; uint64_t bitmap_size, bitmap_reference;
     uint16_t volume_flags;
     int valid, dirty, mft_valid, root_valid;
 } ntfs_volume_t;
@@ -82,7 +82,7 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64
 static int ntfs_cluster_allocated(ntfs_volume_t*v,uint64_t cluster){
     if(!v->bitmap_runs_len||cluster>=v->total_sectors/(v->cluster_size/v->sector_size))return -1;
     uint64_t byte=cluster>>3;if(byte>=v->bitmap_size)return -1;uint8_t value=0;
-    long long n=ntfs_read_record_data(v,6,byte,&value,1);if(n!=1)return -1;
+    long long n=ntfs_read_record_data(v,v->bitmap_reference,byte,&value,1);if(n!=1)return -1;
     return (value&(1u<<(cluster&7)))?1:0;
 }
 static int ntfs_validate_mft_record_allocation(ntfs_volume_t*v,uint64_t index){
@@ -100,7 +100,7 @@ static int read_checked_mft_reference(ntfs_volume_t*v,uint64_t reference,uint8_t
 }
 static int ntfs_load_bitmap(ntfs_volume_t*v){
     uint8_t rec[65536];if(read_mft_record(v,6,rec))return -1;
-    uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
+    v->bitmap_reference=((uint64_t)le16(rec+16)<<48)|6ULL;uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
     for(uint32_t p=first;p+24<=used;){uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if(type==0x80&&rec[p+9]==0){if(!rec[p+8]){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;v->bitmap_size=vl;return -1;}
             if(al<64)return -1;uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;
