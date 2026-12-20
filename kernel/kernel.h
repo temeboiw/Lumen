@@ -187,6 +187,7 @@ long long NtfsReadFile(const char *path, uint64_t offset, void *buffer, uint64_t
 long long NtfsWriteFile(const char *path, uint64_t offset, const void *buffer, uint64_t length);
 int NtfsGetFileInfo(const char *path, uint64_t *size, int *is_directory);
 int NtfsReadDirectory(const char *path, int index, dirent_t *out);
+int NtfsGetDirectoryCount(const char *path, int *count);
 int NtfsInsertDirectoryEntry(const char *directory, const char *child);
 int NtfsDeleteDirectoryEntry(const char *directory, const char *child);
 int NtfsInsertDirectoryEntryRef(uint64_t directory_reference, uint64_t child_reference);
