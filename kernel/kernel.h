@@ -182,6 +182,7 @@ int ProcStaticDll64(int index, const char **name, uint64_t *base);   /* proc.c: 
 /* ---- file system: writable RAM disk populated from the boot volume ---- */
 void vfs_init_boot(const BootInfo *bi);
 int NtfsInitializeVolumes(void);
+int NtfsIsMounted(void);
 long long NtfsReadFile(const char *path, uint64_t offset, void *buffer, uint64_t length);
 long long NtfsWriteFile(const char *path, uint64_t offset, const void *buffer, uint64_t length);
 int NtfsGetFileInfo(const char *path, uint64_t *size, int *is_directory);
