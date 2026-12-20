@@ -146,7 +146,7 @@ static void cmd_cp(const char *args) {
     char a[96], b[96];
     if (!split_two(args, a, b)) { sh_printf("usage: cp <src> <dst>\n"); return; }
     int in = sys_open(a, O_READ); if (in < 0) { sh_printf(C_ERR "cp: cannot read %s" C_RST "\n", a); return; }
-    int out = sys_open(b, O_WRITE | O_CREATE | O_TRUNC); if (out < 0) { sh_printf(C_ERR "cp: cannot write %s" C_RST "\n", b); sys_close(in); return; }
+    int out = sys_open(b, O_WRITE | O_CREATE | O_TRUNC); if (out < 0) { sh_printf(C_ERR "cp: cannot create or truncate %s (NTFS create/truncate is not implemented)" C_RST "\n", b); sys_close(in); return; }
     long long n; while ((n = sys_read(in, filebuf, sizeof filebuf)) > 0) sys_fwrite(out, filebuf, n);
     sys_close(in); sys_close(out);
 }
@@ -157,7 +157,7 @@ static void cmd_mv(const char *args) {
     if (in < 0 || out < 0) { sh_printf(C_ERR "mv: cannot move %s" C_RST "\n", a); if (in >= 0) sys_close(in); return; }
     long long z; while ((z = sys_read(in, filebuf, sizeof filebuf)) > 0) sys_fwrite(out, filebuf, z);
     sys_close(in); sys_close(out);
-    sys_unlink(a);
+    if(sys_unlink(a))sh_printf(C_ERR "move: destination copied, but source deletion is not supported for this file" C_RST "\n");
 }
 static void cmd_ps(void) {
     psinfo_t p; static const char *st[] = { "free", "run ", "wait", "zomb" };
@@ -292,12 +292,12 @@ static int builtin(const char *cmd_in, const char *rest, int *ms) {
         if (sys_stat(p, &d) || d.type != 2) sh_printf(C_ERR "cd: %s: not a directory" C_RST "\n", rest);
         else memcpy(cwd, p, strlen(p) + 1);
     }
-    else if (!strcmp(cmd, "mkdir")) { abspath(rest, p); if (!*rest || sys_mkdir(p)) sh_printf(C_ERR "mkdir: failed" C_RST "\n"); }
+    else if (!strcmp(cmd, "mkdir")) { abspath(rest, p); if (!*rest || sys_mkdir(p)) sh_printf(C_ERR "mkdir: failed (NTFS directory creation is not implemented)" C_RST "\n"); }
     else if (!strcmp(cmd, "touch")) {
         abspath(rest, p); int fd = *rest ? sys_open(p, O_WRITE | O_CREATE) : -1;
-        if (fd < 0) sh_printf(C_ERR "touch: failed" C_RST "\n"); else sys_close(fd);
+        if (fd < 0) sh_printf(C_ERR "touch: failed (NTFS file creation is not implemented)" C_RST "\n"); else sys_close(fd);
     }
-    else if (!strcmp(cmd, "rm")) { abspath(rest, p); if (!*rest || sys_unlink(p)) sh_printf(C_ERR "rm: failed (missing, read-only or non-empty dir)" C_RST "\n"); }
+    else if (!strcmp(cmd, "rm")) { abspath(rest, p); if (!*rest || sys_unlink(p)) sh_printf(C_ERR "rm: failed (NTFS deletion is not implemented)" C_RST "\n"); }
     else return B_NO;
     return B_YES;
 }
