@@ -179,8 +179,7 @@ static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,co
     }return -1;
 }
 
-/* Read the resident $I30 index root. Large-directory INDEX_ALLOCATION is not
-   supported yet; entries are validated before their file references are used. */
+/* Read and validate $I30 root and allocated index blocks, including USA fixups. */
 static int ntfs_index_find(ntfs_volume_t*v,uint64_t dir,const char*name,uint64_t*out){
     uint8_t rec[65536];if(dir==5?read_mft_record(v,5,rec):read_checked_mft_reference(v,dir,rec))return -1;
     return ntfs_index_entries(v,rec,le32(rec+24),name,-1,out,0);
@@ -221,9 +220,9 @@ static void ntfs_volume_unlock(ntfs_volume_t*);
 static int ntfs_set_volume_dirty(ntfs_volume_t*,int);
 static int ntfs_bitmap_update(ntfs_volume_t*,uint64_t,int);
 static int ntfs_cluster_is_metadata(ntfs_volume_t*,uint64_t);
-/* Writable $I30 index engine. Mutations rebuild a sorted B-tree using
-   copy-on-write INDEX_ALLOCATION blocks; the resident INDEX_ROOT is switched
-   only after every replacement block is durable. */
+/* Writable $I30 index engine. Mutations serialize metadata writes, keep the
+   volume dirty throughout the multi-write rebuild, and clear it only after the
+   root, allocation bitmap, and index blocks are committed. */
 #define NTFS_IX_MAX_ENTRIES 4096
 #define NTFS_IX_KEY_MAX 576
 #define NTFS_IX_MAX_BLOCKS 1024
