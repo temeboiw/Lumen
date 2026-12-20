@@ -42,7 +42,7 @@ $CLANG $CF -c drivers/i8042prt.c -o $B/i8042prt.o
 $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/i8042prt.sys $B/i8042prt.o $B/ntoskrnl.lib $B/hal.lib
 $CLANG $CF -c drivers/basicdisplay.c -o $B/basicdisplay.o
 $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/basicdisplay.sys $B/basicdisplay.o $B/ntoskrnl.lib $B/hal.lib
-for d in bochsvga viogpudo nvprobe viostor; do
+for d in bochsvga viogpudo nvprobe viostor storahci; do
 (
   $CLANG $CF -c drivers/$d.c -o $B/$d.o
   $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/$d.sys $B/$d.o $B/ntoskrnl.lib $B/hal.lib
