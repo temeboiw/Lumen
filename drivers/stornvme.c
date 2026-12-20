@@ -35,7 +35,7 @@ static int alloc_dma(void**v,uint64_t*p,uint64_t bytes){*v=MmAllocateContiguousM
 static int nvme_start(const pci_info_t*p){
  NVME*n=&g_nvme;memset(n,0,sizeof(*n));if(!(p->bar[0].flags&PCI_BAR_VALID)||(p->bar[0].flags&PCI_BAR_IO)||p->bar[0].size<0x2000)return -1;
  PciEnableDevice(p,PCI_CMD_MEMORY|PCI_CMD_MASTER);n->regs=MmMapIoSpace(p->bar[0].base,p->bar[0].size,MM_NONCACHED);if(!n->regs)return -1;
- n->cap=nr64(n->regs,0);if(!(n->cap&0xFFFFu))return -1;uint32_t mqes=(uint32_t)(n->cap&0xFFFFu)+1u;if(mqes<NVME_Q)return -1;
+ n->cap=nr64(n->regs,0);if(!(n->cap&0xFFFFu)||((n->cap>>48)&0xFu)!=0)return -1;uint32_t mqes=(uint32_t)(n->cap&0xFFFFu)+1u;if(mqes<NVME_Q)return -1;
  uint32_t dstrd=(uint32_t)((n->cap>>32)&0xFu);if(dstrd>8)return -1;n->stride=4u<<dstrd;n->timeout=(uint32_t)((n->cap>>24)&0xFFu)*500u;
  nw(n->regs,0x14,0);if(wait_ready(n,0))return -1;
  if(alloc_dma((void**)&n->asq,&n->asqp,4096)||alloc_dma((void**)&n->acq,&n->acqp,4096)||alloc_dma((void**)&n->iosq,&n->iosqp,4096)||alloc_dma((void**)&n->iocq,&n->iocqp,4096)||alloc_dma((void**)&n->identify,&n->identp,4096)||alloc_dma((void**)&n->data,&n->datap,4096))return -1;
@@ -45,8 +45,8 @@ static int nvme_start(const pci_info_t*p){
  memset(&c,0,sizeof(c));c.cdw[0]=0x06;c.cdw[1]=1;c.cdw[10]=0;if(admin(n,&c,n->identp,0))return -1;
  uint64_t nsze=*(uint64_t*)n->identify;uint8_t flbas=n->identify[26]&0x0F;if(flbas>15)return -1;uint8_t lbads=n->identify[130u+4u*flbas];if(lbads<9||lbads>12)return -1;n->sector_size=1u<<lbads;if(n->sector_size!=512)return -1;n->nsze=nsze;if(!nsze)return -1;
  /* Create I/O completion queue 1, then submission queue 1. */
- memset(&c,0,sizeof(c));c.cdw[0]=0x05;c.cdw[10]=((NVME_Q-1)<<16)|1u;c.cdw[11]=1u|2u;if(admin(n,&c,n->iocqp,0))return -1;
- memset(&c,0,sizeof(c));c.cdw[0]=0x01;c.cdw[10]=((NVME_Q-1)<<16)|1u;c.cdw[11]=1u|2u;if(admin(n,&c,n->iosqp,0))return -1;
+ memset(&c,0,sizeof(c));c.cdw[0]=0x05;c.cdw[10]=((NVME_Q-1)<<16)|1u;c.cdw[11]=1u;if(admin(n,&c,n->iocqp,0))return -1;
+ memset(&c,0,sizeof(c));c.cdw[0]=0x01;c.cdw[10]=((NVME_Q-1)<<16)|1u;c.cdw[11]=(1u<<16)|1u;if(admin(n,&c,n->iosqp,0))return -1;
  n->active=1;IO_BLOCK_DEVICE_INFO info;memset(&info,0,sizeof(info));info.SectorCount=n->nsze;info.SectorSize=n->sector_size;const char name[]="NVMe SSD";memcpy(info.Name,name,sizeof(name));n->id=IoRegisterBlockDevice(&info,nvme_read,nvme_write,n);if(n->id<0){n->active=0;return -1;}
  uint8_t s[512];if(IoReadBlocks(n->id,1,1,s))DbgPrint("stornvme: sector read self-test FAILED\n");else DbgPrint("stornvme: sector read self-test PASS\n");
  DbgPrint("stornvme: registered NVMe namespace (%llu sectors)\n",(unsigned long long)n->nsze);return 0;
