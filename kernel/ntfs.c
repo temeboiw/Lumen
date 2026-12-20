@@ -243,7 +243,7 @@ static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,co
                 q+=el;
             }
             if(!(flags&1u))return collect?(int)ntfs_dir_cache_count:-1;
-            uint8_t bitmap[8192];uint64_t bitmap_size=0;
+            static uint8_t bitmap[8192];uint64_t bitmap_size=0;
             long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,bitmap,sizeof bitmap,&bitmap_size);
             if(bn<0||bitmap_size>sizeof bitmap)return -1;
             uint64_t alloc_size=0;uint8_t size_probe=0;
