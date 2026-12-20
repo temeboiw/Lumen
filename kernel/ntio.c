@@ -53,6 +53,7 @@ struct nt_file_object {
     char path[96];
 };
 static nt_file_object_t file_objects[MAX_PROC * MAX_NT_HANDLES];
+static int path_equal(const char *a,const char *b);
 
 static int is_sep(char c) { return c=='/'||c=='\\'; }
 static int prefix_ci(const char *s,const char *p) {
@@ -107,7 +108,12 @@ static void object_dereference(nt_file_object_t *o) {
     if (!o||!o->used||!o->references) return;
     if (--o->references) return;
     if (o->fd>=0&&o->owner) vfs_close(o->owner,o->fd);
-    if (o->delete_pending&&o->owner) vfs_unlink(o->path);
+    if (o->delete_pending&&o->owner) {
+        int other=0;
+        for(uint32_t i=0;i<MAX_PROC*MAX_NT_HANDLES;i++)
+            if(file_objects[i].used&&(&file_objects[i]!=o)&&path_equal(file_objects[i].path,o->path)){other=1;break;}
+        if(!other)vfs_unlink(o->path);
+    }
     memset(o,0,sizeof *o);
 }
 static uint64_t allocate(proc_t *p,const char *path,int fd,int directory,uint32_t access,uint32_t share) {
@@ -394,7 +400,20 @@ int64_t NtIoSystemService(uint64_t user_request) {
             uint64_t disk_size=0;int disk_directory=0;
             if (!(o->granted_access&F_DELETE)) status=ST_ACCESS_DENIED;
             else if (!NtfsGetFileInfo(o->path,&disk_size,&disk_directory)) status=ST_NOT_SUPPORTED;
-            else { o->delete_pending=remove?1u:0u; status=ST_SUCCESS; }
+            else {
+                int share_okay=1;
+                if(remove)for(uint32_t pi=0;pi<MAX_PROC;pi++)for(uint32_t hi=0;hi<MAX_NT_HANDLES;hi++){
+                    nt_file_handle_t *entry=&procs[pi].nt_handles[hi];
+                    nt_file_object_t *other=entry->used?entry->object:0;
+                    if(other&&other->used&&path_equal(other->path,o->path)&&!(other->share_access&F_SHARE_DELETE))share_okay=0;
+                }
+                if(!share_okay)status=ST_SHARING_VIOLATION;
+                else{
+                    for(uint32_t i=0;i<MAX_PROC*MAX_NT_HANDLES;i++)
+                        if(file_objects[i].used&&path_equal(file_objects[i].path,o->path))file_objects[i].delete_pending=remove?1u:0u;
+                    status=ST_SUCCESS;
+                }
+            }
         } else if (o->fd>=0&&r.information_class==14u&&r.length>=8u&&r.buffer&&
                    vmm_user_ok(current->cr3,r.buffer,8,0)) {
             int64_t pos;memcpy(&pos,(const void *)(uintptr_t)r.buffer,8);
