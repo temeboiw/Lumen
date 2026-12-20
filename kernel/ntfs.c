@@ -32,7 +32,7 @@ static int ntfs_boot(int id,uint64_t start,uint64_t length,uint32_t disk_sector,
     if((bps!=512&&bps!=4096)||bps!=disk_sector||!spc||(spc&(spc-1))||spc>128)return -1;
     uint64_t total=le64(b+40),mft=le64(b+48),mirror=le64(b+56);
     if(!total||total>length||mft>=total||mirror>=total)return -1;
-    memset(out,0,sizeof(*out));out->device_id=id;out->volume_flags=le16(b+0x0A);out->dirty=(out->volume_flags&1u)!=0;out->first_lba=start;out->last_lba=start+length-1;out->total_sectors=total;out->mft_lcn=mft;out->mftmirr_lcn=mirror;out->sector_size=bps;out->cluster_size=bps*spc;int8_t cr=(int8_t)b[64];if(cr==0||cr<-31)return -1;out->record_size=cr>0?(uint32_t)cr*out->cluster_size:(uint32_t)(1u<<(-cr));if(out->record_size<512||out->record_size>65536||out->record_size%bps)return -1;out->valid=1;return 0;
+    memset(out,0,sizeof(*out));out->device_id=id;out->volume_flags=le16(b+0xAA);out->dirty=(out->volume_flags&1u)!=0;out->first_lba=start;out->last_lba=start+length-1;out->total_sectors=total;out->mft_lcn=mft;out->mftmirr_lcn=mirror;out->sector_size=bps;out->cluster_size=bps*spc;int8_t cr=(int8_t)b[64];if(cr==0||cr<-31)return -1;out->record_size=cr>0?(uint32_t)cr*out->cluster_size:(uint32_t)(1u<<(-cr));if(out->record_size<512||out->record_size>65536||out->record_size%bps)return -1;out->valid=1;return 0;
 }
 static uint64_t run_vcn_lcn(const uint8_t*r,uint16_t n,uint64_t wanted){
     uint16_t p=0;uint64_t vcn=0;int64_t lcn=0;
