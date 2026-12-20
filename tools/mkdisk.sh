@@ -52,8 +52,25 @@ mc_all() { dest=$1; shift; set -- $(for f in "$@"; do [ -f "$f" ] && printf '%s\
 mc_all "$S/" "$B"/user/*.exe "$B"/win32/*.dll
 mc_all ::/Windows/SysWOW64/ "$B"/syswow/*.dll
 mc user/readme.txt ::/readme.txt
-mc_all "$S/" extras/*
-for f in extras/*; do if [ -d "$f" ]; then mc -s "$f" "$S/"; fi; done
+# Copy only top-level extras files into System32; directories are staged explicitly below.
+for f in extras/*; do
+  [ -f "$f" ] || continue
+  mc "$f" "$S/"
+done
+# Preserve the complete extras directory tree (including NVI2) on the EFI volume.
+if [ -d extras ]; then
+  find extras -mindepth 2 -type d -print | sort | while IFS= read -r d; do
+    rel=${d#extras/}
+    dst="::/Windows/System32/$(printf '%s' "$rel" | tr '/' '\\\\')"
+    mmd -i "$ESP" "$dst" 2>/dev/null || true
+  done
+  find extras -mindepth 2 -type f -print | sort | while IFS= read -r f; do
+    rel=${f#extras/}
+    dir=${rel%/*}
+    dst="::/Windows/System32/$(printf '%s' "$dir" | tr '/' '\\\\')"
+    mc "$f" "$dst/"
+  done
+fi
 
 # Create GPT metadata, then write the two formatted filesystems at their offsets.
 truncate -s "$((DISK_SECTORS * 512))" "$IMG"
