@@ -166,7 +166,7 @@ static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,co
     uint32_t first=le32(rec+20);if(first<48||used>v->record_size||first>=used)return -1;int found=0;
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if(t==0x90&&rec[p+8]==0){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo||vl<32)return -1;const uint8_t*root=rec+p+vo;uint32_t block_size=le32(root+8),eo=le32(root+16),il=le32(root+20),flags=le32(root+28);if(eo>vl-16||il>vl-16||il<eo||block_size<512||block_size>65536||(block_size&(block_size-1)))return -1;
-            const uint8_t*ih=root+16;uint32_t q=16+eo,end=16+il;while(q+16<=end){uint16_t el=le16(root+q+8),kl=le16(root+q+10),fl=le16(root+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(!(fl&2)&&ntfs_index_entry_match(root+q,el,kl,name,outref,outdir)){if(name)return 0;if(found++==wanted)return 0;}if(fl&2)break;q+=el;}
+            uint32_t q=16+eo,end=16+il;while(q+16<=end){uint16_t el=le16(root+q+8),kl=le16(root+q+10),fl=le16(root+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(!(fl&2)&&ntfs_index_entry_match(root+q,el,kl,name,outref,outdir)){if(name)return 0;if(found++==wanted)return 0;}if(fl&2)break;q+=el;}
             if(!(flags&1u))return -1;
             uint8_t bitmap[8192];uint64_t bitmap_size=0;long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,bitmap,sizeof bitmap,&bitmap_size);if(bn<0||bitmap_size>sizeof bitmap)return -1;
             uint64_t alloc_size=0;uint8_t size_probe=0;if(ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,&size_probe,0,&alloc_size)<0||!alloc_size||alloc_size%block_size)return -1;
@@ -632,6 +632,7 @@ static int ntfs_test_make_file(ntfs_volume_t*v,uint64_t recno,uint64_t parent,co
     if(ntfs_write_mft_record(v,recno,ntfs_ix_childrec))return -1;
     *outref=((uint64_t)le16(ntfs_ix_childrec+16)<<48)|recno;return 0;
 }
+static long long ntfs_allocate_mft_record(ntfs_volume_t*);
 int NtfsRunIndexSelfTest(void){
     enum{TEST_FILES=40};uint64_t recnos[TEST_FILES],refs[TEST_FILES],rootref=0;char names[TEST_FILES][16];uint32_t allocated=0;int result=-1;memset(refs,0,sizeof refs);
     ntfs_volume_t*v=0;for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){v=&volumes[i];break;}if(!v)return -1;
