@@ -246,7 +246,8 @@ int64_t NtIoSystemService(uint64_t user_request) {
 }
 int NtIoRunSelfTest(void) {
     static const char payload[]="LUMEN NT I/O PHASE 1";
-    char check[sizeof payload]; uint64_t h=0,h2=0,dir=0; uint32_t info=0,tests=0;
+    char check[sizeof payload],path[96];
+    uint64_t h=0,h2=0,dir=0; uint32_t info=0,tests=0;
     const uint32_t rw=F_READ_DATA|F_WRITE_DATA;
     uint32_t s=create_path(current,"/Windows/Temp/.ntio-phase1.tmp",rw,
         F_SHARE_READ|F_SHARE_WRITE|F_SHARE_DELETE,F_CREATE,0,&h,&info);
@@ -256,6 +257,8 @@ int NtIoRunSelfTest(void) {
     tests++;
     if (transfer(current,h,check,sizeof check,0,0,0,&info)!=ST_SUCCESS||
         info!=sizeof check||memcmp(check,payload,sizeof payload)) goto fail;
+    tests++;
+    if (create_path(current,"/Windows/Temp/.ntio-missing.tmp",rw,0,F_OPEN,0,&h2,&info)!=ST_NAME_NOT_FOUND) goto fail;
     tests++;
     if (create_path(current,"/Windows/Temp/.ntio-phase1.tmp",rw,0,F_CREATE,0,&h2,&info)!=ST_NAME_COLLISION) goto fail;
     tests++;
@@ -271,19 +274,36 @@ int NtIoRunSelfTest(void) {
     tests++;
     if (close_handle(current,h)!=ST_SUCCESS) return -1;
     h=0; tests++;
+    if (create_path(current,"/Windows/Temp/.ntio-phase1.tmp",rw,
+        F_SHARE_READ|F_SHARE_WRITE,F_OVERWRITE,0,&h,&info)!=ST_SUCCESS) goto fail;
+    tests++;
+    if (transfer(current,h,check,1,0,0,0,&info)!=ST_END_OF_FILE) goto fail;
+    tests++;
+    if (close_handle(current,h)!=ST_SUCCESS) return -1;
+    h=0; tests++;
     if (create_path(current,"/Windows/Temp",F_READ_DATA,
         F_SHARE_READ|F_SHARE_WRITE|F_SHARE_DELETE,F_OPEN,F_DIRECTORY,&dir,&info)!=ST_SUCCESS) goto fail;
     tests++;
+    if (resolve_path(current,dir,".ntio-relative.tmp",path)!=ST_SUCCESS) goto fail;
+    if (create_path(current,path,rw,F_SHARE_READ|F_SHARE_WRITE,F_CREATE,0,&h2,&info)!=ST_SUCCESS) goto fail;
+    tests++;
+    if (close_handle(current,h2)!=ST_SUCCESS) return -1;
+    h2=0;
+    if (vfs_unlink(path)) return -1;
     if (close_handle(current,dir)!=ST_SUCCESS) return -1;
     dir=0; tests++;
+    if (normalize("\\\\??\\\\C:\\\\Windows\\\\Temp\\\\.ntio-prefix.tmp",path)) goto fail;
+    if (strcmp(path,"/Windows/Temp/.ntio-prefix.tmp")) goto fail;
+    tests++;
     if (vfs_unlink("/Windows/Temp/.ntio-phase1.tmp")) return -1;
-    DbgPrint("ntio: native file-object self-test PASS (%u checks)\n",tests);
+    DbgPrint("ntio: native file-object self-test PASS (%u checks)\\n",tests);
     return (int)tests;
 fail:
     if (h) close_handle(current,h);
     if (h2) close_handle(current,h2);
     if (dir) close_handle(current,dir);
     vfs_unlink("/Windows/Temp/.ntio-phase1.tmp");
-    DbgPrint("ntio: native file-object self-test FAILED after %u checks (status=%08x)\n",tests,s);
+    vfs_unlink("/Windows/Temp/.ntio-relative.tmp");
+    DbgPrint("ntio: native file-object self-test FAILED after %u checks (status=%08x)\\n",tests,s);
     return -1;
 }
