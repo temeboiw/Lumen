@@ -382,7 +382,7 @@ static int ix_encode_runlist(const uint64_t*clusters,uint32_t count,uint8_t*out,
     for(uint32_t i=0;i<count;){
         uint32_t run=1;while(i+run<count&&clusters[i+run]==clusters[i]+run)run++;
         if(clusters[i]>INT64_MAX||used+10>=capacity)return -1;
-        int64_t delta=(int64_t)clusters[i]-previous;out[used++]=0x11;out[used++]=(uint8_t)run;
+        int64_t delta=(int64_t)clusters[i]-previous;out[used++]=0x81;out[used++]=(uint8_t)run;
         for(uint32_t b=0;b<8;b++)out[used++]=(uint8_t)((uint64_t)delta>>(8*b));
         previous=(int64_t)clusters[i];i+=run;
     }
