@@ -1,4 +1,4 @@
-# tools/env.sh - toolchain discovery + sanity checks, sourced by build.sh, build_kernel.sh, tools/mkiso.sh.
+# tools/env.sh - toolchain discovery + sanity checks, sourced by build scripts.
 # Written for plain Linux AND proot / proot-distro / Termux: no root, no mounts, no loop devices needed.
 # Override any tool from the environment, e.g.:  CLANG=clang-18 LLD_LINK=lld-link-18 sh build.sh
 
@@ -13,11 +13,11 @@ pwait() { _bad=0; for _p in $PIDS; do wait "$_p" || _bad=1; done; PIDS=""; NPIDS
 pjob() { PIDS="$PIDS $1"; NPIDS=$((NPIDS + 1)); if [ "$NPIDS" -ge "$JOBS" ]; then pwait; fi; }
 
 pkg_hint() {
-    if command -v apt-get >/dev/null 2>&1; then echo "apt-get install -y clang lld xorriso mtools python3"
-    elif command -v apk >/dev/null 2>&1; then echo "apk add clang lld xorriso mtools python3"
-    elif command -v pacman >/dev/null 2>&1; then echo "pacman -S --needed clang lld libisoburn mtools python"
-    elif command -v dnf >/dev/null 2>&1; then echo "dnf install -y clang lld xorriso mtools python3"
-    else echo "install clang, lld, xorriso, mtools and python3 with your package manager"; fi
+    if command -v apt-get >/dev/null 2>&1; then echo "apt-get install -y clang lld mtools dosfstools ntfs-3g gdisk python3"
+    elif command -v apk >/dev/null 2>&1; then echo "apk add clang lld mtools dosfstools ntfs-3g gptfdisk python3"
+    elif command -v pacman >/dev/null 2>&1; then echo "pacman -S --needed clang lld mtools dosfstools ntfs-3g gptfdisk python"
+    elif command -v dnf >/dev/null 2>&1; then echo "dnf install -y clang lld mtools dosfstools ntfs-3g gdisk python3"
+    else echo "install clang, lld, mtools, dosfstools, ntfs-3g, gdisk and python3 with your package manager"; fi
 }
 
 # find_llvm NAME: plain name, then NAME-<version>, then /usr/lib/llvm-<version>/bin/NAME (Debian) and llvm<version> (Alpine)
