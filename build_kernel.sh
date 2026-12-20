@@ -42,11 +42,11 @@ $CLANG $CF -c drivers/i8042prt.c -o $B/i8042prt.o
 $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/i8042prt.sys $B/i8042prt.o $B/ntoskrnl.lib $B/hal.lib
 $CLANG $CF -c drivers/basicdisplay.c -o $B/basicdisplay.o
 $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/basicdisplay.sys $B/basicdisplay.o $B/ntoskrnl.lib $B/hal.lib
-for d in bochsvga viogpudo nvprobe; do
+for d in bochsvga viogpudo nvprobe viostor; do
 (
   $CLANG $CF -c drivers/$d.c -o $B/$d.o
   $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/$d.sys $B/$d.o $B/ntoskrnl.lib $B/hal.lib
 ) & pjob $!
 done
 pwait
-ls -la $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $B/sys/disk.sys $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys
+ls -la $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $B/sys/disk.sys $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $B/sys/viostor.sys
