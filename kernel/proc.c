@@ -409,7 +409,7 @@ int proc_spawn(const char *cmdline, int parent) {
     size_t len = strlen(cmdline); if (len > 255) len = 255;
     memcpy(buf, cmdline, len); buf[len] = 0;
     for(char*p=buf;*p&&argc<8;){
-        while(*p==' '||*p=='\\t')p++;
+        while(*p==' '||*p=='\t')p++;
         if(!*p)break;
         if(*p=='"'){
             p++;argv[argc++]=p;
@@ -417,7 +417,7 @@ int proc_spawn(const char *cmdline, int parent) {
             if(*p)*p++=0;
         }else{
             argv[argc++]=p;
-            while(*p&&*p!=' '&&*p!='\\t')p++;
+            while(*p&&*p!=' '&&*p!='\t')p++;
             if(*p)*p++=0;
         }
     }
