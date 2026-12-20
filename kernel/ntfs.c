@@ -169,7 +169,7 @@ static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,co
             const uint8_t*ih=root+16;uint32_t q=16+eo,end=16+il;while(q+16<=end){uint16_t el=le16(root+q+8),kl=le16(root+q+10),fl=le16(root+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(!(fl&2)&&ntfs_index_entry_match(root+q,el,kl,name,outref,outdir)){if(name)return 0;if(found++==wanted)return 0;}if(fl&2)break;q+=el;}
             if(!(flags&1u))return -1;
             uint8_t bitmap[8192];uint64_t bitmap_size=0;long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,bitmap,sizeof bitmap,&bitmap_size);if(bn<0||bitmap_size>sizeof bitmap)return -1;
-            uint64_t alloc_size=0;if(ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,0,0,&alloc_size)<0||!alloc_size||alloc_size%block_size)return -1;
+            uint64_t alloc_size=0;uint8_t size_probe=0;if(ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,&size_probe,0,&alloc_size)<0||!alloc_size||alloc_size%block_size)return -1;
             uint8_t block[65536];uint64_t blocks=alloc_size/block_size;if(blocks>bitmap_size*8)blocks=bitmap_size*8;
             for(uint64_t bi=0;bi<blocks;bi++){if(!(bitmap[bi>>3]&(1u<<(bi&7))))continue;uint64_t got=0;long long nr=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",bi*block_size,block,block_size,&got);if(nr!=(long long)block_size||got<block_size||memcmp(block,"INDX",4))return -1;
                 uint16_t usa=le16(block+4),uc=le16(block+6);uint32_t sectors=block_size/v->sector_size;if(!sectors||block_size%v->sector_size||uc!=sectors+1||usa<24||usa+(uint32_t)uc*2>block_size)return -1;uint16_t seq=le16(block+usa);int fix=1;for(uint32_t si=0;si<sectors;si++){uint8_t*tail=block+(si+1)*v->sector_size-2;if(le16(tail)!=seq){fix=0;break;}memcpy(tail,block+usa+2*(si+1),2);}if(!fix)return -1;
@@ -653,7 +653,7 @@ int NtfsRunIndexSelfTest(void){
     result=0;
 cleanup:
     if(!v->dirty){
-        for(uint32_t i=0;i<allocated&&!v->dirty;i++)if(refs[i])ix_mutate(v,rootref,refs[i],1);
+        if(result!=0)for(uint32_t i=0;i<allocated&&!v->dirty;i++)if(refs[i])ix_mutate(v,rootref,refs[i],1);
         if(!v->dirty&&read_checked_mft_reference(v,rootref,ntfs_ix_rec)==0){uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(!ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)){int absent=1;for(uint32_t i=0;i<allocated;i++)for(uint32_t j=0;j<ntfs_ix_count;j++)if(refs[i]&&le64(ntfs_ix_entries[j].bytes)==refs[i])absent=0;if(absent){for(uint32_t i=0;i<allocated;i++)if(ntfs_free_mft_record(v,recnos[i])){result=-1;break;}}else result=-1;}else result=-1;}else result=-1;
     }
 done:
@@ -775,7 +775,7 @@ static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fi
    initializing the corresponding FILE record; a failed initialization leaves
    the bit allocated rather than exposing a partially initialized free slot. */
 static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
-    if(!v||v->dirty)return -1;uint8_t mft[65536];if(read_mft_record(v,0,mft))return -1;
+    if(!v||v->dirty)return -1;static uint8_t mft[65536],fresh[65536],old_record[65536];if(read_mft_record(v,0,mft))return -1;
     uint64_t bitmap_size=0;uint8_t size_probe=0;if(ntfs_read_attr_stream(v,mft,le32(mft+24),0xB0,"",0,&size_probe,0,&bitmap_size)<0||!bitmap_size)return -1;
     uint64_t max_records=bitmap_size*8;if(max_records>0xFFFFFFFFULL)max_records=0xFFFFFFFFULL;
     uint64_t mft_ref=((uint64_t)le16(mft+16)<<48);
@@ -785,8 +785,8 @@ static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
         uint8_t mask=(uint8_t)(1u<<(recno&7));if(value&mask)continue;
         value|=mask;
         if(ntfs_write_attr_stream(v,mft_ref,0xB0,"",byte,&value,1)!=1)return -1;
-        uint8_t old_record[65536];uint16_t record_sequence=1;if(!read_mft_record(v,recno,old_record)){record_sequence=(uint16_t)(le16(old_record+16)+1);if(!record_sequence)record_sequence=1;}
-        uint8_t fresh[65536];memset(fresh,0,v->record_size);memcpy(fresh,"FILE",4);
+        uint16_t record_sequence=1;if(!read_mft_record(v,recno,old_record)){record_sequence=(uint16_t)(le16(old_record+16)+1);if(!record_sequence)record_sequence=1;}
+        memset(fresh,0,v->record_size);memcpy(fresh,"FILE",4);
         uint32_t sectors=v->record_size/v->sector_size;uint16_t usa=48,count=(uint16_t)(sectors+1);
         uint32_t first=(uint32_t)((usa+(uint32_t)count*2+7u)&~7u);
         if(first+4>v->record_size)return -1;
