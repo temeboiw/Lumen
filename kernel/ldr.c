@@ -560,9 +560,6 @@ void LdrInitProcess(proc_t *p, int wow, uint64_t exe_base, const char *exe_name)
     if (wow) {
         const char *n; uint32_t b, s, e;
         for (int i = 0; Wow64StaticModule(i, &n, &b, &s, &e); i++) ldr_register_static(n, dir, b, 0, 0);
-    } else {
-        const char *n; uint64_t b;
-        for (int i = 0; ProcStaticDll64(i, &n, &b); i++) ldr_register_static(n, dir, b, 1, 0);
     }
 }
 
