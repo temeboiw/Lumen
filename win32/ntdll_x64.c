@@ -358,6 +358,12 @@ __declspec(dllexport) NTSTATUS NtFlushBuffersFile(HANDLE h,IO_STATUS_BLOCK *ios)
     return nt_io_call(&r,ios);
 }
 __declspec(dllexport) NTSTATUS NtClose(HANDLE h) {
+    if ((h&0xF0000000u)==0x70000000u) {
+        register uint64_t nr __asm__("rax")=SYS_THREAD_CLOSE;
+        register uint64_t arg __asm__("rdi")=(uint32_t)h&0x0FFFFFFFu;
+        __asm__ volatile("syscall":"+a"(nr):"D"(arg):"rcx","r11","memory");
+        return (int32_t)nr==0?0:(NTSTATUS)0xC0000008u;
+    }
     NT_IO_REQUEST r={0};r.operation=NT_IO_CLOSE;r.handle=h;
     return nt_io_call(&r,0);
 }
