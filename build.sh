@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 B=build; mkdir -p $B/user
 . tools/env.sh
 check_toolchain
-check_iso_tools            # fail now, not after the whole compile
+check_disk_tools           # fail now, not after the whole compile
 echo "== toolchain: $CLANG | $LLD_LINK"
 python3 tools/gen_w32_stubs.py            # kernel32/advapi32/ole32/user32 additions + stub DLLs for NVIDIA's installer modules
 
@@ -301,6 +301,6 @@ if [ -d extras ]; then
   done
 fi
 
-# 5. boot volume image + ISO
-echo "== [5/5] boot volume + ISO"
-sh tools/mkiso.sh
+# 5. GPT disk image with FAT32 EFI and NTFS data partitions
+echo "== [5/5] GPT disk image"
+sh tools/mkdisk.sh
