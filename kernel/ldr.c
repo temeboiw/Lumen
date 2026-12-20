@@ -500,9 +500,10 @@ int LdrMapProcessImage(proc_t *p, const uint8_t *image, uint64_t fsz,
 
     ldr_mod_t *m = &S->m[0];
     memset(m, 0, sizeof *m);
-    size_t nn = strlen(exe_name ? exe_name : "process.exe");
+    const char *en = exe_name ? exe_name : "process.exe";
+    size_t nn = strlen(en);
     if (nn >= sizeof m->name) nn = sizeof m->name - 1;
-    for (size_t i = 0; i < nn; i++) m->name[i] = (char)ldr_lower((unsigned char)exe_name[i]);
+    for (size_t i = 0; i < nn; i++) m->name[i] = (char)ldr_lower((unsigned char)en[i]);
     m->name[nn] = 0;
     m->base = base; m->size = (uint32_t)size; m->is64 = 1;
     m->entry = im.entry ? base + im.entry : 0;
