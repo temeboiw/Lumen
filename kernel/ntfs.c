@@ -608,7 +608,7 @@ int NtfsDeleteDirectoryEntry(const char*directory,const char*child){
 
 int NtfsReadDirectory(const char*path,int index,dirent_t*out){
     if(!path||!out||index<0)return -1;
-    for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if(volumes[vi].valid&&volumes[vi].root_valid){ntfs_volume_t*v=&volumes[vi];uint64_t ref;if(ntfs_find_path(v,path,&ref))continue;uint8_t rec[65536];if(ref==5){if(read_mft_record(v,5,rec))return -1;}else if(read_checked_mft_reference(v,ref,rec))return -1;if(!(le16(rec+22)&2))return -1;
+    for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if((int)vi==ntfs_mount_index&&volumes[vi].valid&&volumes[vi].root_valid){ntfs_volume_t*v=&volumes[vi];uint64_t ref;if(ntfs_find_path(v,path,&ref))continue;uint8_t rec[65536];if(ref==5){if(read_mft_record(v,5,rec))return -1;}else if(read_checked_mft_reference(v,ref,rec))return -1;if(!(le16(rec+22)&2))return -1;
         if(ntfs_index_entries(v,rec,le32(rec+24),0,index,0,out)==0){uint64_t child;if(ntfs_index_find(v,ref,out->name,&child))return -1;uint8_t cr[65536];if(read_checked_mft_reference(v,child,cr))return -1;if(le16(cr+22)&2)out->type=2;return 0;}return -1;
     }return -1;
 }
