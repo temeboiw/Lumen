@@ -231,6 +231,7 @@ static int ntfs_set_volume_dirty(ntfs_volume_t*v,int dirty){
     if(IoWriteBlocks(v->device_id,v->first_lba,1,b))return -1;v->volume_flags=flags;v->dirty=dirty;return 0;
 }
 
+static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fixed);
 /* Write a logical NTFS stream through its existing mapping pairs. The caller
    serializes metadata updates with the volume lock. Only initialized,
    uncompressed, unencrypted, non-sparse streams are writable here. */
@@ -241,7 +242,13 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
     for(uint32_t p=first;p+24<=used;){
         uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if(type==wanted_type&&ntfs_attr_name_is(rec+p,al,name)){
-            if(!rec[p+8]||al<64)return -1;
+            if(!rec[p+8]){
+                uint32_t value_len=le32(rec+p+16);uint16_t value_off=le16(rec+p+20);
+                if(value_off>al||value_len>al-value_off||offset>value_len||length>value_len-offset)return -1;
+                memcpy(rec+p+value_off+offset,buffer,(size_t)length);
+                return ntfs_write_mft_record(v,reference&0x0000FFFFFFFFFFFFULL,rec)?-1:(long long)length;
+            }
+            if(al<64)return -1;
             uint16_t af=le16(rec+p+12);if(af&(0x0001u|0x4000u|0x8000u))return -1;
             uint64_t size=le64(rec+p+48),initialized=le64(rec+p+56);
             if(offset>size||length>size-offset||offset+length>initialized)return -1;
@@ -325,7 +332,9 @@ static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
         fresh[44]=(uint8_t)recno;fresh[45]=(uint8_t)(recno>>8);fresh[46]=(uint8_t)(recno>>16);fresh[47]=(uint8_t)(recno>>24);
         fresh[first]=0xFF;fresh[first+1]=0xFF;fresh[first+2]=0xFF;fresh[first+3]=0xFF;
         uint16_t seq=1;fresh[usa]=(uint8_t)seq;fresh[usa+1]=(uint8_t)(seq>>8);
-        for(uint32_t si=0;si<sectors;si++){uint8_t*tail=fresh+(si+1)*v->sector_size-2;fresh[usa+2+si*2]=tail[0];fresh[usa+3+si*2]=tail[1];tail[0]=(uint8_t)seq;tail[1]=(uint8_t)(seq>>8);}
+        /* fresh is kept in the same fixed-up representation returned by
+           read_mft_record: original sector-tail bytes are zero. The writer
+           constructs the on-disk USA sequence and protected tails. */
         if(ntfs_write_mft_record(v,recno,fresh))return -1;
         return (long long)recno;
     }
