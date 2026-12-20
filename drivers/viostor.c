@@ -133,7 +133,7 @@ static int vio_start(const pci_info_t *p) {
     w32(v->common,0x00,0); uint32_t f0=r32(v->common,0x04);
     w32(v->common,0x00,1); uint32_t f1=r32(v->common,0x04);
     if (!(f1 & (1u << (VIRTIO_F_VERSION1-32)))) { DbgPrint("viostor: device lacks VERSION_1\n"); return -1; }
-    w32(v->common,0x08,0); w32(v->common,0x0C,0);
+    w32(v->common,0x08,0); w32(v->common,0x0C,(f0 & (1u<<VIRTIO_F_RO)) ? (1u<<VIRTIO_F_RO) : 0);
     w32(v->common,0x08,1); w32(v->common,0x0C,1u << (VIRTIO_F_VERSION1-32));
     w8(v->common,0x14,VIRTIO_STATUS_ACK|VIRTIO_STATUS_DRV|VIRTIO_STATUS_OK);
     if (!(r8(v->common,0x14)&VIRTIO_STATUS_OK)) return -1;
