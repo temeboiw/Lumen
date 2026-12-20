@@ -57,18 +57,19 @@ for f in extras/*; do
   [ -f "$f" ] || continue
   mc "$f" "$S/"
 done
-# Preserve the complete extras directory tree (including NVI2) on the EFI volume.
+# Preserve extras recursively. Create each destination directory explicitly and
+# fail immediately if mtools cannot create it; never hide a missing directory.
 if [ -d extras ]; then
   find extras -mindepth 1 -type d -print | sort | while IFS= read -r d; do
     rel=${d#extras/}
     dst="::/Windows/System32/$rel"
-    mmd -i "$ESP" "$dst" 2>/dev/null || true
+    mmd -i "$ESP" "$dst"
   done
   find extras -mindepth 2 -type f -print | sort | while IFS= read -r f; do
     rel=${f#extras/}
     dir=${rel%/*}
     dst="::/Windows/System32/$dir"
-    mc "$f" "$dst/"
+    mc "$f" "$dst"
   done
 fi
 
