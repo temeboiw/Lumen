@@ -242,11 +242,13 @@ static int ix_name_compare(const uint8_t*a,const uint8_t*b){
     return a[65]==b[65]?0:(a[65]<b[65]?-1:1);
 }
 static int ix_entry_compare(const ntfs_ix_entry_t*a,const ntfs_ix_entry_t*b){return ix_name_compare(a->bytes+16,b->bytes+16);}
+static int ix_same_filename(const uint8_t*a,const uint8_t*b){if(a[64]!=b[64])return 0;for(uint32_t i=0;i<a[64];i++)if(ntfs_ix_upcase[le16(a+66+i*2)]!=ntfs_ix_upcase[le16(b+66+i*2)])return 0;return 1;}
 static void ix_sort_entries(void){
     for(uint32_t i=1;i<ntfs_ix_count;i++){ntfs_ix_entry_t x=ntfs_ix_entries[i];uint32_t j=i;while(j&&ix_entry_compare(&ntfs_ix_entries[j-1],&x)>0){ntfs_ix_entries[j]=ntfs_ix_entries[j-1];j--;}ntfs_ix_entries[j]=x;}
 }
 static int ix_add_raw(const uint8_t*e,uint16_t el,uint16_t kl){
     if(ntfs_ix_count>=NTFS_IX_MAX_ENTRIES||kl<66||kl>NTFS_IX_KEY_MAX||el<16+kl)return -1;
+    if(!((uint32_t)66+(uint32_t)e[16+64]*2<=kl)||!e[16+64])return -1;
     uint32_t n=ix_align8(16u+kl);if(n>NTFS_IX_ENTRY_MAX)return -1;
     ntfs_ix_entry_t*x=&ntfs_ix_entries[ntfs_ix_count++];memset(x,0,sizeof(*x));x->len=(uint16_t)n;x->keylen=kl;
     memcpy(x->bytes,e,16+kl);ix_put16(x->bytes+8,(uint16_t)n);ix_put16(x->bytes+10,kl);ix_put16(x->bytes+12,0);return 0;
@@ -366,18 +368,18 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     if(!(le16(ntfs_ix_rec+22)&2))return -1;
     uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;
     if(ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms))return -1;
+    if(ix_load_upcase(v))return -1;
     uint32_t used=le32(ntfs_ix_childrec+24),first=le32(ntfs_ix_childrec+20);if(first<48||used>v->record_size)return -1;
     uint8_t key[NTFS_IX_KEY_MAX];uint32_t keylen=0;int have=0;
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=ntfs_ix_childrec+p+vo;if(vl<66||vl>sizeof key)continue;if((le64(k)&0x0000FFFFFFFFFFFFULL)==(dir&0x0000FFFFFFFFFFFFULL)){memcpy(key,k,vl);keylen=vl;have=1;break;}}
+        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=ntfs_ix_childrec+p+vo;if(vl<66||vl>sizeof key||!k[64]||66u+(uint32_t)k[64]*2u>vl)continue;if((le64(k)&0x0000FFFFFFFFFFFFULL)==(dir&0x0000FFFFFFFFFFFFULL)){memcpy(key,k,vl);keylen=vl;have=1;break;}}
         p+=al;
     }
     if(!have)return -1;
     uint32_t found=UINT32_MAX;
     for(uint32_t i=0;i<ntfs_ix_count;i++)if(le64(ntfs_ix_entries[i].bytes)==child&&ntfs_ix_entries[i].keylen==keylen&&!memcmp(ntfs_ix_entries[i].bytes+16,key,keylen)){found=i;break;}
     if(remove){if(found==UINT32_MAX)return -1;for(uint32_t i=found+1;i<ntfs_ix_count;i++)ntfs_ix_entries[i-1]=ntfs_ix_entries[i];ntfs_ix_count--;}
-    else{if(found!=UINT32_MAX)return -1;uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);if(ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen))return -1;}
-    if(ix_load_upcase(v))return -1;
+    else{if(found!=UINT32_MAX)return -1;for(uint32_t i=0;i<ntfs_ix_count;i++)if(ix_same_filename(ntfs_ix_entries[i].bytes+16,key))return -1;uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);if(ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen))return -1;}
     ix_sort_entries();
     uint32_t root_cap=le32(ntfs_ix_rec+28)-le32(ntfs_ix_rec+24)+le32(ntfs_ix_rec+ra+4)-64;
     uint32_t rootbytes=0;for(uint32_t i=0;i<ntfs_ix_count;i++){if(rootbytes+ntfs_ix_entries[i].len>sizeof ntfs_ix_rootdata)return -1;memcpy(ntfs_ix_rootdata+rootbytes,ntfs_ix_entries[i].bytes,ntfs_ix_entries[i].len);rootbytes+=ntfs_ix_entries[i].len;}
