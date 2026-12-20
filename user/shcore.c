@@ -170,7 +170,7 @@ static void cmd_stat(const char*arg){
     char p[96];dirent_t d;abspath(arg,p);
     if(sys_stat(p,&d)){sh_printf(C_ERR "stat: %s: not found\\n" C_RST,arg);return;}
     char wp[100];int o=0;wp[o++]='C';wp[o++]=':';
-    for(const char*q=p;*q&&o<98;q++)wp[o++]=*q=='/'?'\\\\':*q;wp[o]=0;
+    for(const char*q=p;*q&&o<98;q++)wp[o++]=*q=='/'?'\\':*q;wp[o]=0;
     sh_printf("  %s\\n  Type: %s\\n  Size: %llu bytes\\n",wp,d.type==2?"Directory":"File",(unsigned long long)d.size);
 }
 static void cmd_mem(void) {
@@ -351,9 +351,9 @@ int sh_exec(const char *line, int *arg) {
 
     char name[96];const char*q=p;size_t cl=0;int command_quoted=0;
     if(*q=='"'){command_quoted=1;q++;}
-    while(*q&&(command_quoted?*q!='"':*q!=' '&&*q!='\\t')){if(cl+1<sizeof name)name[cl++]=*q;q++;}
+    while(*q&&(command_quoted?*q!='"':*q!=' '&&*q!='\t')){if(cl+1<sizeof name)name[cl++]=*q;q++;}
     name[cl]=0;if(command_quoted&&*q=='"')q++;
-    char *arg_s=(char*)q;while(*arg_s==' '||*arg_s=='\\t')arg_s++;
+    char *arg_s=(char*)q;while(*arg_s==' '||*arg_s=='\t')arg_s++;
     char *rest=arg_s;
     char cmd[96]; for (size_t i = 0; i <= cl; i++) cmd[i] = name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + 32) : name[i];
     if (cmd[0] == 'c' && cmd[1] == 'd' && (cmd[2] == '.' || cmd[2] == '\\' || cmd[2] == '/')) {   /* cd.. and cd\ */
