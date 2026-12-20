@@ -112,11 +112,11 @@ enum { P_FREE = 0, P_RUN, P_BLOCKED, P_ZOMBIE };
 enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP, W_TID };
 typedef struct { int kind; int node; uint64_t size, pos; int flags; char path[96]; } fd_t;
 #define MAX_FD 32
+typedef struct nt_file_object nt_file_object_t;
 typedef struct {
-    uint32_t generation, references, granted_access, share_access;
-    int32_t fd;
-    uint8_t used, directory;
-    char path[96];
+    uint32_t generation;
+    uint8_t used;
+    nt_file_object_t *object;
 } nt_file_handle_t;
 #define MAX_NT_HANDLES 32
 typedef struct proc {

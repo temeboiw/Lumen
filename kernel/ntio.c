@@ -44,6 +44,15 @@
 #define HANDLE_GEN_MASK   0x01FFFFFFu
 #define MAX_TRANSFER      (1024u * 1024u)
 
+struct nt_file_object {
+    uint32_t references, granted_access, share_access;
+    proc_t *owner;
+    int32_t fd;
+    uint8_t used, directory;
+    char path[96];
+};
+static nt_file_object_t file_objects[MAX_PROC * MAX_NT_HANDLES];
+
 static int is_sep(char c) { return c=='/'||c=='\\'; }
 static int prefix_ci(const char *s,const char *p) {
     while (*p) {
@@ -80,53 +89,66 @@ static int normalize(const char *in,char out[96]) {
     }
     out[at]=0; return 0;
 }
-static nt_file_handle_t *lookup(proc_t *p,uint64_t value) {
+static nt_file_object_t *lookup(proc_t *p,uint64_t value) {
     uint32_t h=(uint32_t)value;
     if ((value>>32)||(h&HANDLE_TAG_MASK)!=HANDLE_TAG) return 0;
     uint32_t slot=h&31u,gen=(h>>5)&HANDLE_GEN_MASK;
     if (!gen) return 0;
-    nt_file_handle_t *o=&p->nt_handles[slot];
-    return o->used&&o->generation==gen?o:0;
+    nt_file_handle_t *entry=&p->nt_handles[slot];
+    if (!entry->used||entry->generation!=gen||!entry->object||!entry->object->used) return 0;
+    return entry->object;
+}
+static int object_reference(nt_file_object_t *o) {
+    if (!o||!o->used||o->references==UINT32_MAX) return 0;
+    o->references++; return 1;
+}
+static void object_dereference(nt_file_object_t *o) {
+    if (!o||!o->used||!o->references) return;
+    if (--o->references) return;
+    if (o->fd>=0&&o->owner) vfs_close(o->owner,o->fd);
+    memset(o,0,sizeof *o);
 }
 static uint64_t allocate(proc_t *p,const char *path,int fd,int directory,uint32_t access,uint32_t share) {
-    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
-        nt_file_handle_t *o=&p->nt_handles[i];
-        if (o->used) continue;
-        uint32_t gen=(o->generation+1u)&HANDLE_GEN_MASK;
-        if (!gen) gen=1;
-        memset(o,0,sizeof *o); o->generation=gen; o->references=1;
-        o->fd=fd; o->granted_access=access; o->share_access=share;
-        o->used=1; o->directory=(uint8_t)directory;
-        memcpy(o->path,path,strlen(path)+1);
-        return (uint64_t)(HANDLE_TAG|(gen<<5)|i);
-    }
-    return 0;
+    uint32_t slot=MAX_NT_HANDLES; nt_file_object_t *o=0;
+    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) if (!p->nt_handles[i].used) { slot=i; break; }
+    if (slot==MAX_NT_HANDLES) return 0;
+    for (uint32_t i=0;i<MAX_PROC*MAX_NT_HANDLES;i++) if (!file_objects[i].used) { o=&file_objects[i]; break; }
+    if (!o) return 0;
+    nt_file_handle_t *entry=&p->nt_handles[slot];
+    uint32_t gen=(entry->generation+1u)&HANDLE_GEN_MASK;
+    if (!gen) gen=1;
+    memset(o,0,sizeof *o); o->references=1; o->owner=p; o->fd=fd;
+    o->granted_access=access; o->share_access=share; o->used=1;
+    o->directory=(uint8_t)directory; memcpy(o->path,path,strlen(path)+1);
+    entry->generation=gen; entry->object=o; entry->used=1;
+    return (uint64_t)(HANDLE_TAG|(gen<<5)|slot);
 }
 static uint32_t close_handle(proc_t *p,uint64_t h) {
-    nt_file_handle_t *o=lookup(p,h);
-    if (!o) return ST_INVALID_HANDLE;
-    if (o->references>1) { o->references--; return ST_SUCCESS; }
-    if (o->fd>=0) vfs_close(p,o->fd);
-    o->fd=-1; o->used=0; o->references=0; o->directory=0;
-    o->granted_access=0; o->share_access=0; o->path[0]=0;
+    uint32_t v=(uint32_t)h;
+    if ((h>>32)||(v&HANDLE_TAG_MASK)!=HANDLE_TAG) return ST_INVALID_HANDLE;
+    uint32_t slot=v&31u,gen=(v>>5)&HANDLE_GEN_MASK;
+    nt_file_handle_t *entry=&p->nt_handles[slot];
+    if (!gen||!entry->used||entry->generation!=gen||!entry->object) return ST_INVALID_HANDLE;
+    nt_file_object_t *o=entry->object;
+    entry->used=0; entry->object=0;
+    object_dereference(o);
     return ST_SUCCESS;
 }
 void NtIoCloseProcess(proc_t *p) {
     if (!p) return;
-    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
-        nt_file_handle_t *o=&p->nt_handles[i];
-        if (!o->used) continue;
-        if (o->fd>=0) vfs_close(p,o->fd);
-        o->used=0; o->references=0; o->fd=-1; o->path[0]=0;
+    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) if (p->nt_handles[i].used) {
+        uint32_t h=HANDLE_TAG|(p->nt_handles[i].generation<<5)|i;
+        close_handle(p,h);
     }
 }
-static int share_ok(proc_t *p,const char *path,uint32_t access,uint32_t share) {
+static int share_ok(const char *path,uint32_t access,uint32_t share) {
     uint32_t rd=(access&(F_READ_DATA|G_READ|G_ALL))!=0;
     uint32_t wr=(access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
     uint32_t del=(access&F_DELETE)!=0;
-    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
-        nt_file_handle_t *o=&p->nt_handles[i];
-        if (!o->used||kstricmp(o->path,path)) continue;
+    for (uint32_t pi=0;pi<MAX_PROC;pi++) for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
+        nt_file_handle_t *entry=&procs[pi].nt_handles[i];
+        nt_file_object_t *o=entry->used?entry->object:0;
+        if (!o||!o->used||kstricmp(o->path,path)) continue;
         uint32_t oldrd=(o->granted_access&(F_READ_DATA|G_READ|G_ALL))!=0;
         uint32_t oldwr=(o->granted_access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
         uint32_t olddel=(o->granted_access&F_DELETE)!=0;
@@ -141,14 +163,16 @@ static uint32_t resolve_path(proc_t *p,uint64_t root,const char *name,char out[9
     int absolute=is_sep(name[0])||
         (((name[0]>='A'&&name[0]<='Z')||(name[0]>='a'&&name[0]<='z'))&&name[1]==':');
     if (!absolute&&root) {
-        nt_file_handle_t *r=lookup(p,root);
+        nt_file_object_t *r=lookup(p,root);
         if (!r) return ST_INVALID_HANDLE;
-        if (!r->directory) return ST_NOT_A_DIRECTORY;
+        if (!object_reference(r)) return ST_INVALID_HANDLE;
+        if (!r->directory) { object_dereference(r); return ST_NOT_A_DIRECTORY; }
         size_t a=strlen(r->path),b=strlen(name);
-        if (a+b+2>sizeof joined) return ST_NAME_INVALID;
+        if (a+b+2>sizeof joined) { object_dereference(r); return ST_NAME_INVALID; }
         memcpy(joined,r->path,a);
         if (a>1) joined[a++]='/';
         memcpy(joined+a,name,b+1);
+        object_dereference(r);
         return normalize(joined,out)?ST_NAME_INVALID:ST_SUCCESS;
     }
     return normalize(name,out)?ST_NAME_INVALID:ST_SUCCESS;
@@ -170,7 +194,7 @@ static uint32_t create_path(proc_t *p,const char *path,uint32_t access,uint32_t 
     } else if (!exists&&!(access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))) {
         return ST_ACCESS_DENIED;
     }
-    if (!share_ok(p,path,access,share)) return ST_SHARING_VIOLATION;
+    if (!share_ok(path,access,share)) return ST_SHARING_VIOLATION;
     int fd=-1;
     if (!want_dir) {
         int flags=0;
@@ -192,7 +216,7 @@ static uint32_t create_path(proc_t *p,const char *path,uint32_t access,uint32_t 
 }
 static uint32_t transfer(proc_t *p,uint64_t h,void *buffer,uint64_t length,
                          int64_t offset,int write,int user,uint32_t *information) {
-    nt_file_handle_t *o=lookup(p,h);
+    nt_file_object_t *o=lookup(p,h);
     if (!o) return ST_INVALID_HANDLE;
     if (o->directory||o->fd<0) return ST_FILE_IS_DIRECTORY;
     if (length>MAX_TRANSFER||(!buffer&&length)) return ST_INVALID_PARAMETER;
@@ -200,8 +224,8 @@ static uint32_t transfer(proc_t *p,uint64_t h,void *buffer,uint64_t length,
     if (!(o->granted_access&required)) return ST_ACCESS_DENIED;
     if (user&&length&&!vmm_user_ok(p->cr3,(uint64_t)(uintptr_t)buffer,length,write?0:1))
         return ST_INVALID_PARAMETER;
-    if (offset!=INT64_MIN&&vfs_seek(p,o->fd,(long long)offset,0)<0) return ST_INVALID_PARAMETER;
-    long long n=write?vfs_write(p,o->fd,buffer,length):vfs_read(p,o->fd,buffer,length);
+    if (offset!=INT64_MIN&&vfs_seek(o->owner,o->fd,(long long)offset,0)<0) return ST_INVALID_PARAMETER;
+    long long n=write?vfs_write(o->owner,o->fd,buffer,length):vfs_read(o->owner,o->fd,buffer,length);
     if (n<0) return ST_DISK_FULL;
     *information=(uint32_t)n;
     if (!write&&length&&n==0) return ST_END_OF_FILE;
