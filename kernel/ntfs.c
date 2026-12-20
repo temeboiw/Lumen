@@ -10,8 +10,9 @@
 typedef struct {
     int device_id;
     uint64_t first_lba, last_lba, total_sectors, mft_lcn, mftmirr_lcn;
-    uint32_t sector_size, cluster_size;
-    int valid;
+    uint32_t sector_size, cluster_size, record_size;
+    uint8_t mft_runs[256]; uint16_t mft_runs_len;
+    int valid, mft_valid, root_valid;
 } ntfs_volume_t;
 static ntfs_volume_t volumes[NTFS_MAX_VOLUMES];
 static uint32_t ntfs_crc32(const uint8_t *p, size_t n) {
@@ -30,7 +31,38 @@ static int ntfs_boot(int id,uint64_t start,uint64_t length,uint32_t disk_sector,
     if((bps!=512&&bps!=4096)||bps!=disk_sector||!spc||(spc&(spc-1))||spc>128)return -1;
     uint64_t total=le64(b+40),mft=le64(b+48),mirror=le64(b+56);
     if(!total||total>length||mft>=total||mirror>=total)return -1;
-    memset(out,0,sizeof(*out));out->device_id=id;out->first_lba=start;out->last_lba=start+length-1;out->total_sectors=total;out->mft_lcn=mft;out->mftmirr_lcn=mirror;out->sector_size=bps;out->cluster_size=bps*spc;out->valid=1;return 0;
+    memset(out,0,sizeof(*out));out->device_id=id;out->first_lba=start;out->last_lba=start+length-1;out->total_sectors=total;out->mft_lcn=mft;out->mftmirr_lcn=mirror;out->sector_size=bps;out->cluster_size=bps*spc;int8_t cr=(int8_t)b[64];out->record_size=cr>0?(uint32_t)cr*out->cluster_size:(uint32_t)(1u<<(-cr));if(out->record_size<512||out->record_size>65536||out->record_size%bps)return -1;out->valid=1;return 0;
+}
+static uint64_t run_vcn_lcn(const uint8_t*r,uint16_t n,uint64_t wanted){
+    uint16_t p=0;uint64_t vcn=0;int64_t lcn=0;
+    while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return UINT64_MAX;
+        uint64_t len=0,delta=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;
+        if(b){for(uint8_t i=0;i<b;i++)delta|=(uint64_t)r[p+i]<<(8*i);if(r[p+b-1]&0x80)delta|=(~0ULL)<<(8*b);lcn+=(int64_t)delta;}p+=b;
+        if(wanted>=vcn&&wanted-vcn<len)return b?(uint64_t)lcn+(wanted-vcn):UINT64_MAX;vcn+=len;
+    }return UINT64_MAX;
+}
+static int read_mft_record(ntfs_volume_t*v,uint64_t index,uint8_t*out){
+    if(!v->mft_valid||!v->mft_runs_len)return -1;
+    uint64_t vcn=(index*(uint64_t)v->record_size)/v->cluster_size,off=(index*(uint64_t)v->record_size)%v->cluster_size;
+    uint64_t lcn=run_vcn_lcn(v->mft_runs,v->mft_runs_len,vcn);if(lcn==UINT64_MAX)return -1;
+    uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+off/v->sector_size;
+    uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16)return -1;
+    if(IoReadBlocks(v->device_id,lba,sectors,out))return -1;
+    if(memcmp(out,"FILE",4))return -1;
+    uint16_t usa=le16(out+4),count=le16(out+6);if(count!=sectors+1||usa+count*2>v->record_size)return -1;
+    uint16_t seq=le16(out+usa);
+    for(uint32_t i=0;i<sectors;i++){uint8_t*tail=out+(i+1)*v->sector_size-2;if(le16(tail)!=seq)return -1;memcpy(tail,out+usa+2*(i+1),2);}
+    return 0;
+}
+static int parse_mft(ntfs_volume_t*v){
+    uint8_t rec[65536];if(v->record_size>sizeof rec||read_mft_record(v,0,rec))return -1;
+    uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
+    uint32_t p=first;while(p+8<=used){uint32_t type=le32(rec+p);if(type==0xFFFFFFFFu)break;uint32_t len=le32(rec+p+4);if(len<24||p+len>used)return -1;
+        if(type==0x80&&rec[p+8]){uint16_t ro=le16(rec+p+32);uint32_t rl=le32(rec+p+16);if(ro>=len||rl>256)return -1;memcpy(v->mft_runs,rec+p+ro,rl);v->mft_runs_len=(uint16_t)rl;v->mft_valid=1;break;}p+=len;}
+    if(!v->mft_valid)return -1;
+    if(read_mft_record(v,5,rec))return -1;
+    if(le32(rec+20)>=48&&le32(rec+24)<=v->record_size)v->root_valid=1;
+    return v->root_valid?0:-1;
 }
 static int scan_gpt(int id,const IO_BLOCK_DEVICE_INFO*info){
     uint8_t h[4096],entry[GPT_MAX_ENTRIES*GPT_ENTRY_BYTES];if(info->SectorSize>sizeof h||IoReadBlocks(id,GPT_HEADER_LBA,1,h))return 0;
