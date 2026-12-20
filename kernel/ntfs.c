@@ -220,12 +220,13 @@ static void ntfs_volume_unlock(ntfs_volume_t*);
 #define NTFS_IX_MAX_BLOCKS 512
 #define NTFS_IX_ENTRY_MAX 528
 typedef struct { uint16_t len,keylen; uint8_t bytes[NTFS_IX_ENTRY_MAX]; } ntfs_ix_entry_t;
-typedef struct { uint64_t vcn; uint16_t max_entry; } ntfs_ix_node_t;
+typedef struct { uint64_t vcn; uint16_t max_entry,max_leaf_slot; } ntfs_ix_node_t;
 static ntfs_ix_entry_t ntfs_ix_entries[NTFS_IX_MAX_ENTRIES];
 static ntfs_ix_node_t ntfs_ix_nodes_a[NTFS_IX_MAX_BLOCKS],ntfs_ix_nodes_b[NTFS_IX_MAX_BLOCKS];
 static uint8_t ntfs_ix_bitmap[8192],ntfs_ix_new_bitmap[8192],ntfs_ix_block[65536];
-static uint16_t ntfs_ix_old_slots[NTFS_IX_MAX_BLOCKS];
+static uint16_t ntfs_ix_old_slots[NTFS_IX_MAX_BLOCKS],ntfs_ix_leaf_first[NTFS_IX_MAX_BLOCKS],ntfs_ix_leaf_count[NTFS_IX_MAX_BLOCKS];
 static uint32_t ntfs_ix_count,ntfs_ix_old_count;
+static uint8_t ntfs_ix_rec[65536],ntfs_ix_childrec[65536],ntfs_ix_rootdata[65536],ntfs_ix_rootentries[65536],ntfs_ix_builddata[65536];
 static volatile uint32_t ntfs_ix_workspace_lock;
 static void ix_put16(uint8_t*p,uint16_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);}
 static void ix_put32(uint8_t*p,uint32_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);}
@@ -318,15 +319,29 @@ static int ix_alloc_slot(ntfs_volume_t*v,uint64_t dir,uint32_t block_size,uint64
     (void)v;(void)dir;return -1;
 }
 static int ix_write_leaf(ntfs_volume_t*v,uint64_t dir,uint32_t bs,uint64_t as,uint64_t bm,uint32_t first,uint32_t count,ntfs_ix_node_t*out){
-    uint8_t data[65536];uint32_t q=0;for(uint32_t i=0;i<count;i++){ntfs_ix_entry_t*e=&ntfs_ix_entries[first+i];if(q+e->len>bs-80)return -1;memcpy(data+q,e->bytes,e->len);q+=e->len;}
-    uint32_t slot;if(ix_alloc_slot(v,dir,bs,as,bm,&slot)||ix_build_disk_node(v,dir,bs,slot,0,data,q,0))return -1;
-    out->vcn=((uint64_t)slot*bs)/v->cluster_size;out->max_entry=(uint16_t)(first+count-1);return 0;
+    uint32_t q=0;for(uint32_t i=0;i<count;i++){ntfs_ix_entry_t*e=&ntfs_ix_entries[first+i];if(q+e->len>bs-80)return -1;memcpy(ntfs_ix_builddata+q,e->bytes,e->len);q+=e->len;}
+    uint32_t slot;if(ix_alloc_slot(v,dir,bs,as,bm,&slot)||ix_build_disk_node(v,dir,bs,slot,0,ntfs_ix_builddata,q,0))return -1;
+    out->vcn=((uint64_t)slot*bs)/v->cluster_size;out->max_entry=(uint16_t)(first+count-1);out->max_leaf_slot=(uint16_t)slot;return 0;
+}
+static int ix_remove_leaf_key(ntfs_volume_t*v,uint64_t dir,uint32_t bs,uint32_t slot,uint16_t key_index){
+    if(read_mft_record(v,dir&0x0000FFFFFFFFFFFFULL,ntfs_ix_rec))return -1;
+    uint64_t got=0;long long n=ntfs_read_attr_stream(v,ntfs_ix_rec,le32(ntfs_ix_rec+24),0xA0,"$I30",(uint64_t)slot*bs,ntfs_ix_block,bs,&got);
+    if(n!=(long long)bs||got<bs||memcmp(ntfs_ix_block,"INDX",4)||ix_fix_block(v,ntfs_ix_block,bs))return -1;
+    uint32_t eo=le32(ntfs_ix_block+24),il=le32(ntfs_ix_block+28),q=24+eo,end=24+il,used=0;int removed=0;
+    while(q+16<=end){uint16_t el=le16(ntfs_ix_block+q+8),kl=le16(ntfs_ix_block+q+10),fl=le16(ntfs_ix_block+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(fl&2u)break;
+        if(!removed&&le64(ntfs_ix_block+q)==le64(ntfs_ix_entries[key_index].bytes)&&kl==ntfs_ix_entries[key_index].keylen&&!memcmp(ntfs_ix_block+q+16,ntfs_ix_entries[key_index].bytes+16,kl)){removed=1;q+=el;continue;}
+        if(used+el>bs-80)return -1;memcpy(ntfs_ix_builddata+used,ntfs_ix_block+q,el);used+=el;q+=el;
+    }
+    if(!removed)return -1;return ix_build_disk_node(v,dir,bs,slot,0,ntfs_ix_builddata,used,0);
 }
 static int ix_write_parent(ntfs_volume_t*v,uint64_t dir,uint32_t bs,uint64_t as,uint64_t bm,const ntfs_ix_node_t*children,uint32_t count,ntfs_ix_node_t*out){
-    uint8_t data[65536];uint32_t q=ix_make_internal_entries(children,count,data,bs-80);if(count<2||!q)return -1;
-    uint32_t slot;if(ix_alloc_slot(v,dir,bs,as,bm,&slot)||ix_build_disk_node(v,dir,bs,slot,1,data,q,children[count-1].vcn))return -1;
-    out->vcn=((uint64_t)slot*bs)/v->cluster_size;out->max_entry=children[count-1].max_entry;return 0;
+    uint32_t q=ix_make_internal_entries(children,count,ntfs_ix_builddata,bs-80);if(count<2||!q)return -1;
+    /* A B-tree separator is promoted out of its left subtree, not duplicated. */
+    for(uint32_t i=0;i+1<count;i++)if(ix_remove_leaf_key(v,dir,bs,children[i].max_leaf_slot,children[i].max_entry))return -1;
+    uint32_t slot;if(ix_alloc_slot(v,dir,bs,as,bm,&slot)||ix_build_disk_node(v,dir,bs,slot,1,ntfs_ix_builddata,q,children[count-1].vcn))return -1;
+    out->vcn=((uint64_t)slot*bs)/v->cluster_size;out->max_entry=children[count-1].max_entry;out->max_leaf_slot=children[count-1].max_leaf_slot;return 0;
 }
+static uint32_t ix_group_size(uint32_t total,uint32_t pos){uint32_t left=total-pos,n=left>3?3:left;if(left-n==1)n--;return n;}
 static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t attr,uint32_t value,uint32_t old_value_len,const uint8_t*entries,uint32_t entry_bytes,int internal,uint64_t last_child){
     uint32_t old_al=le32(rec+attr+4),vo=le16(rec+attr+20),used=le32(rec+24),allocated=le32(rec+28);
     uint32_t new_vlen=32+entry_bytes+(internal?24:16),new_al=ix_align8(vo+new_vlen);
@@ -343,14 +358,14 @@ static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t att
     return ntfs_write_mft_record(v,dir&0x0000FFFFFFFFFFFFULL,rec);
 }
 static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
-    uint8_t rec[65536],childrec[65536];if(v->dirty||v->record_size>sizeof rec||read_checked_mft_reference(v,dir,rec)||read_checked_mft_reference(v,child,childrec))return -1;
-    if(!(le16(rec+22)&2))return -1;
+    if(v->dirty||v->record_size>sizeof ntfs_ix_rec||read_checked_mft_reference(v,dir,ntfs_ix_rec)||read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
+    if(!(le16(ntfs_ix_rec+22)&2))return -1;
     uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;
-    if(ix_load(v,dir,rec,&ra,&rv,&rvl,&bs,&as,&bms))return -1;
-    uint32_t used=le32(childrec+24),first=le32(childrec+20);if(first<48||used>v->record_size)return -1;
+    if(ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms))return -1;
+    uint32_t used=le32(ntfs_ix_childrec+24),first=le32(ntfs_ix_childrec+20);if(first<48||used>v->record_size)return -1;
     uint8_t key[NTFS_IX_KEY_MAX];uint32_t keylen=0;int have=0;
-    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(childrec+p),al=le32(childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x30&&childrec[p+8]==0){uint32_t vl=le32(childrec+p+16);uint16_t vo=le16(childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=childrec+p+vo;if(vl<66||vl>sizeof key)continue;if((le64(k)&0x0000FFFFFFFFFFFFULL)==(dir&0x0000FFFFFFFFFFFFULL)){memcpy(key,k,vl);keylen=vl;have=1;break;}}
+    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint32_t vl=le32(ntfs_ix_childrec+p+16);uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo>al||vl>al-vo)return -1;const uint8_t*k=ntfs_ix_childrec+p+vo;if(vl<66||vl>sizeof key)continue;if((le64(k)&0x0000FFFFFFFFFFFFULL)==(dir&0x0000FFFFFFFFFFFFULL)){memcpy(key,k,vl);keylen=vl;have=1;break;}}
         p+=al;
     }
     if(!have)return -1;
@@ -360,10 +375,10 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     else{if(found!=UINT32_MAX)return -1;uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);if(ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen))return -1;}
     ix_sort_entries();
     uint32_t root_cap=le32(rec+28)-le32(rec+24)+le32(rec+ra+4)-64;
-    uint8_t rootdata[65536];uint32_t rootbytes=0;for(uint32_t i=0;i<ntfs_ix_count;i++){if(rootbytes+ntfs_ix_entries[i].len>sizeof rootdata)return -1;memcpy(rootdata+rootbytes,ntfs_ix_entries[i].bytes,ntfs_ix_entries[i].len);rootbytes+=ntfs_ix_entries[i].len;}
+    uint32_t rootbytes=0;for(uint32_t i=0;i<ntfs_ix_count;i++){if(rootbytes+ntfs_ix_entries[i].len>sizeof ntfs_ix_rootdata)return -1;memcpy(ntfs_ix_rootdata+rootbytes,ntfs_ix_entries[i].bytes,ntfs_ix_entries[i].len);rootbytes+=ntfs_ix_entries[i].len;}
     int need_tree=rootbytes+16>root_cap;
     if(!need_tree){
-        if(ix_replace_root(v,dir,rec,ra,rv,rvl,rootdata,rootbytes,0,0))return -1;
+        if(ix_replace_root(v,dir,ntfs_ix_rec,ra,rv,rvl,ntfs_ix_rootdata,rootbytes,0,0))return -1;
         /* The root now contains every key. Old allocation blocks are unreachable. */
         if(as&&bms){for(uint32_t i=0;i<ntfs_ix_old_count;i++)ntfs_ix_new_bitmap[ntfs_ix_old_slots[i]>>3]&=(uint8_t)~(1u<<(ntfs_ix_old_slots[i]&7));if(memcmp(ntfs_ix_bitmap,ntfs_ix_new_bitmap,(size_t)bms)&&ntfs_write_attr_stream(v,dir,0xB0,"$I30",0,ntfs_ix_new_bitmap,bms)!=(long long)bms)return -1;}
         return 0;
@@ -371,19 +386,20 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     if(!as||!bms||!bs)return -1;
     /* Copy-on-write: old blocks stay allocated until the root switch succeeds. */
     uint32_t node_count=0,at=0;
-    while(at<ntfs_ix_count){uint32_t bytes=0,start=at;while(at<ntfs_ix_count&&bytes+ntfs_ix_entries[at].len<=bs-80){bytes+=ntfs_ix_entries[at].len;at++;}if(at==start)return -1;if(node_count>=NTFS_IX_MAX_BLOCKS||ix_write_leaf(v,dir,bs,as,bms,start,at-start,&ntfs_ix_nodes_a[node_count]))return -1;node_count++;}
+    while(at<ntfs_ix_count){uint32_t bytes=0,start=at;while(at<ntfs_ix_count&&bytes+ntfs_ix_entries[at].len<=bs-80){bytes+=ntfs_ix_entries[at].len;at++;}if(at-start<2||node_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_leaf_first[node_count]=(uint16_t)start;ntfs_ix_leaf_count[node_count]=(uint16_t)(at-start);node_count++;}
+    if(node_count>1&&ntfs_ix_leaf_count[node_count-1]==1){if(ntfs_ix_leaf_count[node_count-2]<=2)return -1;ntfs_ix_leaf_count[node_count-2]--;ntfs_ix_leaf_first[node_count-1]--;ntfs_ix_leaf_count[node_count-1]=2;}
+    uint32_t leafpos=0;for(uint32_t i=0;i<node_count;i++){if(ntfs_ix_leaf_first[i]!=leafpos)return -1;if(ix_write_leaf(v,dir,bs,as,bms,ntfs_ix_leaf_first[i],ntfs_ix_leaf_count[i],&ntfs_ix_nodes_a[i]))return -1;leafpos+=ntfs_ix_leaf_count[i];}
     ntfs_ix_node_t*cur=ntfs_ix_nodes_a,*next=ntfs_ix_nodes_b;
-    uint32_t root_limit=1;
-    while(node_count>root_limit){
+    while(node_count>1){
         uint32_t nn=0,pos=0;
-        while(pos<node_count){uint32_t cnt=0,bytes=0;while(pos+cnt<node_count){uint32_t add=cnt?ix_align8(24+ntfs_ix_entries[cur[pos+cnt-1].max_entry].keylen):0;if(cnt&&bytes+add>bs-80)break;bytes+=add;cnt++;}if(cnt<2)return -1;if(nn>=NTFS_IX_MAX_BLOCKS||ix_write_parent(v,dir,bs,as,bms,cur+pos,cnt,&next[nn]))return -1;nn++;pos+=cnt;}
+        while(pos<node_count){uint32_t cnt=ix_group_size(node_count,pos);if(cnt<2||nn>=NTFS_IX_MAX_BLOCKS||ix_write_parent(v,dir,bs,as,bms,cur+pos,cnt,&next[nn]))return -1;nn++;pos+=cnt;}
         ntfs_ix_node_t*tmp=cur;cur=next;next=tmp;node_count=nn;
     }
-    uint8_t root_entries[65536];uint32_t rb=ix_make_internal_entries(cur,node_count,root_entries,root_cap>24?root_cap-24:0);if((node_count>1&&!rb)||rb+24>root_cap)return -1;
+    uint32_t rb=ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0);if(node_count>1&&!rb)return -1;
     /* Reserve new blocks in $I30:$BITMAP before publishing their references. */
     if(ntfs_write_attr_stream(v,dir,0xB0,"$I30",0,ntfs_ix_new_bitmap,bms)!=(long long)bms)return -1;
     if(read_checked_mft_reference(v,dir,rec))return -1;
-    if(ix_replace_root(v,dir,rec,ra,rv,rvl,root_entries,rb,1,cur[node_count-1].vcn))return -1;
+    if(ix_replace_root(v,dir,ntfs_ix_rec,ra,rv,rvl,ntfs_ix_rootentries,rb,1,cur[node_count-1].vcn))return -1;
     /* Reclaim old blocks only after the new root is durable. */
     for(uint32_t i=0;i<ntfs_ix_old_count;i++)ntfs_ix_new_bitmap[ntfs_ix_old_slots[i]>>3]&=(uint8_t)~(1u<<(ntfs_ix_old_slots[i]&7));
     if(ntfs_write_attr_stream(v,dir,0xB0,"$I30",0,ntfs_ix_new_bitmap,bms)!=(long long)bms)return -1;
