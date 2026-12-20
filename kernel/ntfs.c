@@ -375,7 +375,7 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     if(remove){if(found==UINT32_MAX)return -1;for(uint32_t i=found+1;i<ntfs_ix_count;i++)ntfs_ix_entries[i-1]=ntfs_ix_entries[i];ntfs_ix_count--;}
     else{if(found!=UINT32_MAX)return -1;uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);if(ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen))return -1;}
     ix_sort_entries();
-    uint32_t root_cap=le32(rec+28)-le32(rec+24)+le32(rec+ra+4)-64;
+    uint32_t root_cap=le32(ntfs_ix_rec+28)-le32(ntfs_ix_rec+24)+le32(ntfs_ix_rec+ra+4)-64;
     uint32_t rootbytes=0;for(uint32_t i=0;i<ntfs_ix_count;i++){if(rootbytes+ntfs_ix_entries[i].len>sizeof ntfs_ix_rootdata)return -1;memcpy(ntfs_ix_rootdata+rootbytes,ntfs_ix_entries[i].bytes,ntfs_ix_entries[i].len);rootbytes+=ntfs_ix_entries[i].len;}
     int need_tree=rootbytes+16>root_cap;
     if(!need_tree){
@@ -401,7 +401,7 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     uint32_t rb=node_count>1?ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0):0;if(node_count>1&&!rb)return -1;
     /* Reserve new blocks in $I30:$BITMAP before publishing their references. */
     if(ntfs_write_attr_stream(v,dir,0xB0,"$I30",0,ntfs_ix_new_bitmap,bms)!=(long long)bms)return -1;
-    if(read_checked_mft_reference(v,dir,rec))return -1;
+    if(read_checked_mft_reference(v,dir,ntfs_ix_rec))return -1;
     if(ix_replace_root(v,dir,ntfs_ix_rec,ra,rv,rvl,ntfs_ix_rootentries,rb,1,cur[node_count-1].vcn))return -1;
     /* Reclaim old blocks only after the new root is durable. */
     for(uint32_t i=0;i<ntfs_ix_old_count;i++)ntfs_ix_new_bitmap[ntfs_ix_old_slots[i]>>3]&=(uint8_t)~(1u<<(ntfs_ix_old_slots[i]&7));
