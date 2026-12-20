@@ -5,6 +5,13 @@ EXPORTS
     RtlDeleteFunctionTable
     RtlLookupFunctionEntry
     RtlVirtualUnwind
+    NtQueryInformationFile
+    NtQueryDirectoryFile
+    NtWriteFile
+    NtReadFile
+    NtOpenFile
+    NtCreateFile
+    NtClose
     LdrGetDllHandle
     LdrGetProcedureAddress
     LdrLoadDll

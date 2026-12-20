@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "../include/abi.h"
+#include "../include/ntio.h"
 
 typedef uint8_t U8;
 typedef uint16_t U16;
@@ -267,3 +268,83 @@ __declspec(dllexport) __attribute__((naked)) void RtlCaptureContext(X64_CONTEXT 
 #define LDRNT_EXPORT __declspec(dllexport)
 #include "ldr_user.inc"
 #include "ldr_nt.inc"
+
+
+/* Native NT file services. All operations cross the kernel boundary through
+   SYS_NT_IO; these entry points never translate into the legacy SYS_OPEN API. */
+typedef int32_t NTSTATUS;
+typedef uintptr_t HANDLE;
+typedef uint32_t ULONG;
+typedef struct { int64_t QuadPart; } LARGE_INTEGER;
+typedef LUMEN_UNICODE_STRING UNICODE_STRING;
+typedef LUMEN_OBJECT_ATTRIBUTES OBJECT_ATTRIBUTES;
+typedef LUMEN_IO_STATUS_BLOCK IO_STATUS_BLOCK;
+#define NTSTATUS_SUCCESS ((NTSTATUS)0)
+#define NTSTATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002u)
+static NTSTATUS nt_io_call(NT_IO_REQUEST *r,IO_STATUS_BLOCK *ios) {
+    r->size=sizeof(*r);
+    register uint64_t nr __asm__("rax")=SYS_NT_IO;
+    register uint64_t arg __asm__("rdi")=(uint64_t)(uintptr_t)r;
+    __asm__ volatile("syscall":"+a"(nr):"D"(arg):"rcx","r11","memory");
+    NTSTATUS st=(NTSTATUS)(uint32_t)nr;
+    if(ios){ios->Status=st;ios->Information=r->information;}
+    return st;
+}
+__declspec(dllexport) NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES *oa,
+    IO_STATUS_BLOCK *ios,LARGE_INTEGER *allocation,ULONG attrs,ULONG share,ULONG disposition,
+    ULONG options,void *ea,ULONG ea_len) {
+    (void)allocation;(void)attrs;
+    if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios||ea||ea_len)return (NTSTATUS)0xC000000Du;
+    NT_IO_REQUEST r={0};r.operation=NT_IO_CREATE_FILE;
+    UNICODE_STRING *u=(UNICODE_STRING *)(uintptr_t)oa->ObjectName;
+    r.object_name=u->Buffer;r.name_length=u->Length;r.name_maximum_length=u->MaximumLength;
+    r.root_directory=oa->RootDirectory;r.desired_access=access;r.share_access=share;
+    r.disposition=disposition;r.options=options;
+    NTSTATUS st=nt_io_call(&r,ios);if(st==0)*out=(HANDLE)r.handle;return st;
+}
+__declspec(dllexport) NTSTATUS NtOpenFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES *oa,
+    IO_STATUS_BLOCK *ios,ULONG share,ULONG options) {
+    if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios)return (NTSTATUS)0xC000000Du;
+    NT_IO_REQUEST r={0};r.operation=NT_IO_OPEN_FILE;
+    UNICODE_STRING *u=(UNICODE_STRING *)(uintptr_t)oa->ObjectName;
+    r.object_name=u->Buffer;r.name_length=u->Length;r.name_maximum_length=u->MaximumLength;
+    r.root_directory=oa->RootDirectory;r.desired_access=access;r.share_access=share;r.options=options;
+    NTSTATUS st=nt_io_call(&r,ios);if(st==0)*out=(HANDLE)r.handle;return st;
+}
+static NTSTATUS nt_transfer(HANDLE h,IO_STATUS_BLOCK *ios,void *buffer,ULONG length,
+    LARGE_INTEGER *offset,uint32_t op) {
+    if(!ios||(!buffer&&length))return (NTSTATUS)0xC000000Du;
+    NT_IO_REQUEST r={0};r.operation=op;r.handle=h;r.buffer=(uintptr_t)buffer;
+    r.length=length;r.byte_offset=offset?offset->QuadPart:INT64_MIN;
+    return nt_io_call(&r,ios);
+}
+__declspec(dllexport) NTSTATUS NtReadFile(HANDLE h,HANDLE event,void *apc,void *ctx,
+    IO_STATUS_BLOCK *ios,void *buffer,ULONG length,LARGE_INTEGER *offset,ULONG *key) {
+    (void)apc;(void)ctx;(void)key;if(event)return NTSTATUS_NOT_IMPLEMENTED;
+    return nt_transfer(h,ios,buffer,length,offset,NT_IO_READ_FILE);
+}
+__declspec(dllexport) NTSTATUS NtWriteFile(HANDLE h,HANDLE event,void *apc,void *ctx,
+    IO_STATUS_BLOCK *ios,const void *buffer,ULONG length,LARGE_INTEGER *offset,ULONG *key) {
+    (void)apc;(void)ctx;(void)key;if(event)return NTSTATUS_NOT_IMPLEMENTED;
+    return nt_transfer(h,ios,(void *)buffer,length,offset,NT_IO_WRITE_FILE);
+}
+__declspec(dllexport) NTSTATUS NtQueryDirectoryFile(HANDLE h,HANDLE event,void *apc,void *ctx,
+    IO_STATUS_BLOCK *ios,void *buffer,ULONG length,ULONG info_class,BOOL single,
+    UNICODE_STRING *filter,BOOL restart) {
+    (void)ctx;(void)single;
+    if(event||apc||filter||!ios||!buffer||info_class!=12u)return (NTSTATUS)0xC000000Du;
+    NT_IO_REQUEST r={0};r.operation=NT_IO_QUERY_DIRECTORY;r.handle=h;r.buffer=(uintptr_t)buffer;
+    r.length=length;r.information_class=info_class;r.flags=restart?1u:0u;
+    return nt_io_call(&r,ios);
+}
+__declspec(dllexport) NTSTATUS NtQueryInformationFile(HANDLE h,IO_STATUS_BLOCK *ios,
+    void *buffer,ULONG length,ULONG info_class) {
+    if(!ios||!buffer)return (NTSTATUS)0xC000000Du;
+    NT_IO_REQUEST r={0};r.operation=NT_IO_QUERY_INFORMATION;r.handle=h;r.buffer=(uintptr_t)buffer;
+    r.length=length;r.information_class=info_class;
+    return nt_io_call(&r,ios);
+}
+__declspec(dllexport) NTSTATUS NtClose(HANDLE h) {
+    NT_IO_REQUEST r={0};r.operation=NT_IO_CLOSE;r.handle=h;
+    return nt_io_call(&r,0);
+}
