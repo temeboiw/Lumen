@@ -4,6 +4,7 @@
 #include <stdarg.h>
 #include "../include/bootinfo.h"
 #include "../include/abi.h"
+#include "../include/ntio.h"
 
 #define KERNEL_NAME "LUMEN NT prism 0.3"
 #define USER_LIMIT  0x0000800000000000ULL
