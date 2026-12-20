@@ -217,16 +217,18 @@ static void fill(dirent_t *o, const char *name, uint64_t size, uint32_t type) {
     memset(o, 0, sizeof *o); memcpy(o->name, name, l); o->size = size; o->type = type;
 }
 int vfs_readdir(const char *path, int idx, dirent_t *out) {
-    char np[96]; if(norm(path,np)||idx<0||!out)return -1;
-    int d=find(np);
+    char np[96];if(norm(path,np)||idx<0||!out)return -1;
+    int d=find(np),disk_count=0;
+    int disk_directory=NtfsGetDirectoryCount(np,&disk_count)==0;
     if(strcmp(np,"/")){
         if(d>=0&&nodes[d].type!=2)return -1;
-        uint64_t z;int isdir;
-        if(NtfsGetFileInfo(np,&z,&isdir)){if(d<0||nodes[d].type!=2)return -1;}
-        else if(!isdir)return -1;
+        if(!disk_directory){
+            uint64_t z;int isdir;
+            if(NtfsGetFileInfo(np,&z,&isdir)){if(d<0||nodes[d].type!=2)return -1;}
+            else if(!isdir)return -1;
+        }
     }
-    int disk_count=0;
-    if(!NtfsGetDirectoryCount(np,&disk_count)){
+    if(disk_directory){
         if(idx<disk_count)return NtfsReadDirectory(np,idx,out);
         idx-=disk_count;
     }
