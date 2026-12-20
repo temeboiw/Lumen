@@ -188,14 +188,14 @@ The main script:
 A successful build produces:
 
 ```text
-lumen.iso
+lumendisk.img
 ```
 
 The build uses `set -e`, so a failed compile or image-building command stops the script.
 
 ## Running in a virtual machine
 
-Lumen targets x86-64 UEFI environments. The repository includes an `OVMF.fd` firmware image, and the ISO build script creates UEFI boot media.
+Lumen targets x86-64 UEFI environments. The repository includes an `OVMF.fd` firmware image, and the build creates a GPT raw disk image with a FAT32 EFI System Partition and an NTFS data partition.
 
 For virtual-machine testing, the repository includes a Termux-friendly QEMU launcher:
 
