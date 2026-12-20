@@ -1,5 +1,7 @@
 build/efiboot.img
-lumen.iso
+build/lumen-esp.img
+build/lumen-data.img
+lumendisk.img
 
 # Generated build outputs (keep build/config source files tracked)
 /build/*
