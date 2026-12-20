@@ -19,6 +19,8 @@ mc() { mcopy -i $IMG "$@" </dev/null; }      # stdin closed: mtools can never bl
 mc $B/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mc $B/BOOTX64.EFI ::/EFI/LUMEN/bootmgfw.efi
 S=::/Windows/System32
+# Phase 1 MM v2 regression executable must be present in the boot image.
+[ -s "$B/user/testos.exe" ] || die "missing build/user/testos.exe; run build.sh first"
 mc $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $S/
 mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $S/drivers/
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
