@@ -215,9 +215,9 @@ static void ntfs_volume_unlock(ntfs_volume_t*);
 /* Writable $I30 index engine. Mutations rebuild a sorted B-tree using
    copy-on-write INDEX_ALLOCATION blocks; the resident INDEX_ROOT is switched
    only after every replacement block is durable. */
-#define NTFS_IX_MAX_ENTRIES 512
+#define NTFS_IX_MAX_ENTRIES 4096
 #define NTFS_IX_KEY_MAX 576
-#define NTFS_IX_MAX_BLOCKS 512
+#define NTFS_IX_MAX_BLOCKS 1024
 #define NTFS_IX_ENTRY_MAX 608
 typedef struct { uint16_t len,keylen; uint8_t bytes[NTFS_IX_ENTRY_MAX]; } ntfs_ix_entry_t;
 typedef struct { uint64_t vcn; uint16_t max_entry,max_leaf_slot; } ntfs_ix_node_t;
@@ -227,16 +227,19 @@ static uint8_t ntfs_ix_bitmap[8192],ntfs_ix_new_bitmap[8192],ntfs_ix_block[65536
 static uint16_t ntfs_ix_old_slots[NTFS_IX_MAX_BLOCKS],ntfs_ix_leaf_first[NTFS_IX_MAX_BLOCKS],ntfs_ix_leaf_count[NTFS_IX_MAX_BLOCKS];
 static uint32_t ntfs_ix_count,ntfs_ix_old_count;
 static uint8_t ntfs_ix_rec[65536],ntfs_ix_childrec[65536],ntfs_ix_rootdata[65536],ntfs_ix_rootentries[65536],ntfs_ix_builddata[65536],ntfs_ix_parentdata[65536];
+static uint16_t ntfs_ix_upcase[65536];
 static volatile uint32_t ntfs_ix_workspace_lock;
 static void ix_put16(uint8_t*p,uint16_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);}
 static void ix_put32(uint8_t*p,uint32_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);}
 static void ix_put64(uint8_t*p,uint64_t v){ix_put32(p,(uint32_t)v);ix_put32(p+4,(uint32_t)(v>>32));}
 static uint32_t ix_align8(uint32_t n){return (n+7u)&~7u;}
+static int ix_load_upcase(ntfs_volume_t*v){uint8_t rec[65536];if(v->record_size>sizeof rec||read_mft_record(v,10,rec))return -1;uint64_t ref=((uint64_t)le16(rec+16)<<48)|10ULL;return ntfs_read_record_data(v,ref,0,ntfs_ix_upcase,sizeof ntfs_ix_upcase)==(long long)sizeof ntfs_ix_upcase?0:-1;}
 static int ix_name_compare(const uint8_t*a,const uint8_t*b){
     if(!a||!b)return 0;
     uint8_t an=a[64],bn=b[64];uint32_t n=an<bn?an:bn;
-    for(uint32_t i=0;i<n;i++){uint16_t x=le16(a+66+i*2),y=le16(b+66+i*2);if(x>='a'&&x<='z')x-=32;if(y>='a'&&y<='z')y-=32;if(x!=y)return x<y?-1:1;}
-    return an==bn?0:(an<bn?-1:1);
+    for(uint32_t i=0;i<n;i++){uint16_t x=ntfs_ix_upcase[le16(a+66+i*2)],y=ntfs_ix_upcase[le16(b+66+i*2)];if(x!=y)return x<y?-1:1;}
+    if(an!=bn)return an<bn?-1:1;
+    return a[65]==b[65]?0:(a[65]<b[65]?-1:1);
 }
 static int ix_entry_compare(const ntfs_ix_entry_t*a,const ntfs_ix_entry_t*b){return ix_name_compare(a->bytes+16,b->bytes+16);}
 static void ix_sort_entries(void){
@@ -374,10 +377,12 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     for(uint32_t i=0;i<ntfs_ix_count;i++)if(le64(ntfs_ix_entries[i].bytes)==child&&ntfs_ix_entries[i].keylen==keylen&&!memcmp(ntfs_ix_entries[i].bytes+16,key,keylen)){found=i;break;}
     if(remove){if(found==UINT32_MAX)return -1;for(uint32_t i=found+1;i<ntfs_ix_count;i++)ntfs_ix_entries[i-1]=ntfs_ix_entries[i];ntfs_ix_count--;}
     else{if(found!=UINT32_MAX)return -1;uint8_t ent[NTFS_IX_ENTRY_MAX];uint32_t el=ix_align8(16+keylen);memset(ent,0,sizeof ent);ix_put64(ent,child);ix_put16(ent+8,(uint16_t)el);ix_put16(ent+10,(uint16_t)keylen);memcpy(ent+16,key,keylen);if(ix_add_raw(ent,(uint16_t)el,(uint16_t)keylen))return -1;}
+    if(ix_load_upcase(v))return -1;
     ix_sort_entries();
     uint32_t root_cap=le32(ntfs_ix_rec+28)-le32(ntfs_ix_rec+24)+le32(ntfs_ix_rec+ra+4)-64;
     uint32_t rootbytes=0;for(uint32_t i=0;i<ntfs_ix_count;i++){if(rootbytes+ntfs_ix_entries[i].len>sizeof ntfs_ix_rootdata)return -1;memcpy(ntfs_ix_rootdata+rootbytes,ntfs_ix_entries[i].bytes,ntfs_ix_entries[i].len);rootbytes+=ntfs_ix_entries[i].len;}
     int need_tree=rootbytes+16>root_cap;
+    for(uint32_t i=1;i<ntfs_ix_count;i++)if(ix_entry_compare(&ntfs_ix_entries[i-1],&ntfs_ix_entries[i])>0)return -1;
     if(!need_tree){
         if(ix_replace_root(v,dir,ntfs_ix_rec,ra,rv,rvl,ntfs_ix_rootdata,rootbytes,0,0))return -1;
         /* The root now contains every key. Old allocation blocks are unreachable. */
@@ -389,7 +394,7 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     uint32_t node_count=0,at=0;
     while(at<ntfs_ix_count){uint32_t bytes=0,start=at;while(at<ntfs_ix_count&&bytes+ntfs_ix_entries[at].len<=bs-80){bytes+=ntfs_ix_entries[at].len;at++;}if(at-start<2||node_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_leaf_first[node_count]=(uint16_t)start;ntfs_ix_leaf_count[node_count]=(uint16_t)(at-start);node_count++;}
     if(node_count>1&&ntfs_ix_leaf_count[node_count-1]==1){if(ntfs_ix_leaf_count[node_count-2]<=2)return -1;ntfs_ix_leaf_count[node_count-2]--;ntfs_ix_leaf_first[node_count-1]--;ntfs_ix_leaf_count[node_count-1]=2;}
-    uint32_t leafpos=0;for(uint32_t i=0;i<node_count;i++){if(ntfs_ix_leaf_first[i]!=leafpos)return -1;if(ix_write_leaf(v,dir,bs,as,bms,ntfs_ix_leaf_first[i],ntfs_ix_leaf_count[i],&ntfs_ix_nodes_a[i]))return -1;leafpos+=ntfs_ix_leaf_count[i];}
+    uint32_t leafpos=0;for(uint32_t i=0;i<node_count;i++){if(ntfs_ix_leaf_first[i]!=leafpos)return -1;if(ix_write_leaf(v,dir,bs,as,bms,ntfs_ix_leaf_first[i],ntfs_ix_leaf_count[i],&ntfs_ix_nodes_a[i]))return -1;leafpos+=ntfs_ix_leaf_count[i];}if(leafpos!=ntfs_ix_count)return -1;
     ntfs_ix_node_t*cur=ntfs_ix_nodes_a,*next=ntfs_ix_nodes_b;
     while(node_count>1){
         uint32_t try_root=ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0);
