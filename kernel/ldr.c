@@ -184,7 +184,13 @@ static int ldr_parse(const uint8_t *b, uint64_t fsz, limg_t *o) {
     o->chars = fh.characteristics; o->nsec = fh.sections;
     o->sh_off = opt + fh.optional_size;
     if (o->size < LDR_PAGE || o->size > 0x20000000u || !o->hsize || o->hsize > o->size || o->hsize > fsz ||
-        o->entry >= o->size || (o->entry && !o->size)) return -E_BADEXE;
+        !o->align || (o->align & (o->align - 1)) || o->align < 0x1000 || o->align > 0x100000 ||
+        o->entry >= o->size) return -E_BADEXE;
+    for (uint32_t i = 0; i < 16; i++) {
+        if (i == 4) continue; /* certificate directory uses a file offset, not an RVA */
+        if (!!o->dir_rva[i] != !!o->dir_size[i]) return -E_BADEXE;
+        if (o->dir_rva[i] && ((uint64_t)o->dir_rva[i] + o->dir_size[i] > o->size)) return -E_BADEXE;
+    }
     if (o->sh_off + (uint64_t)o->nsec * sizeof(wow64_section_header_t) > o->hsize) return -E_BADEXE;
     const wow64_section_header_t *sh = (const void *)(b + o->sh_off);
     for (int i = 0; i < o->nsec; i++) {
@@ -215,11 +221,12 @@ static int ldr_map_sections(const uint8_t *b, uint64_t fsz, const limg_t *im, ui
 /* An image may live at another base if it carries relocations, or if it is marked DYNAMICBASE
    and not RELOCS_STRIPPED (a linker emits no .reloc for fully position independent code). */
 static int ldr_movable(const limg_t *im) {
-    return (im->dir_rva[5] && im->dir_size[5]) || ((im->dllchars & 0x40) && !(im->chars & 1));
+    /* DYNAMICBASE without relocation records is not enough: ordinary PE code is not PIC. */
+    return im->dir_rva[5] && im->dir_size[5] && !(im->chars & 1);
 }
 
 static int ldr_relocate(uint64_t base, const limg_t *im) {
-    int64_t delta = (int64_t)(base - im->base);
+    int64_t delta = (int64_t)base - (int64_t)im->base;
     if (!delta) return 0;
     if (!im->dir_rva[5] || !im->dir_size[5]) return ldr_movable(im) ? 0 : -1;     /* position independent: nothing to fix */
     uint64_t off = 0, end = im->dir_size[5];
@@ -236,7 +243,8 @@ static int ldr_relocate(uint64_t base, const limg_t *im) {
             uint32_t type = e >> 12, ro = e & 0xFFF;
             uint64_t va = base + hdr[0] + ro;
             if (type == 0) continue;
-            if ((uint64_t)hdr[0] + ro + 2 > im->size) return -1;
+            uint32_t width = (type == 10 && im->is64) ? 8u : ((type == 1 || type == 2) ? 2u : 4u);
+            if ((uint64_t)hdr[0] + ro + width > im->size) return -1;
             if (type == 3) { uint32_t v; if (ldr_rd(va, &v, 4)) return -1; v += (uint32_t)delta; if (ldr_wr(va, &v, 4)) return -1; }
             else if (type == 10 && im->is64) { uint64_t v; if (ldr_rd(va, &v, 8)) return -1; v += (uint64_t)delta; if (ldr_wr(va, &v, 8)) return -1; }
             else if (type == 1) { uint16_t v; if (ldr_rd(va, &v, 2)) return -1; v += (uint16_t)((uint64_t)delta >> 16); if (ldr_wr(va, &v, 2)) return -1; }
@@ -486,7 +494,7 @@ int LdrMapProcessImage(proc_t *p, const uint8_t *image, uint64_t fsz,
 
     limg_t im;
     int rc = ldr_parse(image, fsz, &im);
-    if (rc || !im.is64 || (im.chars & 0x2000)) { memset(S, 0, sizeof *S); return -E_BADEXE; }
+    if (rc || !im.is64 || !im.entry || (im.chars & 0x2000)) { memset(S, 0, sizeof *S); return -E_BADEXE; }
     uint64_t size = ((uint64_t)im.size + LDR_PAGE - 1) & ~(LDR_PAGE - 1);
     uint64_t base = 0;
     if (ldr_range_ok(0, im.base, size) && ldr_range_free(im.base, size)) base = im.base;
