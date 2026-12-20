@@ -225,6 +225,14 @@ sbrk_rollback:
         }
         break;
     case SYS_KILL: ret = proc_kill((int)a, (int)b); break;
+    case SYS_VM_FREE: {
+        if (!a || (a & 4095ULL) || !b || b > USER_LIMIT || a >= USER_LIMIT || b > USER_LIMIT - a) break;
+        uint64_t span = (b + 4095ULL) & ~4095ULL;
+        if (span < b || span > USER_LIMIT - a || !vmm_user_ok(current->cr3, a, span, 0)) break;
+        for (uint64_t off = 0; off < span; off += 4096ULL)
+            if (vmm_unmap(current->cr3, a + off)) { ret = -1; goto done; }
+        ret = 0; break;
+    }
     default: break;
     }
 done:
