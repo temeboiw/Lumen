@@ -155,6 +155,13 @@ static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64
     }
     return -1;
 }
+int NtfsGetFileInfo(const char*path,uint64_t*size,int*is_directory){
+    if(!path||!size||!is_directory)return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){uint64_t ref;if(ntfs_find_path(&volumes[i],path,&ref))continue;uint8_t rec[65536];int root=(ref==5);if(root?read_mft_record(&volumes[i],5,rec):read_mft_reference(&volumes[i],ref,rec))return -1;
+        *is_directory=(le16(rec+22)&2)!=0;*size=0;if(!*is_directory){uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>volumes[i].record_size||first>=used)return -1;for(uint32_t p=first;p+24<=used;){uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;if(type==0x80&&rec[p+9]==0){if(rec[p+8]){if(al<64)return -1;*size=le64(rec+p+48);}else{uint32_t vl=le32(rec+p+16),vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;*size=vl;}break;}p+=al;}}
+        return 0;
+    }return -1;
+}
 long long NtfsReadFile(const char*path,uint64_t offset,void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){
