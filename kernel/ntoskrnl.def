@@ -31,3 +31,10 @@ EXPORTS
     DxgkCbQueryPostDisplayInformation
     DxgkCbAcquirePostDisplayOwnership
     DxgkCbReleasePostDisplayOwnership
+
+    IoInitializeDiskClass
+    IoRegisterBlockDevice
+    IoUnregisterBlockDevice
+    IoGetBlockDeviceInfo
+    IoReadBlocks
+    IoWriteBlocks
