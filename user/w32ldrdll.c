@@ -35,8 +35,10 @@ int CC DllMain(void *h, uint32_t reason, void *reserved) {
     return 1;
 }
 #if DLL_ID == 1
+EXP int CC W32LdrAdd(int a, int b);
+static int (CC * volatile relocation_anchor)(int, int) = W32LdrAdd;
 EXP int CC W32LdrAdd(int a, int b) { return a + b; }
-EXP int CC W32LdrAttaches(void) { return attaches; }
+EXP int CC W32LdrAttaches(void) { return attaches + (relocation_anchor == W32LdrAdd ? 0 : 1000); }
 #elif DLL_ID == 2
 EXP int CC W32LdrAdd3(int a, int b, int c) { return W32LdrAdd(W32LdrAdd(a, b), c); }
 #endif
