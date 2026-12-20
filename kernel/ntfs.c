@@ -108,14 +108,41 @@ static int read_checked_mft_reference(ntfs_volume_t*v,uint64_t reference,uint8_t
     return read_mft_reference(v,reference,out);
 }
 static int ntfs_load_bitmap(ntfs_volume_t*v){
-    static uint8_t rec[65536];if(read_mft_record(v,6,rec))return -1;
-    v->bitmap_reference=((uint64_t)le16(rec+16)<<48)|6ULL;uint32_t first=le16(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
-    for(uint32_t p=first;p+24<=used;){uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(type==0x80&&rec[p+9]==0){if(!rec[p+8]){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;v->bitmap_size=vl;return -1;}
-            if(al<64)return -1;uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;
-            memcpy(v->bitmap_runs,rec+p+ro,rl+1);v->bitmap_runs_len=rl+1;v->bitmap_size=le64(rec+p+48);uint64_t clusters=v->total_sectors/(v->cluster_size/v->sector_size);if(!v->bitmap_size||clusters>UINT64_MAX-7||v->bitmap_size<(clusters+7)/8)return -1;uint64_t last_byte=(clusters-1)>>3,last_vcn=last_byte/v->cluster_size,last_lcn;if(run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,last_vcn,&last_lcn)!=0||last_lcn>=clusters)return -1;return 0;
-        }p+=al;
-    }return -1;
+    static uint8_t rec[65536];
+    if(read_mft_record(v,6,rec)){DbgPrint("ntfs: $Bitmap record 6 could not be read from $MFT\n");return -1;}
+    v->bitmap_reference=((uint64_t)le16(rec+16)<<48)|6ULL;
+    uint32_t first=le16(rec+20),used=le32(rec+24);
+    if(first<48||used>v->record_size||first>=used){DbgPrint("ntfs: $Bitmap record header invalid (first=%u used=%u record=%u)\n",first,used,v->record_size);return -1;}
+    for(uint32_t p=first;p+24<=used;){
+        uint32_t type=le32(rec+p),al=le32(rec+p+4);
+        if(type==0xFFFFFFFFu)break;
+        if(al<24||p+al>used){DbgPrint("ntfs: $Bitmap record attribute malformed at %u (type=%08x len=%u used=%u)\n",p,type,al,used);return -1;}
+        if(type==0x80&&rec[p+9]==0){
+            if(!rec[p+8]){
+                uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);
+                if(vo>al||vl>al-vo){DbgPrint("ntfs: resident $Bitmap DATA bounds invalid (value=%u offset=%u attr=%u)\n",vl,vo,al);return -1;}
+                v->bitmap_size=vl;
+                DbgPrint("ntfs: $Bitmap DATA is resident (%u bytes); resident bitmap is unsupported\n",vl);
+                return -1;
+            }
+            if(al<64){DbgPrint("ntfs: nonresident $Bitmap DATA header too short (%u)\n",al);return -1;}
+            uint16_t ro=le16(rec+p+32);
+            if(ro<64||ro>=al){DbgPrint("ntfs: $Bitmap runlist offset invalid (offset=%u attr=%u)\n",ro,al);return -1;}
+            uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;
+            if(ro+rl>=al||rl>=256){DbgPrint("ntfs: $Bitmap runlist unterminated/too large (offset=%u attr=%u)\n",ro,al);return -1;}
+            memcpy(v->bitmap_runs,rec+p+ro,rl+1);v->bitmap_runs_len=rl+1;
+            v->bitmap_size=le64(rec+p+48);
+            uint64_t clusters=v->total_sectors/(v->cluster_size/v->sector_size);
+            if(!v->bitmap_size||clusters>UINT64_MAX-7||v->bitmap_size<(clusters+7)/8){DbgPrint("ntfs: $Bitmap stream size invalid (size=%llu required=%llu clusters=%llu)\n",(unsigned long long)v->bitmap_size,(unsigned long long)((clusters+7)/8),(unsigned long long)clusters);return -1;}
+            uint64_t last_byte=(clusters-1)>>3,last_vcn=last_byte/v->cluster_size,last_lcn;
+            int map=run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,last_vcn,&last_lcn);
+            if(map!=0||last_lcn>=clusters){DbgPrint("ntfs: $Bitmap final VCN unmapped/invalid (vcn=%llu lcn=%llu status=%d)\n",(unsigned long long)last_vcn,(unsigned long long)last_lcn,map);return -1;}
+            return 0;
+        }
+        p+=al;
+    }
+    DbgPrint("ntfs: MFT record 6 has no unnamed $DATA attribute (first=%u used=%u)\n",first,used);
+    return -1;
 }
 static int scan_gpt(int id,const IO_BLOCK_DEVICE_INFO*info,int base){
     static uint8_t h[4096],entry[GPT_MAX_ENTRIES*GPT_ENTRY_BYTES];if(info->SectorSize>sizeof h||IoReadBlocks(id,GPT_HEADER_LBA,1,h))return 0;
