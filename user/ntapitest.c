@@ -5,16 +5,21 @@ typedef struct { uint32_t Length; uintptr_t RootDirectory,ObjectName; uint32_t A
 typedef struct { union { NTSTATUS Status; uintptr_t Pointer; }; uintptr_t Information; } IO_STATUS_BLOCK;
 typedef struct { int64_t QuadPart; } LARGE_INTEGER;
 #define IMP __declspec(dllimport)
-IMP NTSTATUS NtCreateFile(HANDLE*,ULONG,OBJECT_ATTRIBUTES*,IO_STATUS_BLOCK*,LARGE_INTEGER*,ULONG,ULONG,ULONG,ULONG,void*,ULONG);
-IMP NTSTATUS NtOpenFile(HANDLE*,ULONG,OBJECT_ATTRIBUTES*,IO_STATUS_BLOCK*,ULONG,ULONG);
-IMP NTSTATUS NtReadFile(HANDLE,HANDLE,void*,void*,IO_STATUS_BLOCK*,void*,ULONG,LARGE_INTEGER*,ULONG*);
-IMP NTSTATUS NtWriteFile(HANDLE,HANDLE,void*,void*,IO_STATUS_BLOCK*,const void*,ULONG,LARGE_INTEGER*,ULONG*);
-IMP NTSTATUS NtQueryDirectoryFile(HANDLE,HANDLE,void*,void*,IO_STATUS_BLOCK*,void*,ULONG,ULONG,uint32_t,UNICODE_STRING*,uint32_t);
-IMP NTSTATUS NtQueryInformationFile(HANDLE,IO_STATUS_BLOCK*,void*,ULONG,ULONG);
-IMP NTSTATUS NtSetInformationFile(HANDLE,IO_STATUS_BLOCK*,void*,ULONG,ULONG);
-IMP NTSTATUS NtFlushBuffersFile(HANDLE,IO_STATUS_BLOCK*);
-IMP NTSTATUS NtClose(HANDLE);
-IMP HANDLE GetStdHandle(ULONG); IMP int WriteFile(HANDLE,const void*,ULONG,ULONG*,void*); IMP __attribute__((noreturn)) void ExitProcess(ULONG);
+#if defined(__i386__)
+#define NTAPI __attribute__((stdcall))
+#else
+#define NTAPI
+#endif
+IMP NTSTATUS NTAPI NtCreateFile(HANDLE*,ULONG,OBJECT_ATTRIBUTES*,IO_STATUS_BLOCK*,LARGE_INTEGER*,ULONG,ULONG,ULONG,ULONG,void*,ULONG);
+IMP NTSTATUS NTAPI NtOpenFile(HANDLE*,ULONG,OBJECT_ATTRIBUTES*,IO_STATUS_BLOCK*,ULONG,ULONG);
+IMP NTSTATUS NTAPI NtReadFile(HANDLE,HANDLE,void*,void*,IO_STATUS_BLOCK*,void*,ULONG,LARGE_INTEGER*,ULONG*);
+IMP NTSTATUS NTAPI NtWriteFile(HANDLE,HANDLE,void*,void*,IO_STATUS_BLOCK*,const void*,ULONG,LARGE_INTEGER*,ULONG*);
+IMP NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE,HANDLE,void*,void*,IO_STATUS_BLOCK*,void*,ULONG,ULONG,uint32_t,UNICODE_STRING*,uint32_t);
+IMP NTSTATUS NTAPI NtQueryInformationFile(HANDLE,IO_STATUS_BLOCK*,void*,ULONG,ULONG);
+IMP NTSTATUS NTAPI NtSetInformationFile(HANDLE,IO_STATUS_BLOCK*,void*,ULONG,ULONG);
+IMP NTSTATUS NTAPI NtFlushBuffersFile(HANDLE,IO_STATUS_BLOCK*);
+IMP NTSTATUS NTAPI NtClose(HANDLE);
+IMP HANDLE NTAPI GetStdHandle(ULONG); IMP int NTAPI WriteFile(HANDLE,const void*,ULONG,ULONG*,void*); IMP __attribute__((noreturn)) void NTAPI ExitProcess(ULONG);
 #if defined(__i386__)
 __asm__(".text\n.global w32start\nw32start:\n and $-16, %esp\n sub $12, %esp\n call w32main\n ud2\n");
 #else
