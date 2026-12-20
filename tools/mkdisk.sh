@@ -43,7 +43,7 @@ for f in "$B/user/w32ldr.exe" "$B/user/w32ldr32.exe" "$B/win32/w32ldrdll.dll" "$
   [ -s "$f" ] || die "missing loader regression fixture: $f; run build.sh first"
 done
 mc "$B/ntoskrnl.exe" "$B/hal.dll" "$B/bootvid.dll" "$S/"
-mc "$B/sys/disk.sys" "$B/sys/i8042prt.sys" "$B/sys/basicdisplay.sys" "$B/sys/bochsvga.sys" "$B/sys/viogpudo.sys" "$B/sys/nvprobe.sys" "$S/drivers/"
+mc "$B/sys/disk.sys" "$B/sys/i8042prt.sys" "$B/sys/basicdisplay.sys" "$B/sys/bochsvga.sys" "$B/sys/viogpudo.sys" "$B/sys/nvprobe.sys" "$B/sys/viostor.sys" "$S/drivers/"
 mc "$B/config/bootdrivers.txt" "$B/config/bootfiles.txt" "$S/config/"
 mc_all() { dest=$1; shift; set -- $(for f in "$@"; do [ -f "$f" ] && printf '%s\n' "$f"; done); [ $# -eq 0 ] || mc "$@" "$dest"; }
 mc_all "$S/" "$B"/user/*.exe "$B"/win32/*.dll
@@ -61,5 +61,5 @@ rm -f "$ESP" "$DATA"
 echo "Created $IMG"
 echo "  GPT partition 1: FAT32 EFI, ${ESP_MB} MiB, start sector $ESP_START"
 echo "  GPT partition 2: NTFS data, ${DATA_MB} MiB, start sector $DATA_START"
-echo "Note: the NTFS partition is formatted but not mounted by the current kernel yet."
+echo "Note: VirtIO block I/O is enabled; NTFS mounting is the next storage layer."
 ls -lh "$IMG"
