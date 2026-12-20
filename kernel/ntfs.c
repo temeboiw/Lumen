@@ -377,7 +377,7 @@ static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t att
 
 
 #define NTFS_IX_INITIAL_BLOCKS 128
-#define NTFS_IX_FALLBACK_BLOCKS 8
+#define NTFS_IX_FALLBACK_BLOCKS 16
 static int ix_create_initial_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t block_size){
     if(!v||(v->dirty&&!v->write_transaction)||block_size!=v->cluster_size||block_size<512)return -1;
     uint64_t clusters[NTFS_IX_INITIAL_BLOCKS],total=v->total_sectors/(v->cluster_size/v->sector_size);uint32_t got=0;
