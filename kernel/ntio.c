@@ -48,7 +48,7 @@ struct nt_file_object {
     uint32_t references, granted_access, share_access;
     proc_t *owner;
     int32_t fd;
-    uint8_t used, directory;
+    uint8_t used, directory, delete_pending;
     uint32_t directory_cursor;
     char path[96];
 };
@@ -107,6 +107,7 @@ static void object_dereference(nt_file_object_t *o) {
     if (!o||!o->used||!o->references) return;
     if (--o->references) return;
     if (o->fd>=0&&o->owner) vfs_close(o->owner,o->fd);
+    if (o->delete_pending&&o->owner) vfs_unlink(o->path);
     memset(o,0,sizeof *o);
 }
 static uint64_t allocate(proc_t *p,const char *path,int fd,int directory,uint32_t access,uint32_t share) {
@@ -281,6 +282,24 @@ static uint32_t copy_name(proc_t *p,const NT_IO_REQUEST *r,char name[256]) {
     name[out]=0;
     return ST_SUCCESS;
 }
+static int ntio_utf8_to_utf16(const char *s,uint16_t out[48]) {
+    uint32_t n=0;
+    while(*s){
+        const uint8_t *p=(const uint8_t *)s;uint32_t c=p[0],bytes;
+        if(c<0x80u){bytes=1;}
+        else if(c>=0xC2u&&c<=0xDFu){c&=0x1Fu;bytes=2;}
+        else if(c>=0xE0u&&c<=0xEFu){c&=0x0Fu;bytes=3;}
+        else if(c>=0xF0u&&c<=0xF4u){c&=7u;bytes=4;}
+        else return -1;
+        for(uint32_t i=1;i<bytes;i++){if((p[i]&0xC0u)!=0x80u)return -1;c=(c<<6)|(p[i]&0x3Fu);}
+        if((bytes==2&&c<0x80u)||(bytes==3&&c<0x800u)||(bytes==4&&c<0x10000u)||
+           c>0x10FFFFu||(c>=0xD800u&&c<=0xDFFFu))return -1;
+        if(c<=0xFFFFu){if(n>=48)return -1;out[n++]=(uint16_t)c;}
+        else{if(n+2>48)return -1;c-=0x10000u;out[n++]=(uint16_t)(0xD800u+(c>>10));out[n++]=(uint16_t)(0xDC00u+(c&0x3FFu));}
+        s+=bytes;
+    }
+    return (int)n;
+}
 int64_t NtIoSystemService(uint64_t user_request) {
     if (!current||!user_request||!vmm_user_ok(current->cr3,user_request,sizeof(NT_IO_REQUEST),1))
         return (int64_t)(int32_t)ST_INVALID_PARAMETER;
@@ -311,14 +330,15 @@ int64_t NtIoSystemService(uint64_t user_request) {
             dirent_t de;
             if (vfs_readdir(o->path,(int)o->directory_cursor,&de)) status=0x80000006u;
             else {
-                uint32_t chars=0; while(chars<48u&&de.name[chars]) chars++;
-                uint32_t need=12u+chars*2u;
-                if (need>r.length) status=0xC0000023u;
+                uint16_t name16[48];int chars=ntio_utf8_to_utf16(de.name,name16);
+                uint32_t need=chars<0?0u:12u+(uint32_t)chars*2u;
+                if (chars<0) status=ST_NAME_INVALID;
+                else if (need>r.length) status=0xC0000023u;
                 else {
                     uint8_t *dst=(uint8_t *)(uintptr_t)r.buffer;
-                    uint32_t next=0,index=o->directory_cursor,bytes=chars*2u;
+                    uint32_t next=0,index=o->directory_cursor,bytes=(uint32_t)chars*2u;
                     memcpy(dst,&next,4); memcpy(dst+4,&index,4); memcpy(dst+8,&bytes,4);
-                    for(uint32_t i=0;i<chars;i++){uint16_t w=(uint8_t)de.name[i];memcpy(dst+12+i*2,&w,2);}
+                    memcpy(dst+12,name16,bytes);
                     o->directory_cursor++; r.information=need; status=ST_SUCCESS;
                 }
             }
@@ -338,6 +358,17 @@ int64_t NtIoSystemService(uint64_t user_request) {
             memcpy(dst,&size,8); memcpy(dst+8,&size,8); memcpy(dst+16,&links,4); dst[21]=directory;
             r.information=24; status=ST_SUCCESS;
         } else status=0xC0000004u;
+    } else if (r.operation==NT_IO_SET_INFORMATION) {
+        nt_file_object_t *o=lookup(current,r.handle);
+        if (!o) status=ST_INVALID_HANDLE;
+        else if (r.information_class==13u&&r.length>=1u&&r.buffer&&
+                 vmm_user_ok(current->cr3,r.buffer,1,0)) {
+            uint8_t remove=*(const uint8_t *)(uintptr_t)r.buffer;
+            if (!(o->granted_access&F_DELETE)) status=ST_ACCESS_DENIED;
+            else { o->delete_pending=remove?1u:0u; status=ST_SUCCESS; }
+        } else status=ST_NOT_SUPPORTED;
+    } else if (r.operation==NT_IO_FLUSH) {
+        status=lookup(current,r.handle)?ST_SUCCESS:ST_INVALID_HANDLE;
     } else if (r.operation==NT_IO_CLOSE) status=close_handle(current,r.handle);
     r.status=status;
     memcpy((void *)(uintptr_t)user_request,&r,sizeof r);

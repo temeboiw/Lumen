@@ -27,6 +27,8 @@ enum {
 #define NT_IO_CLOSE       5u
 #define NT_IO_QUERY_DIRECTORY 6u
 #define NT_IO_QUERY_INFORMATION 7u
+#define NT_IO_SET_INFORMATION 8u
+#define NT_IO_FLUSH 9u
 typedef struct {
     uint32_t size, operation;
     uint64_t object_name;
