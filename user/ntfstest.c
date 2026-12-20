@@ -56,7 +56,7 @@ int main(int argc,char **argv){
     if(mk)check(sys_unlink(probe)==0,"remove temporary VFS directory (RAMFS overlay)");
     else skip("RAMFS unlink probe depends on successful directory creation");
 
-    skip("NTFS $I30 insertion/deletion and B-tree split: no user-mode test interface yet");
+    check(sys_ntfs_index_test()==0,"NTFS $I30 insertion/deletion, B-tree split, reload, and cleanup");
     skip("NTFS persistent create/delete: not exposed by the current VFS API");
 
     printf("RESULT: checks=%u failures=%u skipped=%u\n",checks,failures,skipped);
