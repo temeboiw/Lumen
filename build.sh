@@ -202,6 +202,10 @@ echo "== [4/5] boot configuration"
 mkdir -p $B/config
 cat > $B/config/bootdrivers.txt <<'EOT'
 # boot-start drivers, loaded from \Windows\System32\drivers by the boot manager
+disk.sys
+viostor.sys
+storahci.sys
+stornvme.sys
 i8042prt.sys
 basicdisplay.sys
 bochsvga.sys
