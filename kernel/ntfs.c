@@ -364,7 +364,9 @@ static int ix_replace_root(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t att
     return ntfs_write_mft_record(v,dir&0x0000FFFFFFFFFFFFULL,rec);
 }
 static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
-    if(v->dirty||v->record_size>sizeof ntfs_ix_rec||read_checked_mft_reference(v,dir,ntfs_ix_rec)||read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
+    if(v->dirty||v->record_size>sizeof ntfs_ix_rec)return -1;
+    if((dir&0x0000FFFFFFFFFFFFULL)==5&&!(dir>>48)){if(read_mft_record(v,5,ntfs_ix_rec))return -1;dir=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
+    if(read_checked_mft_reference(v,dir,ntfs_ix_rec)||read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
     if(!(le16(ntfs_ix_rec+22)&2))return -1;
     uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;
     if(ix_load(v,dir,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms))return -1;
