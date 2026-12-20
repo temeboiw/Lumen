@@ -1,4 +1,5 @@
 disk.sys
+viostor.sys
 # boot-start drivers, loaded from \Windows\System32\drivers by the boot manager
 i8042prt.sys
 basicdisplay.sys
