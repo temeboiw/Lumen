@@ -472,6 +472,60 @@ static int ldr_load_name(const char *name, uint32_t flags, int depth) {
     return slot;
 }
 
+/* Map the initial native x64 executable through the same PE engine used by LoadLibrary. */
+int LdrMapProcessImage(proc_t *p, const uint8_t *image, uint64_t fsz,
+                       const char *exe_name, uint64_t *entry) {
+    if (!p || !image || !entry || !fsz || fsz > LDR_FILE_MAX) return -E_INVAL;
+    int pi = (int)(p - procs);
+    if (pi < 1 || pi >= MAX_PROC) return -E_INVAL;
+    S = &ldr_state[pi];
+    L_cr3 = p->cr3;
+    memset(S, 0, sizeof *S);
+    S->wow = 0;
+    S->active = 1;
+
+    limg_t im;
+    int rc = ldr_parse(image, fsz, &im);
+    if (rc || !im.is64 || (im.chars & 0x2000)) { memset(S, 0, sizeof *S); return -E_BADEXE; }
+    uint64_t size = ((uint64_t)im.size + LDR_PAGE - 1) & ~(LDR_PAGE - 1);
+    uint64_t base = 0;
+    if (ldr_range_ok(0, im.base, size) && ldr_range_free(im.base, size)) base = im.base;
+    else if (ldr_movable(&im)) {
+        uint64_t c = 0x200000000ULL;
+        for (uint32_t tries = 0; tries < 8192; tries++, c += 0x10000) {
+            if (ldr_range_ok(0, c, size) && ldr_range_free(c, size)) { base = c; break; }
+        }
+    }
+    if (!base) { memset(S, 0, sizeof *S); return -E_BADEXE; }
+
+    ldr_mod_t *m = &S->m[0];
+    memset(m, 0, sizeof *m);
+    size_t nn = strlen(exe_name ? exe_name : "process.exe");
+    if (nn >= sizeof m->name) nn = sizeof m->name - 1;
+    for (size_t i = 0; i < nn; i++) m->name[i] = (char)ldr_lower((unsigned char)exe_name[i]);
+    m->name[nn] = 0;
+    m->base = base; m->size = (uint32_t)size; m->is64 = 1;
+    m->entry = im.entry ? base + im.entry : 0;
+    m->ref = 1; m->fixed = 1; m->state = LS_LOADING;
+    ldr_set_path(m, "C:\\Windows\\System32\\", exe_name ? exe_name : "process.exe");
+
+    rc = ldr_map_sections(image, fsz, &im, base);
+    if (!rc && base != im.base && ldr_relocate(base, &im)) rc = -E_BADEXE;
+    if (!rc) {
+        ldr_read_dir0(base, 1, &m->exp_rva, &m->exp_size);
+        rc = ldr_imports(0, im.dir_rva[1], 0);
+    }
+    if (rc) {
+        ldr_unmap(base, size);
+        memset(S, 0, sizeof *S);
+        return rc;
+    }
+    m->state = LS_READY;
+    *entry = m->entry;
+    DbgPrint("LDR: process %s -> base=%lx size=%x entry=%lx\\n", m->name, base, im.size, m->entry);
+    return 0;
+}
+
 /* ------------------------------------------------------ process bring-up */
 static void ldr_register_static(const char *name, const char *dir, uint64_t base, int is64, int exe) {
     int i = ldr_alloc();
@@ -496,6 +550,7 @@ void LdrInitProcess(proc_t *p, int wow, uint64_t exe_base, const char *exe_name)
     int pi = (int)(p - procs);
     if (pi < 0 || pi >= MAX_PROC) return;
     S = &ldr_state[pi]; L_cr3 = p->cr3;
+    if (!wow && S->active && S->m[0].state != LS_FREE) return;
     memset(S, 0, sizeof *S);
     S->wow = wow ? 1 : 0; S->active = 1;
     const char *dir = wow ? "C:\\Windows\\SysWOW64\\" : "C:\\Windows\\System32\\";
