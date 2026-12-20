@@ -201,6 +201,7 @@ static int ntfs_index_entry_match(const uint8_t *entry,uint16_t el,uint16_t kl,c
     if(name){if(strlen(name)!=chars)return 0;for(uint32_t z=0;z<chars;z++){uint16_t wc=le16(k+66+z*2);char a=name[z];if(a>='A'&&a<='Z')a+=32;if(wc>='A'&&wc<='Z')wc+=32;if(wc!=(uint8_t)a)return 0;}}
     if(ref)*ref=le64(entry);if(out){memset(out,0,sizeof(*out));uint32_t flags=le32(k+56);int isdir=(flags&0x10000000u)!=0;uint32_t copy=chars>47?47:chars;for(uint32_t z=0;z<copy;z++){uint16_t wc=le16(k+66+z*2);out->name[z]=wc<128?(char)wc:'?';}out->size=isdir?0:le64(k+48);out->type=isdir?2u:1u;}return 1;
 }
+static int ntfs_find_path(ntfs_volume_t*v,const char*path,uint64_t*out);
 #define NTFS_DIR_CACHE_MAX 4096u
 static dirent_t ntfs_dir_cache[NTFS_DIR_CACHE_MAX];
 static uint32_t ntfs_dir_cache_count;
@@ -721,10 +722,10 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
 }
 
 int NtfsInsertDirectoryEntryRef(uint64_t directory_reference,uint64_t child_reference){
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r){ntfs_dir_cache_valid=0;return 0;}}return -1;
 }
 int NtfsDeleteDirectoryEntryRef(uint64_t directory_reference,uint64_t child_reference){
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r){ntfs_dir_cache_valid=0;return 0;}}return -1;
 }
 
 
@@ -794,11 +795,11 @@ done:
 
 int NtfsInsertDirectoryEntry(const char*directory,const char*child){
     if(!directory||!child)return -1;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r){ntfs_dir_cache_valid=0;return 0;}}return -1;
 }
 int NtfsDeleteDirectoryEntry(const char*directory,const char*child){
     if(!directory||!child)return -1;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r){ntfs_dir_cache_valid=0;return 0;}}return -1;
 }
 
 int NtfsGetDirectoryCount(const char*path,int*count){
