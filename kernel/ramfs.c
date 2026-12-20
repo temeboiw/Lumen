@@ -154,7 +154,7 @@ int vfs_open(proc_t *p, const char *path, int flags) {
         if (nodes[n].type == 2) return -1;
         if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
     } else {
-        if (!((flags & O_CREATE) && (flags & O_WRITE))) { uint64_t size; int dir; if (!(flags & O_READ) || (flags & O_WRITE) || NtfsGetFileInfo(np, &size, &dir) || dir) return -1; memset(f, 0, sizeof *f); f->kind = 2; f->size = size; f->flags = flags; memcpy(f->path, np, strlen(np) + 1); return fd; }
+        if (!((flags & O_CREATE) && (flags & O_WRITE))) { uint64_t size; int dir; if (!(flags & (O_READ|O_WRITE)) || NtfsGetFileInfo(np, &size, &dir) || dir) return -1; memset(f, 0, sizeof *f); f->kind = 2; f->size = size; f->flags = flags; f->pos = (flags & O_APPEND) ? size : 0; memcpy(f->path, np, strlen(np) + 1); return fd; }
         n = new_node(np, 1);
         if (n < 0) return -1;
     }
@@ -173,8 +173,9 @@ long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n) {
     f->pos += got; return (long long)got;
 }
 long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n) {
-    if (fd < 0 || fd >= MAX_FD || p->fds[fd].kind != 1 || !(p->fds[fd].flags & O_WRITE)) return -1;
+    if (fd < 0 || fd >= MAX_FD || (p->fds[fd].kind != 1 && p->fds[fd].kind != 2) || !(p->fds[fd].flags & O_WRITE) || (!buf && n)) return -1;
     fd_t *f = &p->fds[fd];
+    if (f->kind == 2) { if (f->flags & O_APPEND) f->pos = f->size; long long wrote = NtfsWriteFile(f->path, f->pos, buf, n); if (wrote > 0) f->pos += (uint64_t)wrote; return wrote; }
     if (f->flags & O_APPEND) f->pos = nodes[f->node].size;
     uint64_t done = node_write(f->node, f->pos, (const uint8_t *)buf, n);
     f->pos += done;
