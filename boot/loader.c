@@ -184,7 +184,8 @@ static int next_line(const char **p, char *out, int max) {
         if (out[0] != '#' && out[0]) return 1;
     }
 }
-static char listbuf[8192];
+/* NVI2 contributes many per-locale resource files; 8 KiB truncated a path mid-name ("NVI"). */
+static char listbuf[65536];
 static uint64_t load_list(EFI_FILE_PROTOCOL *root, const char *path) {
     uint64_t ph, sz, pg;
     read_file(root, path, &ph, &sz, &pg);
