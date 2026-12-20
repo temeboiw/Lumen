@@ -292,11 +292,11 @@ int NtIoRunSelfTest(void) {
     if (vfs_unlink(path)) return -1;
     if (close_handle(current,dir)!=ST_SUCCESS) return -1;
     dir=0; tests++;
-    if (normalize("\\\\??\\\\C:\\\\Windows\\\\Temp\\\\.ntio-prefix.tmp",path)) goto fail;
+    if (normalize("\\??\\C:\\Windows\\Temp\\.ntio-prefix.tmp",path)) goto fail;
     if (strcmp(path,"/Windows/Temp/.ntio-prefix.tmp")) goto fail;
     tests++;
     if (vfs_unlink("/Windows/Temp/.ntio-phase1.tmp")) return -1;
-    DbgPrint("ntio: native file-object self-test PASS (%u checks)\\n",tests);
+    DbgPrint("ntio: native file-object self-test PASS (%u checks)\n",tests);
     return (int)tests;
 fail:
     if (h) close_handle(current,h);
@@ -304,6 +304,6 @@ fail:
     if (dir) close_handle(current,dir);
     vfs_unlink("/Windows/Temp/.ntio-phase1.tmp");
     vfs_unlink("/Windows/Temp/.ntio-relative.tmp");
-    DbgPrint("ntio: native file-object self-test FAILED after %u checks (status=%08x)\\n",tests,s);
+    DbgPrint("ntio: native file-object self-test FAILED after %u checks (status=%08x)\n",tests,s);
     return -1;
 }
