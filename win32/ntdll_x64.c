@@ -273,6 +273,7 @@ __declspec(dllexport) __attribute__((naked)) void RtlCaptureContext(X64_CONTEXT 
 /* Native NT file services. All operations cross the kernel boundary through
    SYS_NT_IO; these entry points never translate into the legacy SYS_OPEN API. */
 typedef int32_t NTSTATUS;
+typedef uint32_t BOOL;
 typedef uintptr_t HANDLE;
 typedef uint32_t ULONG;
 typedef struct { int64_t QuadPart; } LARGE_INTEGER;
