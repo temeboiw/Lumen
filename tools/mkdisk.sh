@@ -61,13 +61,13 @@ done
 if [ -d extras ]; then
   find extras -mindepth 2 -type d -print | sort | while IFS= read -r d; do
     rel=${d#extras/}
-    dst="::/Windows/System32/$(printf '%s' "$rel" | tr '/' '\\\\')"
+    dst="::/Windows/System32/$(printf '%s' "$rel" | tr '/' '\\')"
     mmd -i "$ESP" "$dst" 2>/dev/null || true
   done
   find extras -mindepth 2 -type f -print | sort | while IFS= read -r f; do
     rel=${f#extras/}
     dir=${rel%/*}
-    dst="::/Windows/System32/$(printf '%s' "$dir" | tr '/' '\\\\')"
+    dst="::/Windows/System32/$(printf '%s' "$dir" | tr '/' '\\')"
     mc "$f" "$dst/"
   done
 fi
