@@ -141,6 +141,29 @@ void NtIoCloseProcess(proc_t *p) {
         close_handle(p,h);
     }
 }
+static int utf8_next(const char **text,uint32_t *cp) {
+    const uint8_t *s=(const uint8_t *)*text;uint32_t c=s[0],n;
+    if(c<0x80u){*cp=c;n=1;}
+    else if(c>=0xC2u&&c<=0xDFu){*cp=c&0x1Fu;n=2;}
+    else if(c>=0xE0u&&c<=0xEFu){*cp=c&0x0Fu;n=3;}
+    else if(c>=0xF0u&&c<=0xF4u){*cp=c&7u;n=4;}
+    else return -1;
+    for(uint32_t i=1;i<n;i++){if((s[i]&0xC0u)!=0x80u)return -1;*cp=(*cp<<6)|(s[i]&0x3Fu);}
+    if((n==2&&*cp<0x80u)||(n==3&&*cp<0x800u)||(n==4&&*cp<0x10000u)||
+       *cp>0x10FFFFu||(*cp>=0xD800u&&*cp<=0xDFFFu))return -1;
+    *text+=(int)n;return 0;
+}
+static uint32_t fold_char(uint32_t c) {
+    if(c>='A'&&c<='Z')return c+32u;
+    if((c>=0x00C0u&&c<=0x00D6u)||(c>=0x00D8u&&c<=0x00DEu))return c+32u;
+    if(c>=0x0391u&&c<=0x03ABu&&c!=0x03A2u)return c+32u;
+    if(c>=0x0410u&&c<=0x042Fu)return c+32u;
+    return c;
+}
+static int path_equal(const char *a,const char *b) {
+    while(*a&&*b){uint32_t x,y;if(utf8_next(&a,&x)||utf8_next(&b,&y))return 0;if(fold_char(x)!=fold_char(y))return 0;}
+    return !*a&&!*b;
+}
 static int share_ok(const char *path,uint32_t access,uint32_t share) {
     uint32_t rd=(access&(F_READ_DATA|G_READ|G_ALL))!=0;
     uint32_t wr=(access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
@@ -148,7 +171,7 @@ static int share_ok(const char *path,uint32_t access,uint32_t share) {
     for (uint32_t pi=0;pi<MAX_PROC;pi++) for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
         nt_file_handle_t *entry=&procs[pi].nt_handles[i];
         nt_file_object_t *o=entry->used?entry->object:0;
-        if (!o||!o->used||kstricmp(o->path,path)) continue;
+        if (!o||!o->used||!path_equal(o->path,path)) continue;
         uint32_t oldrd=(o->granted_access&(F_READ_DATA|G_READ|G_ALL))!=0;
         uint32_t oldwr=(o->granted_access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
         uint32_t olddel=(o->granted_access&F_DELETE)!=0;
@@ -208,7 +231,7 @@ static uint32_t create_path(proc_t *p,const char *path,uint32_t access,uint32_t 
         if (fd<0) return exists&&(flags&O_TRUNC)?ST_NOT_SUPPORTED:ST_ACCESS_DENIED;
     }
     uint64_t h=allocate(p,path,fd,want_dir,access,share);
-    if (!h) { if (fd>=0) vfs_close(p,fd); return ST_INSUFFICIENT_RESOURCES; }
+    if (!h) { if (fd>=0) vfs_close(p,fd); if (!exists) vfs_unlink(path); return ST_INSUFFICIENT_RESOURCES; }
     *handle=h;
     *information=!exists?2u:(disposition==F_SUPERSEDE?0u:
         ((disposition==F_OVERWRITE||disposition==F_OVERWRITE_IF)?3u:1u));
