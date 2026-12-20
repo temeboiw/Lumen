@@ -212,6 +212,7 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*,uint64_t,uint32_t,const c
 static int ntfs_write_mft_record(ntfs_volume_t*,uint64_t,const uint8_t*);
 static void ntfs_volume_lock(ntfs_volume_t*);
 static void ntfs_volume_unlock(ntfs_volume_t*);
+static int ntfs_set_volume_dirty(ntfs_volume_t*,int);
 static int ntfs_bitmap_update(ntfs_volume_t*,uint64_t,int);
 static int ntfs_cluster_is_metadata(ntfs_volume_t*,uint64_t);
 /* Writable $I30 index engine. Mutations rebuild a sorted B-tree using
