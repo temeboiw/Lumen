@@ -166,12 +166,12 @@ static void cmd_ps(void) {
         sh_printf("  %3d  %4d  %s   %9lu  %s\n", p.pid, p.parent, st[p.state & 3], p.cpu_ticks, p.name);
 }
 static void cmd_stat(const char*arg){
-    if(!*arg){sh_printf("usage: stat <path>\\n");return;}
+    if(!*arg){sh_printf("usage: stat <path>\n");return;}
     char p[96];dirent_t d;abspath(arg,p);
-    if(sys_stat(p,&d)){sh_printf(C_ERR "stat: %s: not found\\n" C_RST,arg);return;}
+    if(sys_stat(p,&d)){sh_printf(C_ERR "stat: %s: not found\n" C_RST,arg);return;}
     char wp[100];int o=0;wp[o++]='C';wp[o++]=':';
     for(const char*q=p;*q&&o<98;q++)wp[o++]=*q=='/'?'\\':*q;wp[o]=0;
-    sh_printf("  %s\\n  Type: %s\\n  Size: %llu bytes\\n",wp,d.type==2?"Directory":"File",(unsigned long long)d.size);
+    sh_printf("  %s\n  Type: %s\n  Size: %llu bytes\n",wp,d.type==2?"Directory":"File",(unsigned long long)d.size);
 }
 static void cmd_mem(void) {
     sysinfo_t s; sysinfo(&s);
