@@ -633,29 +633,28 @@ static int ntfs_test_make_file(ntfs_volume_t*v,uint64_t recno,uint64_t parent,co
     *outref=((uint64_t)le16(ntfs_ix_childrec+16)<<48)|recno;return 0;
 }
 int NtfsRunIndexSelfTest(void){
-    enum{TEST_FILES=40};uint64_t recnos[TEST_FILES],refs[TEST_FILES],rootref=0;char names[TEST_FILES][16];uint32_t allocated=0,inserted=0;int result=-1;
+    enum{TEST_FILES=40};uint64_t recnos[TEST_FILES],refs[TEST_FILES],rootref=0;char names[TEST_FILES][16];uint32_t allocated=0;int result=-1;memset(refs,0,sizeof refs);
     ntfs_volume_t*v=0;for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){v=&volumes[i];break;}if(!v)return -1;
     ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
     if(read_mft_record(v,5,ntfs_ix_rec))goto done;rootref=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;
     for(uint32_t i=0;i<TEST_FILES;i++){
         long long recno=ntfs_allocate_mft_record(v);if(recno<24)goto cleanup;
-        recnos[allocated]=(uint64_t)recno;ntfs_test_make_name(names[allocated],recnos[allocated]);
-        if(ntfs_test_make_file(v,recnos[allocated],rootref,names[allocated],&refs[allocated]))goto cleanup;
-        allocated++;
+        recnos[allocated]=(uint64_t)recno;ntfs_test_make_name(names[allocated],recnos[allocated]);uint32_t slot=allocated++;
+        if(ntfs_test_make_file(v,recnos[slot],rootref,names[slot],&refs[slot]))goto cleanup;
     }
-    for(uint32_t i=0;i<TEST_FILES;i++){if(ix_mutate(v,rootref,refs[i],0))goto cleanup;inserted++;}
+    for(uint32_t i=0;i<TEST_FILES;i++)if(ix_mutate(v,rootref,refs[i],0))goto cleanup;
     if(read_checked_mft_reference(v,rootref,ntfs_ix_rec))goto cleanup;
     {uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||ix_load_upcase(v))goto cleanup;
      for(uint32_t i=0;i<TEST_FILES;i++){int found=0;for(uint32_t j=0;j<ntfs_ix_count;j++)if(le64(ntfs_ix_entries[j].bytes)==refs[i]){found=1;break;}if(!found)goto cleanup;}}
-    for(uint32_t i=0;i<TEST_FILES;i++){if(ix_mutate(v,rootref,refs[i],1))goto cleanup;inserted--;}
+    for(uint32_t i=0;i<TEST_FILES;i++)if(ix_mutate(v,rootref,refs[i],1))goto cleanup;
     if(read_checked_mft_reference(v,rootref,ntfs_ix_rec))goto cleanup;
     {uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms))goto cleanup;
      for(uint32_t i=0;i<TEST_FILES;i++)for(uint32_t j=0;j<ntfs_ix_count;j++)if(le64(ntfs_ix_entries[j].bytes)==refs[i])goto cleanup;}
     result=0;
 cleanup:
     if(!v->dirty){
-        while(inserted){uint32_t i=inserted-1;if(!ix_mutate(v,rootref,refs[i],1))inserted--;else break;}
-        if(!v->dirty)for(uint32_t i=0;i<allocated;i++)if(ntfs_free_mft_record(v,recnos[i])){result=-1;break;}
+        for(uint32_t i=0;i<allocated&&!v->dirty;i++)if(refs[i])ix_mutate(v,rootref,refs[i],1);
+        if(!v->dirty&&read_checked_mft_reference(v,rootref,ntfs_ix_rec)==0){uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(!ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)){int absent=1;for(uint32_t i=0;i<allocated;i++)for(uint32_t j=0;j<ntfs_ix_count;j++)if(refs[i]&&le64(ntfs_ix_entries[j].bytes)==refs[i])absent=0;if(absent){for(uint32_t i=0;i<allocated;i++)if(ntfs_free_mft_record(v,recnos[i])){result=-1;break;}}else result=-1;}else result=-1;}else result=-1;
     }
 done:
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);return result;
@@ -786,12 +785,13 @@ static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
         uint8_t mask=(uint8_t)(1u<<(recno&7));if(value&mask)continue;
         value|=mask;
         if(ntfs_write_attr_stream(v,mft_ref,0xB0,"",byte,&value,1)!=1)return -1;
+        uint8_t old_record[65536];uint16_t record_sequence=1;if(!read_mft_record(v,recno,old_record)){record_sequence=(uint16_t)(le16(old_record+16)+1);if(!record_sequence)record_sequence=1;}
         uint8_t fresh[65536];memset(fresh,0,v->record_size);memcpy(fresh,"FILE",4);
         uint32_t sectors=v->record_size/v->sector_size;uint16_t usa=48,count=(uint16_t)(sectors+1);
         uint32_t first=(uint32_t)((usa+(uint32_t)count*2+7u)&~7u);
         if(first+4>v->record_size)return -1;
         fresh[4]=(uint8_t)usa;fresh[5]=(uint8_t)(usa>>8);fresh[6]=(uint8_t)count;fresh[7]=(uint8_t)(count>>8);
-        fresh[16]=1;fresh[20]=(uint8_t)first;fresh[21]=(uint8_t)(first>>8);fresh[22]=1;
+        fresh[16]=(uint8_t)record_sequence;fresh[17]=(uint8_t)(record_sequence>>8);fresh[20]=(uint8_t)first;fresh[21]=(uint8_t)(first>>8);fresh[22]=1;
         uint32_t used=first+4,allocated=v->record_size;
         memcpy(fresh+24,&used,4);memcpy(fresh+28,&allocated,4);
         fresh[44]=(uint8_t)recno;fresh[45]=(uint8_t)(recno>>8);fresh[46]=(uint8_t)(recno>>16);fresh[47]=(uint8_t)(recno>>24);
