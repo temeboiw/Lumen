@@ -283,23 +283,19 @@ static uint32_t copy_name(proc_t *p,const NT_IO_REQUEST *r,char name[256]) {
     return ST_SUCCESS;
 }
 static int ntio_wildcard_match(const char *pattern,const char *name) {
-    while(*pattern){
-        if(*pattern=='*'){
-            while(*pattern=='*')pattern++;
-            if(!*pattern)return 1;
-            do{if(ntio_wildcard_match(pattern,name))return 1;}while(*name++);
-            return 0;
+    const char *star=0,*retry=0;
+    while(*name){
+        if(*pattern=='?'||(*pattern&&
+           ((pattern[0]>='A'&&pattern[0]<='Z'?pattern[0]+32:pattern[0])==
+            (name[0]>='A'&&name[0]<='Z'?name[0]+32:name[0])))){
+            pattern++;name++;continue;
         }
-        if(!*name)return 0;
-        if(*pattern!='?'){
-            char a=*pattern,b=*name;
-            if(a>='A'&&a<='Z')a=(char)(a+32);
-            if(b>='A'&&b<='Z')b=(char)(b+32);
-            if(a!=b)return 0;
-        }
-        pattern++;name++;
+        if(*pattern=='*'){star=pattern++;retry=name;continue;}
+        if(star){pattern=star+1;name=++retry;continue;}
+        return 0;
     }
-    return !*name;
+    while(*pattern=='*')pattern++;
+    return !*pattern;
 }
 static int ntio_utf8_to_utf16(const char *s,uint16_t out[48]) {
     uint32_t n=0;
