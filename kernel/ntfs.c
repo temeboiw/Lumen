@@ -597,6 +597,70 @@ int NtfsDeleteDirectoryEntryRef(uint64_t directory_reference,uint64_t child_refe
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
 
+
+static int ntfs_free_mft_record(ntfs_volume_t*v,uint64_t recno){
+    if(!v||v->dirty||v->write_transaction||recno<24||recno>0xFFFFFFFFULL)return -1;
+    if(ntfs_set_volume_dirty(v,1))return -1;v->write_transaction=1;v->write_transaction_modified=0;
+    if(read_mft_record(v,recno,ntfs_ix_childrec))goto fail;
+    uint16_t seq=(uint16_t)(le16(ntfs_ix_childrec+16)+1);if(!seq)seq=1;ix_put16(ntfs_ix_childrec+16,seq);
+    ix_put16(ntfs_ix_childrec+22,(uint16_t)(le16(ntfs_ix_childrec+22)&~1u));
+    uint32_t first=le32(ntfs_ix_childrec+20);if(first<48||first+4>v->record_size)goto fail;
+    ix_put32(ntfs_ix_childrec+24,first+4);ix_put32(ntfs_ix_childrec+first,0xFFFFFFFFu);
+    if(ntfs_write_mft_record(v,recno,ntfs_ix_childrec))goto fail;
+    if(read_mft_record(v,0,ntfs_ix_rec))goto fail;
+    uint64_t mft_ref=(uint64_t)le16(ntfs_ix_rec+16)<<48,byte=recno>>3;uint8_t value=0;
+    if(ntfs_read_attr_stream(v,ntfs_ix_rec,le32(ntfs_ix_rec+24),0xB0,"",byte,&value,1,0)!=1)goto fail;
+    value&=(uint8_t)~(1u<<(recno&7));
+    if(ntfs_write_attr_stream(v,mft_ref,0xB0,"",byte,&value,1)!=1)goto fail;
+    v->write_transaction=0;v->write_transaction_modified=0;return ntfs_set_volume_dirty(v,0);
+fail:
+    v->write_transaction=0;v->write_transaction_modified=0;return -1;
+}
+static void ntfs_test_make_name(char name[16],uint64_t recno){
+    static const char hex[]="0123456789ABCDEF";memcpy(name,"LIXT",4);
+    for(uint32_t i=0;i<8;i++)name[4+i]=hex[(recno>>(28-i*4))&15];name[12]=0;
+}
+static int ntfs_test_make_file(ntfs_volume_t*v,uint64_t recno,uint64_t parent,const char*name,uint64_t*outref){
+    if(read_mft_record(v,recno,ntfs_ix_childrec))return -1;
+    uint32_t first=le32(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24),allocated=le32(ntfs_ix_childrec+28);
+    uint32_t n=0;while(name[n]&&n<255)n++;if(!n||n>=255)return -1;
+    uint32_t keylen=66+n*2,al=ix_align8(24+keylen);if(first<48||used!=first+4||first+al+4>allocated)return -1;
+    uint8_t*a=ntfs_ix_childrec+first;memset(a,0,al+4);ix_put32(a,0x30);ix_put32(a+4,al);a[8]=0;a[9]=0;ix_put16(a+10,0);ix_put16(a+14,0);ix_put32(a+16,keylen);ix_put16(a+20,24);
+    uint8_t*k=a+24;ix_put64(k,parent);ix_put32(k+56,0x80);k[64]=(uint8_t)n;k[65]=1;
+    for(uint32_t i=0;i<n;i++)ix_put16(k+66+i*2,(uint8_t)name[i]);
+    ix_put32(a+al,0xFFFFFFFFu);ix_put32(ntfs_ix_childrec+24,first+al+4);ix_put16(ntfs_ix_childrec+40,1);
+    if(ntfs_write_mft_record(v,recno,ntfs_ix_childrec))return -1;
+    *outref=((uint64_t)le16(ntfs_ix_childrec+16)<<48)|recno;return 0;
+}
+int NtfsRunIndexSelfTest(void){
+    enum{TEST_FILES=40};uint64_t recnos[TEST_FILES],refs[TEST_FILES],rootref=0;char names[TEST_FILES][16];uint32_t allocated=0,inserted=0;int result=-1;
+    ntfs_volume_t*v=0;for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){v=&volumes[i];break;}if(!v)return -1;
+    ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
+    if(read_mft_record(v,5,ntfs_ix_rec))goto done;rootref=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;
+    for(uint32_t i=0;i<TEST_FILES;i++){
+        long long recno=ntfs_allocate_mft_record(v);if(recno<24)goto cleanup;
+        recnos[allocated]=(uint64_t)recno;ntfs_test_make_name(names[allocated],recnos[allocated]);
+        if(ntfs_test_make_file(v,recnos[allocated],rootref,names[allocated],&refs[allocated]))goto cleanup;
+        allocated++;
+    }
+    for(uint32_t i=0;i<TEST_FILES;i++){if(ix_mutate(v,rootref,refs[i],0))goto cleanup;inserted++;}
+    if(read_checked_mft_reference(v,rootref,ntfs_ix_rec))goto cleanup;
+    {uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||ix_load_upcase(v))goto cleanup;
+     for(uint32_t i=0;i<TEST_FILES;i++){int found=0;for(uint32_t j=0;j<ntfs_ix_count;j++)if(le64(ntfs_ix_entries[j].bytes)==refs[i]){found=1;break;}if(!found)goto cleanup;}}
+    for(uint32_t i=0;i<TEST_FILES;i++){if(ix_mutate(v,rootref,refs[i],1))goto cleanup;inserted--;}
+    if(read_checked_mft_reference(v,rootref,ntfs_ix_rec))goto cleanup;
+    {uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms))goto cleanup;
+     for(uint32_t i=0;i<TEST_FILES;i++)for(uint32_t j=0;j<ntfs_ix_count;j++)if(le64(ntfs_ix_entries[j].bytes)==refs[i])goto cleanup;}
+    result=0;
+cleanup:
+    if(!v->dirty){
+        while(inserted){uint32_t i=inserted-1;if(!ix_mutate(v,rootref,refs[i],1))inserted--;else break;}
+        if(!v->dirty)for(uint32_t i=0;i<allocated;i++)if(ntfs_free_mft_record(v,recnos[i])){result=-1;break;}
+    }
+done:
+    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);return result;
+}
+
 int NtfsInsertDirectoryEntry(const char*directory,const char*child){
     if(!directory||!child)return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
@@ -713,8 +777,8 @@ static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fi
    the bit allocated rather than exposing a partially initialized free slot. */
 static long long ntfs_allocate_mft_record(ntfs_volume_t*v){
     if(!v||v->dirty)return -1;uint8_t mft[65536];if(read_mft_record(v,0,mft))return -1;
-    uint64_t bitmap_size=0;if(ntfs_read_attr_stream(v,mft,le32(mft+24),0xB0,"",0,0,0,&bitmap_size)<0||!bitmap_size)return -1;
-    uint64_t max_records=bitmap_size*8;if(max_records>0x0000FFFFFFFFFFFFULL)max_records=0x0000FFFFFFFFFFFFULL;
+    uint64_t bitmap_size=0;uint8_t size_probe=0;if(ntfs_read_attr_stream(v,mft,le32(mft+24),0xB0,"",0,&size_probe,0,&bitmap_size)<0||!bitmap_size)return -1;
+    uint64_t max_records=bitmap_size*8;if(max_records>0xFFFFFFFFULL)max_records=0xFFFFFFFFULL;
     uint64_t mft_ref=((uint64_t)le16(mft+16)<<48);
     for(uint64_t recno=24;recno<max_records;recno++){
         uint64_t byte=recno>>3;uint8_t value=0;
