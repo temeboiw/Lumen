@@ -99,7 +99,7 @@ static int scan_gpt(int id,const IO_BLOCK_DEVICE_INFO*info,int base){
 /* Read the resident $I30 index root. Large-directory INDEX_ALLOCATION is not
    supported yet; entries are validated before their file references are used. */
 static int ntfs_index_find(ntfs_volume_t*v,uint64_t dir,const char*name,uint64_t*out){
-    uint8_t rec[65536];if(read_mft_record(v,dir,rec))return -1;
+    uint8_t rec[65536];if(dir==5?read_mft_record(v,5,rec):read_mft_reference(v,dir,rec))return -1;
     uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
     uint32_t p=first;while(p+24<=used){
         uint32_t type=le32(rec+p);if(type==0xFFFFFFFFu)break;uint32_t len=le32(rec+p+4);
