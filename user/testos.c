@@ -11,6 +11,7 @@ typedef void *LPVOID;
 #define MEM_COMMIT 0x1000u
 #define MEM_RESERVE 0x2000u
 #define PAGE_READWRITE 0x04u
+#define MEM_DECOMMIT 0x4000u
 
 typedef struct {
     uint16_t arch, reserved;
@@ -26,6 +27,7 @@ IMP __attribute__((noreturn)) void ExitProcess(DWORD);
 IMP DWORD GetLastError(void);
 IMP void GetSystemInfo(SYSTEM_INFO *);
 IMP LPVOID VirtualAlloc(LPVOID, SIZE_T, DWORD, DWORD);
+IMP BOOL VirtualFree(LPVOID, SIZE_T, DWORD);
 IMP HANDLE GetProcessHeap(void);
 IMP LPVOID HeapAlloc(HANDLE, DWORD, SIZE_T);
 IMP SIZE_T HeapSize(HANDLE, DWORD, const void *);
@@ -63,6 +65,10 @@ void w32main(void) {
         int good=1; for(uint32_t i=0;i<96u*1024u;i++) if(b[i]!=(uint8_t)(i*13u+7u)){good=0;break;}
         check(good,"second region retains its contents");
     }
+
+    check(a && VirtualFree(a,256u*1024u,MEM_DECOMMIT),"VirtualFree decommits the first region and returns its pages");
+    check(a && !VirtualFree(a,4096u,MEM_DECOMMIT) && GetLastError()==87,"double decommit is rejected");
+    check(b && VirtualFree(b,96u*1024u,MEM_DECOMMIT),"VirtualFree decommits the second region");
 
     HANDLE heap=GetProcessHeap();
     uint8_t *h=(uint8_t *)HeapAlloc(heap,0,32768);
