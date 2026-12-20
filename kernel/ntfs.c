@@ -317,7 +317,7 @@ static int ix_build_disk_node(ntfs_volume_t*v,uint64_t dir,uint32_t block_size,u
     memset(ntfs_ix_block,0,block_size);memcpy(ntfs_ix_block,"INDX",4);
     uint32_t sectors=block_size/v->sector_size;uint16_t usa=40,cnt=(uint16_t)(sectors+1);ix_put16(ntfs_ix_block+4,usa);ix_put16(ntfs_ix_block+6,cnt);
     uint64_t vcn=((uint64_t)slot*block_size)/v->cluster_size;ix_put64(ntfs_ix_block+16,vcn);
-    uint32_t q=64;if(bytes>block_size-q-16)return -1;if(bytes)memcpy(ntfs_ix_block+q,entries,bytes);q+=bytes;
+    uint32_t q=64;if(block_size<q+(internal?24u:16u)||bytes>block_size-q-(internal?24u:16u))return -1;if(bytes)memcpy(ntfs_ix_block+q,entries,bytes);q+=bytes;
     uint16_t endlen=(uint16_t)(internal?24:16);ix_put16(ntfs_ix_block+q+8,endlen);ix_put16(ntfs_ix_block+q+10,0);ix_put16(ntfs_ix_block+q+12,(uint16_t)(2u|(internal?1u:0u)));if(internal)ix_put64(ntfs_ix_block+q+16,last_child);q+=endlen;
     ix_put32(ntfs_ix_block+24,40);ix_put32(ntfs_ix_block+28,q-24);ix_put32(ntfs_ix_block+32,block_size-24);ix_put32(ntfs_ix_block+36,internal?1u:0u);
     uint16_t seq=1;ix_put16(ntfs_ix_block+usa,seq);
