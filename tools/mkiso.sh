@@ -21,6 +21,7 @@ mc $B/BOOTX64.EFI ::/EFI/LUMEN/bootmgfw.efi
 S=::/Windows/System32
 # Phase 1 MM v2 regression executable must be present in the boot image.
 [ -s "$B/user/testos.exe" ] || die "missing build/user/testos.exe; run build.sh first"
+for f in "$B/user/w32ldr.exe" "$B/user/w32ldr32.exe" "$B/win32/w32ldrdll.dll" "$B/win32/w32ldrdll2.dll" "$B/syswow/w32ldrdll.dll" "$B/syswow/w32ldrdll2.dll"; do [ -s "$f" ] || die "missing loader regression fixture: $f; run build.sh first"; done
 mc $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $S/
 mc $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $S/drivers/
 mc $B/config/bootdrivers.txt $B/config/bootfiles.txt $S/config/
