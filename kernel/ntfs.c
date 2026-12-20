@@ -85,8 +85,11 @@ static int scan_gpt(int id,const IO_BLOCK_DEVICE_INFO*info,int base){
         uint8_t*e=entry+i*esz;if(memcmp(e,basic,16))continue;
         uint64_t first=le64(e+32),last=le64(e+40);if(first>last||last>=info->SectorCount)continue;
         ntfs_volume_t v;if(ntfs_boot(id,first,last-first+1,info->SectorSize,&v))continue;
-        volumes[found++]=v;
-        DbgPrint("ntfs: validated volume on disk %d, partition LBA %llu-%llu, %llu sectors, cluster %u bytes\n",id,(unsigned long long)first,(unsigned long long)last,(unsigned long long)v.total_sectors,v.cluster_size);
+        int slot=base+found;if(slot>=NTFS_MAX_VOLUMES)break;
+        volumes[slot]=v;
+        int mft_status=parse_mft(&volumes[slot]);
+        DbgPrint("ntfs: disk %d partition LBA %llu: MFT %s, root directory %s\n",id,(unsigned long long)first,mft_status?"FAILED":"ready",volumes[slot].root_valid?"validated":"unavailable");
+        found++;
     }
     return found;
 }
@@ -98,6 +101,6 @@ int NtfsInitializeVolumes(void){
         total+=scan_gpt(id,&info,total);
     }
     if(!total)DbgPrint("ntfs: no valid GPT NTFS data volume found\n");
-    else DbgPrint("ntfs: %d NTFS volume(s) validated; file-system read/write mounting is not enabled yet\n",total);
+    else DbgPrint("ntfs: %d NTFS volume(s) discovered; MFT bootstrap completed where valid\n",total);
     return total;
 }
