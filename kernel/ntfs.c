@@ -134,9 +134,15 @@ static int ntfs_load_bitmap(ntfs_volume_t*v){
             v->bitmap_size=le64(rec+p+48);
             uint64_t clusters=v->total_sectors/(v->cluster_size/v->sector_size);
             if(!v->bitmap_size||clusters>UINT64_MAX-7||v->bitmap_size<(clusters+7)/8){DbgPrint("ntfs: $Bitmap stream size invalid (size=%llu required=%llu clusters=%llu)\n",(unsigned long long)v->bitmap_size,(unsigned long long)((clusters+7)/8),(unsigned long long)clusters);return -1;}
-            uint64_t last_byte=(clusters-1)>>3,last_vcn=last_byte/v->cluster_size,last_lcn;
-            int map=run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,last_vcn,&last_lcn);
-            if(map!=0||last_lcn>=clusters){DbgPrint("ntfs: $Bitmap final VCN unmapped/invalid (vcn=%llu lcn=%llu status=%d)\n",(unsigned long long)last_vcn,(unsigned long long)last_lcn,map);return -1;}
+            /* Validate the bitmap range needed by mount, not its final logical
+               cluster. NTFS may leave the stream tail unallocated; MFT/root
+               allocation checks below read and validate their actual bitmap bits. */
+            uint64_t first_lcn=0;
+            int first_map=run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,0,&first_lcn);
+            if(first_map!=0||first_lcn>=clusters){
+                DbgPrint("ntfs: $Bitmap first VCN is unmapped/invalid (lcn=%llu status=%d)\\n",(unsigned long long)first_lcn,first_map);
+                return -1;
+            }
             return 0;
         }
         p+=al;
