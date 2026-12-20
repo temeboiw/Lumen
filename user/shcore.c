@@ -383,8 +383,11 @@ int sh_exec(const char *line, int *arg) {
     if (h == B_YES) { sh_finish(); return SH_DONE; }
 
     if (rfd >= 0 && !io.capture) sh_finish();                 /* a console frontend cannot route a program's output into the file */
-    char path[96]; const char *prog = resolve_program(name, path) ? path : name;
-    char full[256]; snprintf(full, sizeof full, "%s%s%s", prog, *rest ? " " : "", rest);
+    char path[96];const char*prog=resolve_program(name,path)?path:name;
+    int has_space=0;for(const char*q=prog;*q;q++)if(*q==' '){has_space=1;break;}
+    char full[256];
+    if(has_space)snprintf(full,sizeof full,"\\"%s\\"%s%s",prog,*rest?" ":"",rest);
+    else snprintf(full,sizeof full,"%s%s%s",prog,*rest?" ":"",rest);
     int pid = spawn(full);
     if (pid < 0) {
         sh_printf(C_ERR "%s: %s" C_RST "\n", name, spawn_error(pid));
