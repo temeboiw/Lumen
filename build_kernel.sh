@@ -49,4 +49,4 @@ for d in bochsvga viogpudo nvprobe viostor storahci stornvme; do
 ) & pjob $!
 done
 pwait
-ls -la $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $B/sys/disk.sys $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $B/sys/viostor.sys
+ls -la $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $B/sys/disk.sys $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys $B/sys/viostor.sys $B/sys/storahci.sys $B/sys/stornvme.sys
