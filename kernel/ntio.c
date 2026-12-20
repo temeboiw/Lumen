@@ -380,6 +380,10 @@ int64_t NtIoSystemService(uint64_t user_request) {
             uint64_t size=de.size; uint32_t links=1; uint8_t directory=(uint8_t)(de.type==2u);
             memcpy(dst,&size,8); memcpy(dst+8,&size,8); memcpy(dst+16,&links,4); dst[21]=directory;
             r.information=24; status=ST_SUCCESS;
+        } else if (r.information_class==14u&&r.length>=8u&&!o->directory&&o->fd>=0) {
+            int64_t pos=vfs_seek(o->owner,o->fd,0,1);
+            if(pos<0) status=ST_INVALID_PARAMETER;
+            else {memcpy((void *)(uintptr_t)r.buffer,&pos,8);r.information=8;status=ST_SUCCESS;}
         } else status=0xC0000004u;
     } else if (r.operation==NT_IO_SET_INFORMATION) {
         nt_file_object_t *o=lookup(current,r.handle);
@@ -391,6 +395,10 @@ int64_t NtIoSystemService(uint64_t user_request) {
             if (!(o->granted_access&F_DELETE)) status=ST_ACCESS_DENIED;
             else if (!NtfsGetFileInfo(o->path,&disk_size,&disk_directory)) status=ST_NOT_SUPPORTED;
             else { o->delete_pending=remove?1u:0u; status=ST_SUCCESS; }
+        } else if (o->fd>=0&&r.information_class==14u&&r.length>=8u&&r.buffer&&
+                   vmm_user_ok(current->cr3,r.buffer,8,0)) {
+            int64_t pos;memcpy(&pos,(const void *)(uintptr_t)r.buffer,8);
+            status=vfs_seek(o->owner,o->fd,(long long)pos,0)<0?ST_INVALID_PARAMETER:ST_SUCCESS;
         } else status=ST_NOT_SUPPORTED;
     } else if (r.operation==NT_IO_FLUSH) {
         status=lookup(current,r.handle)?ST_SUCCESS:ST_INVALID_HANDLE;
