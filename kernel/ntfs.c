@@ -645,7 +645,7 @@ int NtfsRunIndexSelfTest(void){
     }
     for(uint32_t i=0;i<TEST_FILES;i++)if(ix_mutate(v,rootref,refs[i],0))goto cleanup;
     if(read_checked_mft_reference(v,rootref,ntfs_ix_rec))goto cleanup;
-    {uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||ix_load_upcase(v))goto cleanup;
+    {uint32_t ra=0,rv=0,rvl=0,bs=0;uint64_t as=0,bms=0;if(ix_load(v,rootref,ntfs_ix_rec,&ra,&rv,&rvl,&bs,&as,&bms)||ix_load_upcase(v)||!as||!bms||!(le32(ntfs_ix_rec+rv+28)&1u))goto cleanup;
      for(uint32_t i=0;i<TEST_FILES;i++){int found=0;for(uint32_t j=0;j<ntfs_ix_count;j++)if(le64(ntfs_ix_entries[j].bytes)==refs[i]){found=1;break;}if(!found)goto cleanup;}}
     for(uint32_t i=0;i<TEST_FILES;i++)if(ix_mutate(v,rootref,refs[i],1))goto cleanup;
     if(read_checked_mft_reference(v,rootref,ntfs_ix_rec))goto cleanup;
