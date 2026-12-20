@@ -25,15 +25,19 @@ $LLD_LINK /dll /noentry /subsystem:native $LF /def:bootvid/bootvid.def /out:$B/b
 
 # ntoskrnl.exe (wow64.c provides the width-correct PE32 inspection boundary)
 OBJS=""
-for f in lib arch mem input proc syscall ramfs pool pci dxgkrnl wow64 ldr kmain; do OBJS="$OBJS $B/k_$f.o"; done
-for f in lib arch mem input proc syscall ramfs pool pci dxgkrnl wow64 ldr kmain; do
+for f in lib arch mem input proc syscall ramfs pool pci blk dxgkrnl wow64 ldr kmain; do OBJS="$OBJS $B/k_$f.o"; done
+for f in lib arch mem input proc syscall ramfs pool pci blk dxgkrnl wow64 ldr kmain; do
 ( $CLANG $CF -c kernel/$f.c -o $B/k_$f.o ) & pjob $!
 done
 pwait
 $CLANG $CF -c kernel/entry.S -o $B/k_entry.o
 $LLD_LINK /subsystem:native /entry:KiSystemStartup $LF /def:kernel/ntoskrnl.def /out:$B/ntoskrnl.exe /implib:$B/ntoskrnl_self.lib $B/k_entry.o $OBJS $B/hal.lib $B/bootvid.lib
 
-# drivers
+# disk class driver
+$CLANG $CF -c drivers/disk.c -o $B/disk.o
+$LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/disk.sys $B/disk.o $B/ntoskrnl.lib $B/hal.lib
+
+# controller and device drivers
 $CLANG $CF -c drivers/i8042prt.c -o $B/i8042prt.o
 $LLD_LINK /dll /subsystem:native /entry:DriverEntry $LF /out:$B/sys/i8042prt.sys $B/i8042prt.o $B/ntoskrnl.lib $B/hal.lib
 $CLANG $CF -c drivers/basicdisplay.c -o $B/basicdisplay.o
@@ -45,4 +49,4 @@ for d in bochsvga viogpudo nvprobe; do
 ) & pjob $!
 done
 pwait
-ls -la $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys
+ls -la $B/ntoskrnl.exe $B/hal.dll $B/bootvid.dll $B/sys/disk.sys $B/sys/i8042prt.sys $B/sys/basicdisplay.sys $B/sys/bochsvga.sys $B/sys/viogpudo.sys $B/sys/nvprobe.sys
