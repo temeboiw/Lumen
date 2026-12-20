@@ -98,9 +98,9 @@ static int vio_io(VIO *v, uint64_t lba, uint32_t count, void *buffer, int write)
     VREQ *h=request(v); h->type=write?1u:0u; h->reserved=0; h->sector=lba;
     uint8_t *status=(uint8_t *)v->dma+520; *status=0xFF;
     VDESC *d=descs(v);
-    d[0].addr=v->dma_phys+512; d[0].len=16; d[0].flags=VDESC_NEXT; d[0].next=1;
-    d[1].addr=v->dma_phys+1024; d[1].len=bytes; d[1].flags=VDESC_NEXT|(write?0:VDESC_WRITE); d[1].next=2;
-    d[2].addr=v->dma_phys+520; d[2].len=1; d[2].flags=VDESC_WRITE; d[2].next=0;
+    d[0].addr=v->dma_phys+512; d[0].len=16; d[0].flags=VIRTIO_DESC_NEXT; d[0].next=1;
+    d[1].addr=v->dma_phys+1024; d[1].len=bytes; d[1].flags=VIRTIO_DESC_NEXT|(write?0:VIRTIO_DESC_WRITE); d[1].next=2;
+    d[2].addr=v->dma_phys+520; d[2].len=1; d[2].flags=VIRTIO_DESC_WRITE; d[2].next=0;
     VAVAIL *a=avail(v); VUSED *u=used(v);
     uint16_t old=v->avail_idx; a->ring[old%v->qsize]=0;
     __atomic_thread_fence(__ATOMIC_RELEASE);
