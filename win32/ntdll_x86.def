@@ -3,6 +3,8 @@ EXPORTS
     NtClose
     NtCreateFile
     NtQueryInformationFile
+    NtFlushBuffersFile
+    NtSetInformationFile
     NtWriteFile
     NtReadFile
     NtOpenFile

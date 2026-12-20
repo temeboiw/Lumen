@@ -142,6 +142,16 @@ EXPORT NTSTATUS NtQueryInformationFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *b
     r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;r.information_class=info_class;
     return nt_io_call(&r,ios);
 }
+EXPORT NTSTATUS NtSetInformationFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *buffer,ULONG length,ULONG info_class) {
+    if(!ios||!buffer)return STATUS_INVALID_PARAMETER;
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_SET_INFORMATION;r.handle=h;
+    r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;r.information_class=info_class;
+    return nt_io_call(&r,ios);
+}
+EXPORT NTSTATUS NtFlushBuffersFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios) {
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_FLUSH;r.handle=h;
+    return nt_io_call(&r,ios);
+}
 EXPORT NTSTATUS NtClose(HANDLE h){
     if ((h & 0xF0000000u) == K32_THREAD_HANDLE_TAG) {
         int32_t r=sc(SYS_THREAD_CLOSE,h & K32_THREAD_HANDLE_MASK,0,0);

@@ -6,6 +6,8 @@ EXPORTS
     RtlLookupFunctionEntry
     RtlVirtualUnwind
     NtQueryInformationFile
+    NtFlushBuffersFile
+    NtSetInformationFile
     NtQueryDirectoryFile
     NtWriteFile
     NtReadFile

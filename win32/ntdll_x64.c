@@ -345,6 +345,17 @@ __declspec(dllexport) NTSTATUS NtQueryInformationFile(HANDLE h,IO_STATUS_BLOCK *
     r.length=length;r.information_class=info_class;
     return nt_io_call(&r,ios);
 }
+__declspec(dllexport) NTSTATUS NtSetInformationFile(HANDLE h,IO_STATUS_BLOCK *ios,
+    void *buffer,ULONG length,ULONG info_class) {
+    if(!ios||!buffer)return (NTSTATUS)0xC000000Du;
+    NT_IO_REQUEST r={0};r.operation=NT_IO_SET_INFORMATION;r.handle=h;r.buffer=(uintptr_t)buffer;
+    r.length=length;r.information_class=info_class;
+    return nt_io_call(&r,ios);
+}
+__declspec(dllexport) NTSTATUS NtFlushBuffersFile(HANDLE h,IO_STATUS_BLOCK *ios) {
+    NT_IO_REQUEST r={0};r.operation=NT_IO_FLUSH;r.handle=h;
+    return nt_io_call(&r,ios);
+}
 __declspec(dllexport) NTSTATUS NtClose(HANDLE h) {
     NT_IO_REQUEST r={0};r.operation=NT_IO_CLOSE;r.handle=h;
     return nt_io_call(&r,0);
