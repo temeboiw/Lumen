@@ -24,7 +24,7 @@ echo "== [3/5] user-mode programs"
 UF="-target x86_64-unknown-windows -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only -mno-stack-arg-probe -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -O2 -Wall -Wno-unused-function"
 $CLANG $UF -c user/lib.c -o $B/user/lib.o
 $CLANG $UF -c user/shcore.c -o $B/user/shcore.o      # the command interpreter shared by cmd.exe and the desktop's Command Prompt
-for pair in smss:smss sh:cmd desk:explorer sysinfo:systeminfo hello:hello plasma:plasma stars:stars lspci:lspci dxdiag:dxdiag; do
+for pair in smss:smss sh:cmd desk:explorer sysinfo:systeminfo hello:hello plasma:plasma stars:stars lspci:lspci dxdiag:dxdiag ntfstest:ntfstest; do
 (
   src=${pair%%:*}; out=${pair##*:}
   extra=""; case $src in sh|desk) extra=$B/user/shcore.o ;; esac
