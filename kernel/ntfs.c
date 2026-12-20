@@ -61,6 +61,8 @@ static int read_mft_record(ntfs_volume_t*v,uint64_t index,uint8_t*out){
 }
 static int read_mft_reference(ntfs_volume_t*v,uint64_t reference,uint8_t*out){uint64_t index=reference&0x0000FFFFFFFFFFFFULL;if(read_mft_record(v,index,out))return -1;return le16(out+16)==(uint16_t)(reference>>48)?0:-1;}
 static int read_mft_bootstrap_record(ntfs_volume_t*v,uint8_t*out){uint32_t done=0;uint64_t clusters=v->record_size/v->cluster_size;if(v->record_size%v->cluster_size)clusters++;if(v->mft_lcn>=v->total_sectors/(v->cluster_size/v->sector_size)||clusters>v->total_sectors/(v->cluster_size/v->sector_size)-v->mft_lcn)return -1;while(done<v->record_size){uint32_t take=v->cluster_size;if(take>v->record_size-done)take=v->record_size-done;if(ntfs_read_cluster_bytes(v,v->mft_lcn+done/v->cluster_size,done%v->cluster_size,take,out+done))return -1;done+=take;}uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(out,"FILE",4))return -1;uint16_t usa=le16(out+4),count=le16(out+6);if(count!=sectors+1||usa<8||usa+(uint32_t)count*2>v->record_size)return -1;uint16_t seq=le16(out+usa);for(uint32_t i=0;i<sectors;i++){uint8_t*tail=out+(i+1)*v->sector_size-2;if(le16(tail)!=seq)return -1;memcpy(tail,out+usa+2*(i+1),2);}return 0;}
+static int ntfs_cluster_allocated(ntfs_volume_t*v,uint64_t cluster);
+static int ntfs_load_bitmap(ntfs_volume_t*v);
 static int parse_mft(ntfs_volume_t*v){
     uint8_t rec[65536];if(v->record_size>sizeof rec||read_mft_bootstrap_record(v,rec))return -1;
     uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
