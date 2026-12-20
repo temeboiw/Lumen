@@ -81,105 +81,77 @@ EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULO
 #define STATUS_NO_MORE_FILES ((NTSTATUS)0x80000006u)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023u)
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022u)
+#define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002u)
 #define NT_FILE_TAG 0x60000000u
-#define NT_FILE_MASK 0x0FFFFFFFu
-#define NT_FILE_SLOTS 32
 typedef struct { ULONG Length; HANDLE RootDirectory; UNICODE_STRING *ObjectName; ULONG Attributes; uint32_t SecurityDescriptor, SecurityQualityOfService; } OBJECT_ATTRIBUTES_X86;
 typedef struct { union { NTSTATUS Status; uint32_t Pointer; }; uint32_t Information; } IO_STATUS_BLOCK_X86;
+typedef struct { int64_t QuadPart; } LARGE_INTEGER_X86;
 typedef struct { uint32_t NextEntryOffset, FileIndex, FileNameLength; WCHAR FileName[1]; } FILE_NAMES_INFORMATION_X86;
-typedef struct { uint8_t used, directory; int32_t fd; uint32_t cursor; char path[96]; } NT_FILE_ENTRY;
-static NT_FILE_ENTRY nt_files[NT_FILE_SLOTS];
-static int nt_path_from_unicode(const UNICODE_STRING *u, char *out) {
-    if (!u || !u->Buffer || (u->Length & 1u) || u->Length > 190) return -1;
-    const WCHAR *w=(const WCHAR *)(uintptr_t)u->Buffer; uint32_t n=u->Length/2, o=0;
-    for(uint32_t i=0;i<n;i++){uint32_t c=w[i];if(c>0x7Fu||!c)return -1;out[o++]=(char)(c=='\\'?'/' : c);}
-    out[o]=0;
-    if (o >= 3 && out[1] == ':' && out[2] == '/') {
-        for (uint32_t i = 0; i <= o - 2; i++) out[i] = out[i + 2];
-        o -= 2;
-    }
-    return o?0:-1;
-}
-static NT_FILE_ENTRY *nt_file_get(HANDLE h) {
-    uint32_t v=h;
-    if((v&0xF0000000u)!=NT_FILE_TAG)return 0;
-    uint32_t i=v&NT_FILE_MASK;
-    if(i>=NT_FILE_SLOTS||!nt_files[i].used)return 0;
-    return &nt_files[i];
-}
-static HANDLE nt_file_alloc(NT_FILE_ENTRY **out) {
-    for (uint32_t i = 0; i < NT_FILE_SLOTS; i++) {
-        if (!nt_files[i].used) {
-            zero(&nt_files[i], sizeof nt_files[i]);
-            nt_files[i].used = 1;
-            *out = &nt_files[i];
-            return NT_FILE_TAG | i;
-        }
-    }
-    return 0;
+static NTSTATUS nt_io_call(NT_IO_REQUEST *r,IO_STATUS_BLOCK_X86 *ios) {
+    r->size=sizeof(*r);
+    int32_t result=sc(SYS_NT_IO,(uint32_t)(uintptr_t)r,0,0);
+    if(ios){ios->Status=(NTSTATUS)r->status;ios->Information=r->information;}
+    return (NTSTATUS)result;
 }
 EXPORT NTSTATUS NtCreateFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,IO_STATUS_BLOCK_X86 *ios,
-                              int64_t *allocation,ULONG attrs,ULONG share,ULONG disposition,ULONG options,
+                              LARGE_INTEGER_X86 *allocation,ULONG attrs,ULONG share,ULONG disposition,ULONG options,
                               void *ea,ULONG ea_len) {
-    (void)allocation;(void)attrs;(void)share;(void)ea;(void)ea_len;
+    (void)allocation;(void)attrs;
+    if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios||ea||ea_len)return STATUS_INVALID_PARAMETER;
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_CREATE_FILE;
+    r.object_name=(uint32_t)(uintptr_t)oa->ObjectName->Buffer;
+    r.name_length=oa->ObjectName->Length;r.name_maximum_length=oa->ObjectName->MaximumLength;
+    r.desired_access=access;r.share_access=share;r.disposition=disposition;r.options=options;
+    r.root_directory=oa->RootDirectory;
+    NTSTATUS st=nt_io_call(&r,ios);if(st==0)*out=(HANDLE)r.handle;return st;
+}
+EXPORT NTSTATUS NtOpenFile(HANDLE *out,ULONG access,OBJECT_ATTRIBUTES_X86 *oa,IO_STATUS_BLOCK_X86 *ios,ULONG share,ULONG options) {
     if(!out||!oa||oa->Length<sizeof(*oa)||!oa->ObjectName||!ios)return STATUS_INVALID_PARAMETER;
-    char path[96], joined[96];if(nt_path_from_unicode(oa->ObjectName,path))return STATUS_INVALID_PARAMETER;
-    if(path[0]!='/'){
-        NT_FILE_ENTRY *root=nt_file_get(oa->RootDirectory);
-        if(!root||!root->directory)return STATUS_INVALID_PARAMETER;
-        uint32_t n=0;while(root->path[n]){if(n>=90)return STATUS_INVALID_PARAMETER;joined[n]=root->path[n];n++;}
-        if(n&&joined[n-1]!='/'){if(n>=95)return STATUS_INVALID_PARAMETER;joined[n++]='/';}
-        for(uint32_t i=0;path[i];i++){if(n>=95)return STATUS_INVALID_PARAMETER;joined[n++]=path[i];}
-        joined[n]=0;
-    }else {uint32_t i=0;while(path[i]&&i<95){joined[i]=path[i];i++;}if(path[i])return STATUS_INVALID_PARAMETER;joined[i]=0;}
-    dirent_t de;int exists=sc(SYS_STAT,(uint32_t)(uintptr_t)joined,(uint32_t)(uintptr_t)&de,0)==0;
-    int want_dir=(options&1u)!=0;
-    if(exists&&disposition==2)return STATUS_OBJECT_NAME_COLLISION;
-    if(!exists&&disposition==1)return STATUS_OBJECT_NAME_NOT_FOUND;
-    if(want_dir){
-        if(exists&&de.type!=2)return STATUS_NOT_A_DIRECTORY;
-        if(!exists){if(disposition!=2&&disposition!=3&&disposition!=5)return STATUS_OBJECT_NAME_NOT_FOUND;
-            if(sc(SYS_MKDIR,(uint32_t)(uintptr_t)joined,0,0)<0)return STATUS_ACCESS_DENIED;}
-    }else{
-        if(exists&&de.type==2)return STATUS_NOT_A_DIRECTORY;
-        int flags=0;if(access&0x00000001u)flags|=O_READ;if(access&(0x00000002u|0x00000004u))flags|=O_WRITE;
-        if(!flags)flags=O_READ;
-        if(disposition==0||disposition==2||disposition==3||disposition==5)flags|=O_CREATE;
-        if(disposition==0||disposition==4||disposition==5)flags|=O_TRUNC;
-        int fd=sc(SYS_OPEN,(uint32_t)(uintptr_t)joined,(uint32_t)flags,0);
-        if(fd<0)return exists?STATUS_ACCESS_DENIED:STATUS_OBJECT_NAME_NOT_FOUND;
-        NT_FILE_ENTRY *e;HANDLE h=nt_file_alloc(&e);if(!h){sc(SYS_CLOSE,(uint32_t)fd,0,0);return STATUS_ACCESS_DENIED;}
-        e->fd=fd;e->directory=0;for(uint32_t i=0;joined[i];i++)e->path[i]=joined[i];
-        *out=h;ios->Status=STATUS_SUCCESS;ios->Information=exists?3u:2u;return STATUS_SUCCESS;
-    }
-    NT_FILE_ENTRY *e;HANDLE h=nt_file_alloc(&e);if(!h)return STATUS_ACCESS_DENIED;
-    e->fd=-1;e->directory=1;for(uint32_t i=0;joined[i];i++)e->path[i]=joined[i];
-    *out=h;ios->Status=STATUS_SUCCESS;ios->Information=exists?1u:2u;return STATUS_SUCCESS;
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_OPEN_FILE;
+    r.object_name=(uint32_t)(uintptr_t)oa->ObjectName->Buffer;r.name_length=oa->ObjectName->Length;
+    r.name_maximum_length=oa->ObjectName->MaximumLength;r.root_directory=oa->RootDirectory;
+    r.desired_access=access;r.share_access=share;r.options=options;
+    NTSTATUS st=nt_io_call(&r,ios);if(st==0)*out=(HANDLE)r.handle;return st;
+}
+static NTSTATUS nt_transfer(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *buffer,ULONG length,LARGE_INTEGER_X86 *offset,uint32_t op) {
+    if(!ios||(!buffer&&length))return STATUS_INVALID_PARAMETER;
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=op;r.handle=h;r.buffer=(uint32_t)(uintptr_t)buffer;
+    r.length=length;r.byte_offset=offset?offset->QuadPart:INT64_MIN;
+    return nt_io_call(&r,ios);
+}
+EXPORT NTSTATUS NtReadFile(HANDLE h,HANDLE event,void *apc,void *ctx,IO_STATUS_BLOCK_X86 *ios,void *buffer,ULONG length,LARGE_INTEGER_X86 *offset,ULONG *key) {
+    (void)apc;(void)ctx;(void)key;if(event)return STATUS_NOT_IMPLEMENTED;
+    return nt_transfer(h,ios,buffer,length,offset,NT_IO_READ_FILE);
+}
+EXPORT NTSTATUS NtWriteFile(HANDLE h,HANDLE event,void *apc,void *ctx,IO_STATUS_BLOCK_X86 *ios,const void *buffer,ULONG length,LARGE_INTEGER_X86 *offset,ULONG *key) {
+    (void)apc;(void)ctx;(void)key;if(event)return STATUS_NOT_IMPLEMENTED;
+    return nt_transfer(h,ios,(void *)buffer,length,offset,NT_IO_WRITE_FILE);
 }
 EXPORT NTSTATUS NtQueryDirectoryFile(HANDLE h,HANDLE event,void *apc,void *ctx,IO_STATUS_BLOCK_X86 *ios,
                                       void *buffer,ULONG length,ULONG info_class,BOOL single,
                                       UNICODE_STRING *filter,BOOL restart) {
-    (void)event;(void)apc;(void)ctx;(void)filter;
-    NT_FILE_ENTRY *e=nt_file_get(h);
-    if(!e||!e->directory)return STATUS_INVALID_HANDLE;
-    if(!ios||!buffer||info_class!=12u)return STATUS_INVALID_PARAMETER; /* FileNamesInformation */
-    if(length<sizeof(FILE_NAMES_INFORMATION_X86))return STATUS_BUFFER_TOO_SMALL;
-    if(restart)e->cursor=0;
-    dirent_t d;if(sc(SYS_READDIR,(uint32_t)(uintptr_t)e->path,e->cursor,(uint32_t)(uintptr_t)&d)<0){
-        ios->Status=STATUS_NO_MORE_FILES;ios->Information=0;return STATUS_NO_MORE_FILES;}
-    uint32_t chars=0;while(d.name[chars]&&chars<48)chars++;
-    uint32_t bytes=chars*2, need=(uint32_t)offsetof(FILE_NAMES_INFORMATION_X86,FileName)+bytes;
-    if(need>length){ios->Status=STATUS_BUFFER_TOO_SMALL;ios->Information=0;return STATUS_BUFFER_TOO_SMALL;}
-    FILE_NAMES_INFORMATION_X86 *o=buffer;o->NextEntryOffset=0;o->FileIndex=e->cursor;o->FileNameLength=bytes;
-    for(uint32_t i=0;i<chars;i++)o->FileName[i]=(uint8_t)d.name[i];
-    e->cursor++;ios->Status=STATUS_SUCCESS;ios->Information=need;(void)single;return STATUS_SUCCESS;
+    (void)ctx;(void)single;
+    if(event||apc||filter||!ios||!buffer||info_class!=12u)return STATUS_INVALID_PARAMETER;
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_QUERY_DIRECTORY;r.handle=h;
+    r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;r.information_class=info_class;r.flags=restart?1u:0u;
+    return nt_io_call(&r,ios);
+}
+EXPORT NTSTATUS NtQueryInformationFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *buffer,ULONG length,ULONG info_class) {
+    if(!ios||!buffer)return STATUS_INVALID_PARAMETER;
+    NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_QUERY_INFORMATION;r.handle=h;
+    r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;r.information_class=info_class;
+    return nt_io_call(&r,ios);
 }
 EXPORT NTSTATUS NtClose(HANDLE h){
     if ((h & 0xF0000000u) == K32_THREAD_HANDLE_TAG) {
         int32_t r=sc(SYS_THREAD_CLOSE,h & K32_THREAD_HANDLE_MASK,0,0);
         return r==0?STATUS_SUCCESS:STATUS_INVALID_HANDLE;
     }
-    return STATUS_SUCCESS;
+    if ((h & 0xF0000000u) == NT_FILE_TAG) {
+        NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_CLOSE;r.handle=h;
+        return nt_io_call(&r,0);
+    }
+    return STATUS_INVALID_HANDLE;
 }
 EXPORT NTSTATUS NtWaitForSingleObject(HANDLE h,BOOL alertable,const int64_t *timeout){
     (void)alertable;

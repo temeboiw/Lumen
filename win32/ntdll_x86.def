@@ -2,6 +2,10 @@ LIBRARY ntdll.dll
 EXPORTS
     NtClose
     NtCreateFile
+    NtQueryInformationFile
+    NtWriteFile
+    NtReadFile
+    NtOpenFile
     NtQueryDirectoryFile
     NtDelayExecution
     NtQueryInformationProcess
