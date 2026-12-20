@@ -37,19 +37,24 @@ static uint64_t run_vcn_lcn(const uint8_t*r,uint16_t n,uint64_t wanted){
     uint16_t p=0;uint64_t vcn=0;int64_t lcn=0;
     while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return UINT64_MAX;
         uint64_t len=0,delta=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;
-        if(b){for(uint8_t i=0;i<b;i++)delta|=(uint64_t)r[p+i]<<(8*i);if(r[p+b-1]&0x80)delta|=(~0ULL)<<(8*b);lcn+=(int64_t)delta;}p+=b;
+        if(b){for(uint8_t i=0;i<b;i++)delta|=(uint64_t)r[p+i]<<(8*i);if(b<8&&(r[p+b-1]&0x80))delta|=(~0ULL)<<(8*b);lcn+=(int64_t)delta;}p+=b;
         if(wanted>=vcn&&wanted-vcn<len)return b?(uint64_t)lcn+(wanted-vcn):UINT64_MAX;vcn+=len;
     }return UINT64_MAX;
 }
 static int read_mft_record(ntfs_volume_t*v,uint64_t index,uint8_t*out){
-    if(!v->mft_valid||!v->mft_runs_len)return -1;
-    uint64_t vcn=(index*(uint64_t)v->record_size)/v->cluster_size,off=(index*(uint64_t)v->record_size)%v->cluster_size;
-    uint64_t lcn=run_vcn_lcn(v->mft_runs,v->mft_runs_len,vcn);if(lcn==UINT64_MAX)return -1;
-    uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+off/v->sector_size;
-    uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16)return -1;
-    if(IoReadBlocks(v->device_id,lba,sectors,out))return -1;
-    if(memcmp(out,"FILE",4))return -1;
-    uint16_t usa=le16(out+4),count=le16(out+6);if(count!=sectors+1||usa+count*2>v->record_size)return -1;
+    if(!v->mft_valid||!v->mft_runs_len||index>UINT64_MAX/v->record_size)return -1;
+    uint64_t pos=index*(uint64_t)v->record_size;uint32_t done=0;
+    while(done<v->record_size){
+        uint64_t vcn=pos/v->cluster_size,off=pos%v->cluster_size;
+        uint64_t lcn=run_vcn_lcn(v->mft_runs,v->mft_runs_len,vcn);if(lcn==UINT64_MAX)return -1;
+        uint32_t bytes=v->cluster_size-(uint32_t)off;if(bytes>v->record_size-done)bytes=v->record_size-done;
+        if((off%v->sector_size)||(bytes%v->sector_size))return -1;
+        uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+off/v->sector_size;
+        if(IoReadBlocks(v->device_id,lba,bytes/v->sector_size,out+done))return -1;
+        done+=bytes;pos+=bytes;
+    }
+    uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(out,"FILE",4))return -1;
+    uint16_t usa=le16(out+4),count=le16(out+6);if(count!=sectors+1||usa<8||usa+(uint32_t)count*2>v->record_size)return -1;
     uint16_t seq=le16(out+usa);
     for(uint32_t i=0;i<sectors;i++){uint8_t*tail=out+(i+1)*v->sector_size-2;if(le16(tail)!=seq)return -1;memcpy(tail,out+usa+2*(i+1),2);}
     return 0;
