@@ -386,8 +386,13 @@ int sh_exec(const char *line, int *arg) {
     char path[96];const char*prog=resolve_program(name,path)?path:name;
     int has_space=0;for(const char*q=prog;*q;q++)if(*q==' '){has_space=1;break;}
     char full[256];
-    if(has_space)snprintf(full,sizeof full,"\\"%s\\"%s%s",prog,*rest?" ":"",rest);
-    else snprintf(full,sizeof full,"%s%s%s",prog,*rest?" ":"",rest);
+    if(has_space){
+        if(*rest)snprintf(full,sizeof full,"\"%s\" %s",prog,rest);
+        else snprintf(full,sizeof full,"\"%s\"",prog);
+    }else{
+        if(*rest)snprintf(full,sizeof full,"%s %s",prog,rest);
+        else snprintf(full,sizeof full,"%s",prog);
+    }
     int pid = spawn(full);
     if (pid < 0) {
         sh_printf(C_ERR "%s: %s" C_RST "\n", name, spawn_error(pid));
