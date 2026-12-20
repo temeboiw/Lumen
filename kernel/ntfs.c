@@ -220,6 +220,50 @@ int NtfsGetFileInfo(const char*path,uint64_t*size,int*is_directory){
         return 0;
     }return -1;
 }
+
+static int ntfs_write_sector(ntfs_volume_t*v,uint64_t lba,const uint8_t*data){
+    uint8_t sector[4096];if(v->sector_size>sizeof sector||IoReadBlocks(v->device_id,lba,1,sector))return -1;
+    memcpy(sector,data,v->sector_size);return IoWriteBlocks(v->device_id,lba,1,sector);
+}
+static int ntfs_set_volume_dirty(ntfs_volume_t*v,int dirty){
+    uint8_t b[4096];if(v->sector_size>sizeof b||IoReadBlocks(v->device_id,v->first_lba,1,b))return -1;
+    uint16_t flags=le16(b+0xAA);if(dirty)flags|=1u;else flags&=(uint16_t)~1u;b[0xAA]=(uint8_t)flags;b[0xAB]=(uint8_t)(flags>>8);
+    if(IoWriteBlocks(v->device_id,v->first_lba,1,b))return -1;v->volume_flags=flags;v->dirty=dirty;return 0;
+}
+static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint64_t offset,const uint8_t*buffer,uint64_t length){
+    if(v->dirty||!buffer&&length||!length)return length? -1:0;
+    uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
+    uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
+    for(uint32_t p=first;p+24<=used;){
+        uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(type==0x80&&rec[p+9]==0){
+            if(rec[p+8]==0||al<64)return -1;
+            uint16_t attr_flags=le16(rec+p+12);if(attr_flags&(0x0001u|0x4000u|0x8000u))return -1;
+            uint64_t data_size=le64(rec+p+48),initialized=le64(rec+p+56);if(offset>data_size||length>data_size-offset||offset+length>initialized)return -1;
+            uint16_t ro=le16(rec+p+32);if(ro>=al)return -1;uint16_t rl=0;while(ro+rl<al&&rec[p+ro+rl])rl++;if(ro+rl>=al||rl>=256)return -1;rl++;
+            if(ntfs_set_volume_dirty(v,1))return -1;
+            uint64_t done=0;while(done<length){
+                uint64_t pos=offset+done,vcn=pos/v->cluster_size,co=pos%v->cluster_size,lcn=0;int m=run_vcn_lcn_ex(rec+p+ro,rl,vcn,&lcn);if(m!=0){v->dirty=1;return -1;}
+                uint64_t byte_in_cluster=co;uint32_t take=v->cluster_size-(uint32_t)co;if(take>length-done)take=(uint32_t)(length-done);
+                uint32_t part=0;while(part<take){
+                    uint64_t bp=byte_in_cluster+part;uint32_t in=v->sector_size?(uint32_t)(bp%v->sector_size):0;uint32_t n=v->sector_size-in;if(n>take-part)n=take-part;
+                    uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+bp/v->sector_size;
+                    uint8_t sector[4096];if(v->sector_size>sizeof sector||IoReadBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}
+                    memcpy(sector+in,buffer+done+part,n);if(IoWriteBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}part+=n;
+                }done+=take;
+            }
+            if(ntfs_set_volume_dirty(v,0))return -1;
+            return (long long)done;
+        }p+=al;
+    }return -1;
+}
+long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
+    if(!path||(!buffer&&length))return -1;if(!length)return 0;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){
+        uint64_t ref;if(ntfs_find_path(&volumes[i],path,&ref))continue;
+        return ntfs_write_record_data(&volumes[i],ref,offset,(const uint8_t*)buffer,length);
+    }return -1;
+}
 long long NtfsReadFile(const char*path,uint64_t offset,void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){
