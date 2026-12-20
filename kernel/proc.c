@@ -170,6 +170,7 @@ void proc_block(int kind, uint64_t arg) {
 }
 
 static void reap(proc_t *p) {
+    NtIoCloseProcess(p);
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == p) memset(&threads[i], 0, sizeof threads[i]);
     vmm_destroy(p->cr3);
@@ -191,6 +192,7 @@ int proc_wait(int pid) {
 }
 
 void proc_exit(int code) {
+    NtIoCloseProcess(current);
     if(current&&current->wow64){
         DbgPrint("\nWOW64 EXIT: pid=%d image=%s code=%d hex=%x caller=%lx\n",
                  current->pid,current->name,code,(uint32_t)code,
@@ -216,6 +218,7 @@ int proc_kill(int pid, int code) {
     if (!p || p == current || p->state == P_ZOMBIE) return -1;
     if (!strcmp(p->name, "smss.exe")) return -1;              /* the session manager restarts the desktop; keep it alive */
     if (console_gfx_owner_get() == p->pid) console_gfx_owner(0);
+    NtIoCloseProcess(p);
     for (int i = 1; i < MAX_THREADS; i++)
         if (threads[i].process == p) threads[i].state = T_DEAD;
     for (int i = 1; i < MAX_PROC; i++) if (procs[i].state != P_FREE && procs[i].parent == p->pid) procs[i].parent = 0;

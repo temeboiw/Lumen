@@ -111,7 +111,14 @@ extern uint64_t kernel_pml4;
 enum { P_FREE = 0, P_RUN, P_BLOCKED, P_ZOMBIE };
 enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP, W_TID };
 typedef struct { int kind; int node; uint64_t size, pos; int flags; char path[96]; } fd_t;
-#define MAX_FD 8
+#define MAX_FD 32
+typedef struct {
+    uint32_t generation, references, granted_access, share_access;
+    int32_t fd;
+    uint8_t used, directory;
+    char path[96];
+} nt_file_handle_t;
+#define MAX_NT_HANDLES 32
 typedef struct proc {
     int pid, parent, state, wait_kind, exit_code, wow64;
     uint64_t wait_arg, cr3, ksp, kstack_top, cpu_ticks;
@@ -119,6 +126,7 @@ typedef struct proc {
     uint32_t wow_tls_count, wow_tls_blocks[64], wow_tls_sizes[64];
     uint64_t brk;
     fd_t fds[MAX_FD];
+    nt_file_handle_t nt_handles[MAX_NT_HANDLES];
     char name[32];
 } proc_t;
 
@@ -203,6 +211,9 @@ int  vfs_readdir(const char *path, int idx, dirent_t *out);
 int  vfs_stat(const char *path, dirent_t *out);
 long long vfs_read_all(const char *path, void *buf, uint64_t max);
 long long vfs_seek(proc_t *p, int fd, long long off, int whence);   /* new file position, or -1 */
+int64_t NtIoSystemService(uint64_t user_request);
+void NtIoCloseProcess(proc_t *p);
+int NtIoRunSelfTest(void);
 
 /* ---- GPU stack phase 1: PCI, pool, I/O space (driver-facing part lives in include/ntddk.h) ---- */
 #include "../include/ntddk.h"

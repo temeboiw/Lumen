@@ -16,8 +16,25 @@ enum {
     SYS_READDIR, SYS_STAT, SYS_PCIINFO, SYS_GFXINFO, SYS_GFXPRESENT, SYS_GFXMODE, SYS_SEEK,
     SYS_THREAD_CREATE, SYS_THREAD_EXIT, SYS_GETTID, SYS_THREAD_WAIT, SYS_THREAD_CLOSE, SYS_THREAD_QUERY,
     SYS_LDR_LOAD, SYS_LDR_INIT, SYS_LDR_PROC, SYS_LDR_UNLOAD, SYS_LDR_QUERY,
-    SYS_CONCAP, SYS_KILL, SYS_VM_FREE, SYS_NTFS_INDEX_TEST, SYS_COUNT
+    SYS_CONCAP, SYS_KILL, SYS_VM_FREE, SYS_NTFS_INDEX_TEST, SYS_NT_IO, SYS_COUNT
 };
+
+/* Native NT file system-service packet. Pointers are 64-bit zero-extended user addresses so x64 and WOW64 share this layout. */
+#define NT_IO_CREATE_FILE 1u
+#define NT_IO_OPEN_FILE   2u
+#define NT_IO_READ_FILE   3u
+#define NT_IO_WRITE_FILE  4u
+#define NT_IO_CLOSE       5u
+typedef struct {
+    uint32_t size, operation;
+    uint64_t object_name;
+    uint16_t name_length, name_maximum_length;
+    uint32_t desired_access, share_access, disposition, options;
+    uint64_t root_directory, handle, buffer, length;
+    int64_t byte_offset;
+    uint32_t status, information;
+} NT_IO_REQUEST;
+_Static_assert(sizeof(NT_IO_REQUEST)==88, "NT I/O service ABI");
 
 /* ---- run-time loader (LoadLibrary): same numbers for x64 SYSCALL and x86 int 0x80 ----
  * SYS_LDR_LOAD   a=ASCII name/path, b=LDR_F_*            -> module base, or -(Win32 error)

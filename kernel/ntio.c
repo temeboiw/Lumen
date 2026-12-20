@@ -1,0 +1,287 @@
+#include "kernel.h"
+
+#define ST_SUCCESS                0x00000000u
+#define ST_INVALID_PARAMETER      0xC000000Du
+#define ST_INVALID_HANDLE         0xC0000008u
+#define ST_ACCESS_DENIED          0xC0000022u
+#define ST_NAME_NOT_FOUND         0xC0000034u
+#define ST_NAME_COLLISION         0xC0000035u
+#define ST_NAME_INVALID           0xC0000033u
+#define ST_NOT_A_DIRECTORY        0xC0000103u
+#define ST_FILE_IS_DIRECTORY      0xC00000BAu
+#define ST_END_OF_FILE            0xC0000011u
+#define ST_NOT_SUPPORTED          0xC00000BBu
+#define ST_INSUFFICIENT_RESOURCES 0xC000009Au
+#define ST_SHARING_VIOLATION      0xC0000043u
+#define ST_DISK_FULL              0xC000007Fu
+
+#define F_READ_DATA       0x00000001u
+#define F_WRITE_DATA      0x00000002u
+#define F_APPEND_DATA     0x00000004u
+#define F_READ_ATTRIBUTES 0x00000080u
+#define F_DELETE          0x00010000u
+#define G_ALL             0x10000000u
+#define G_WRITE           0x40000000u
+#define G_READ            0x80000000u
+#define F_SHARE_READ      0x00000001u
+#define F_SHARE_WRITE     0x00000002u
+#define F_SHARE_DELETE    0x00000004u
+#define F_SUPERSEDE       0u
+#define F_OPEN            1u
+#define F_CREATE          2u
+#define F_OPEN_IF         3u
+#define F_OVERWRITE       4u
+#define F_OVERWRITE_IF    5u
+#define F_DIRECTORY       0x00000001u
+#define F_NON_DIRECTORY   0x00000040u
+#define F_SYNC_ALERT      0x00000010u
+#define F_SYNC_NONALERT   0x00000020u
+#define F_WRITE_THROUGH   0x00000002u
+#define F_SEQUENTIAL      0x00000004u
+#define F_RANDOM          0x00000800u
+#define HANDLE_TAG        0x40000000u
+#define HANDLE_TAG_MASK   0xC0000000u
+#define HANDLE_GEN_MASK   0x01FFFFFFu
+#define MAX_TRANSFER      (1024u * 1024u)
+
+static int is_sep(char c) { return c=='/'||c=='\\'; }
+static int prefix_ci(const char *s,const char *p) {
+    while (*p) {
+        char a=*s++,b=*p++;
+        if (a>='A'&&a<='Z') a=(char)(a+32);
+        if (b>='A'&&b<='Z') b=(char)(b+32);
+        if (a!=b) return 0;
+    }
+    return 1;
+}
+static int normalize(const char *in,char out[96]) {
+    char parts[16][48]; unsigned count=0; const char *p=in;
+    if (prefix_ci(p,"\\\\??\\\\")) p+=4;
+    else if (prefix_ci(p,"\\\\DosDevices\\\\")) p+=12;
+    else if (prefix_ci(p,"\\\\\\\\?\\\\")) p+=4;
+    if (((p[0]>='A'&&p[0]<='Z')||(p[0]>='a'&&p[0]<='z'))&&p[1]==':') p+=2;
+    while (*p) {
+        while (is_sep(*p)) p++;
+        if (!*p) break;
+        char part[48]; unsigned n=0;
+        while (*p&&!is_sep(*p)) { if (n>=47) return -1; part[n++]=*p++; }
+        part[n]=0;
+        if (!strcmp(part,".")) continue;
+        if (!strcmp(part,"..")) { if (count) count--; continue; }
+        if (!n||count>=16) return -1;
+        memcpy(parts[count++],part,n+1);
+    }
+    unsigned at=0; out[at++]='/';
+    for (unsigned i=0;i<count;i++) {
+        unsigned n=(unsigned)strlen(parts[i]);
+        if (at+n+(i+1<count?1u:0u)>=96) return -1;
+        memcpy(out+at,parts[i],n); at+=n;
+        if (i+1<count) out[at++]='/';
+    }
+    out[at]=0; return 0;
+}
+static nt_file_handle_t *lookup(proc_t *p,uint64_t value) {
+    uint32_t h=(uint32_t)value;
+    if ((value>>32)||(h&HANDLE_TAG_MASK)!=HANDLE_TAG) return 0;
+    uint32_t slot=h&31u,gen=(h>>5)&HANDLE_GEN_MASK;
+    if (!gen) return 0;
+    nt_file_handle_t *o=&p->nt_handles[slot];
+    return o->used&&o->generation==gen?o:0;
+}
+static uint64_t allocate(proc_t *p,const char *path,int fd,int directory,uint32_t access,uint32_t share) {
+    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
+        nt_file_handle_t *o=&p->nt_handles[i];
+        if (o->used) continue;
+        uint32_t gen=(o->generation+1u)&HANDLE_GEN_MASK;
+        if (!gen) gen=1;
+        memset(o,0,sizeof *o); o->generation=gen; o->references=1;
+        o->fd=fd; o->granted_access=access; o->share_access=share;
+        o->used=1; o->directory=(uint8_t)directory;
+        memcpy(o->path,path,strlen(path)+1);
+        return (uint64_t)(HANDLE_TAG|(gen<<5)|i);
+    }
+    return 0;
+}
+static uint32_t close_handle(proc_t *p,uint64_t h) {
+    nt_file_handle_t *o=lookup(p,h);
+    if (!o) return ST_INVALID_HANDLE;
+    if (o->references>1) { o->references--; return ST_SUCCESS; }
+    if (o->fd>=0) vfs_close(p,o->fd);
+    o->fd=-1; o->used=0; o->references=0; o->directory=0;
+    o->granted_access=0; o->share_access=0; o->path[0]=0;
+    return ST_SUCCESS;
+}
+void NtIoCloseProcess(proc_t *p) {
+    if (!p) return;
+    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
+        nt_file_handle_t *o=&p->nt_handles[i];
+        if (!o->used) continue;
+        if (o->fd>=0) vfs_close(p,o->fd);
+        o->used=0; o->references=0; o->fd=-1; o->path[0]=0;
+    }
+}
+static int share_ok(proc_t *p,const char *path,uint32_t access,uint32_t share) {
+    uint32_t rd=(access&(F_READ_DATA|G_READ|G_ALL))!=0;
+    uint32_t wr=(access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
+    uint32_t del=(access&F_DELETE)!=0;
+    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
+        nt_file_handle_t *o=&p->nt_handles[i];
+        if (!o->used||kstricmp(o->path,path)) continue;
+        uint32_t oldrd=(o->granted_access&(F_READ_DATA|G_READ|G_ALL))!=0;
+        uint32_t oldwr=(o->granted_access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
+        uint32_t olddel=(o->granted_access&F_DELETE)!=0;
+        if ((oldrd&&!(share&F_SHARE_READ))||(oldwr&&!(share&F_SHARE_WRITE))||
+            (olddel&&!(share&F_SHARE_DELETE))||(rd&&!(o->share_access&F_SHARE_READ))||
+            (wr&&!(o->share_access&F_SHARE_WRITE))||(del&&!(o->share_access&F_SHARE_DELETE))) return 0;
+    }
+    return 1;
+}
+static uint32_t resolve_path(proc_t *p,uint64_t root,const char *name,char out[96]) {
+    char joined[192];
+    int absolute=is_sep(name[0])||
+        (((name[0]>='A'&&name[0]<='Z')||(name[0]>='a'&&name[0]<='z'))&&name[1]==':');
+    if (!absolute&&root) {
+        nt_file_handle_t *r=lookup(p,root);
+        if (!r) return ST_INVALID_HANDLE;
+        if (!r->directory) return ST_NOT_A_DIRECTORY;
+        size_t a=strlen(r->path),b=strlen(name);
+        if (a+b+2>sizeof joined) return ST_NAME_INVALID;
+        memcpy(joined,r->path,a);
+        if (a>1) joined[a++]='/';
+        memcpy(joined+a,name,b+1);
+        return normalize(joined,out)?ST_NAME_INVALID:ST_SUCCESS;
+    }
+    return normalize(name,out)?ST_NAME_INVALID:ST_SUCCESS;
+}
+static uint32_t create_path(proc_t *p,const char *path,uint32_t access,uint32_t share,
+                            uint32_t disposition,uint32_t options,uint64_t *handle,uint32_t *information) {
+    const uint32_t supported=F_DIRECTORY|F_NON_DIRECTORY|F_SYNC_ALERT|F_SYNC_NONALERT|
+        F_WRITE_THROUGH|F_SEQUENTIAL|F_RANDOM;
+    if (disposition>F_OVERWRITE_IF||(options&~supported)) return ST_INVALID_PARAMETER;
+    int want_dir=(options&F_DIRECTORY)!=0;
+    if (want_dir&&(options&F_NON_DIRECTORY)) return ST_INVALID_PARAMETER;
+    dirent_t de; int exists=vfs_stat(path,&de)==0;
+    if (exists&&disposition==F_CREATE) return ST_NAME_COLLISION;
+    if (!exists&&(disposition==F_OPEN||disposition==F_OVERWRITE)) return ST_NAME_NOT_FOUND;
+    if (exists&&want_dir&&de.type!=2) return ST_NOT_A_DIRECTORY;
+    if (exists&&!want_dir&&de.type==2) return ST_FILE_IS_DIRECTORY;
+    if (!exists&&want_dir) {
+        if (vfs_mkdir(path)) return ST_ACCESS_DENIED;
+    } else if (!exists&&!(access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))) {
+        return ST_ACCESS_DENIED;
+    }
+    if (!share_ok(p,path,access,share)) return ST_SHARING_VIOLATION;
+    int fd=-1;
+    if (!want_dir) {
+        int flags=0;
+        if (access&(F_READ_DATA|G_READ|G_ALL)) flags|=O_READ;
+        if (access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL)) flags|=O_WRITE;
+        if (!flags) flags=O_READ;
+        if ((access&F_APPEND_DATA)&&!(access&F_WRITE_DATA)) flags|=O_APPEND;
+        if (!exists) flags|=O_CREATE;
+        if (exists&&(disposition==F_SUPERSEDE||disposition==F_OVERWRITE||disposition==F_OVERWRITE_IF)) flags|=O_TRUNC;
+        fd=vfs_open(p,path,flags);
+        if (fd<0) return exists&&(flags&O_TRUNC)?ST_NOT_SUPPORTED:ST_ACCESS_DENIED;
+    }
+    uint64_t h=allocate(p,path,fd,want_dir,access,share);
+    if (!h) { if (fd>=0) vfs_close(p,fd); return ST_INSUFFICIENT_RESOURCES; }
+    *handle=h;
+    *information=!exists?2u:(disposition==F_SUPERSEDE?0u:
+        ((disposition==F_OVERWRITE||disposition==F_OVERWRITE_IF)?3u:1u));
+    return ST_SUCCESS;
+}
+static uint32_t transfer(proc_t *p,uint64_t h,void *buffer,uint64_t length,
+                         int64_t offset,int write,int user,uint32_t *information) {
+    nt_file_handle_t *o=lookup(p,h);
+    if (!o) return ST_INVALID_HANDLE;
+    if (o->directory||o->fd<0) return ST_FILE_IS_DIRECTORY;
+    if (length>MAX_TRANSFER||(!buffer&&length)) return ST_INVALID_PARAMETER;
+    uint32_t required=write?(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL):(F_READ_DATA|G_READ|G_ALL);
+    if (!(o->granted_access&required)) return ST_ACCESS_DENIED;
+    if (user&&length&&!vmm_user_ok(p->cr3,(uint64_t)(uintptr_t)buffer,length,write?0:1))
+        return ST_INVALID_PARAMETER;
+    if (offset!=INT64_MIN&&vfs_seek(p,o->fd,(long long)offset,0)<0) return ST_INVALID_PARAMETER;
+    long long n=write?vfs_write(p,o->fd,buffer,length):vfs_read(p,o->fd,buffer,length);
+    if (n<0) return ST_DISK_FULL;
+    *information=(uint32_t)n;
+    if (!write&&length&&n==0) return ST_END_OF_FILE;
+    return ST_SUCCESS;
+}
+static uint32_t copy_name(proc_t *p,const NT_IO_REQUEST *r,char name[256]) {
+    if (!r->object_name||!r->name_length||(r->name_length&1u)||r->name_length>510u||
+        r->name_maximum_length<r->name_length||
+        !vmm_user_ok(p->cr3,r->object_name,r->name_length,0)) return ST_INVALID_PARAMETER;
+    uint32_t chars=r->name_length/2;
+    for (uint32_t i=0;i<chars;i++) {
+        uint16_t c; memcpy(&c,(const void *)(uintptr_t)(r->object_name+i*2),2);
+        if (!c||c>0x7Fu) return ST_NAME_INVALID;
+        name[i]=(char)c;
+    }
+    name[chars]=0;
+    return ST_SUCCESS;
+}
+int64_t NtIoSystemService(uint64_t user_request) {
+    if (!current||!user_request||!vmm_user_ok(current->cr3,user_request,sizeof(NT_IO_REQUEST),1))
+        return (int64_t)(int32_t)ST_INVALID_PARAMETER;
+    NT_IO_REQUEST r; memcpy(&r,(const void *)(uintptr_t)user_request,sizeof r);
+    uint32_t status=ST_INVALID_PARAMETER;
+    if (r.size!=sizeof r) return (int64_t)(int32_t)status;
+    if (r.operation==NT_IO_CREATE_FILE||r.operation==NT_IO_OPEN_FILE) {
+        char name[256],path[96]; status=copy_name(current,&r,name);
+        if (status==ST_SUCCESS) status=resolve_path(current,r.root_directory,name,path);
+        if (status==ST_SUCCESS) {
+            uint32_t disp=r.operation==NT_IO_OPEN_FILE?F_OPEN:r.disposition;
+            status=create_path(current,path,r.desired_access,r.share_access,disp,r.options,
+                               &r.handle,&r.information);
+        }
+    } else if (r.operation==NT_IO_READ_FILE||r.operation==NT_IO_WRITE_FILE) {
+        status=transfer(current,r.handle,(void *)(uintptr_t)r.buffer,r.length,r.byte_offset,
+                        r.operation==NT_IO_WRITE_FILE,1,&r.information);
+    } else if (r.operation==NT_IO_CLOSE) status=close_handle(current,r.handle);
+    r.status=status;
+    memcpy((void *)(uintptr_t)user_request,&r,sizeof r);
+    return (int64_t)(int32_t)status;
+}
+int NtIoRunSelfTest(void) {
+    static const char payload[]="LUMEN NT I/O PHASE 1";
+    char check[sizeof payload]; uint64_t h=0,h2=0,dir=0; uint32_t info=0,tests=0;
+    const uint32_t rw=F_READ_DATA|F_WRITE_DATA;
+    uint32_t s=create_path(current,"/Windows/Temp/.ntio-phase1.tmp",rw,
+        F_SHARE_READ|F_SHARE_WRITE|F_SHARE_DELETE,F_CREATE,0,&h,&info);
+    if (s!=ST_SUCCESS) return -1;
+    tests++;
+    if (transfer(current,h,(void *)payload,sizeof payload,0,1,0,&info)!=ST_SUCCESS||info!=sizeof payload) goto fail;
+    tests++;
+    if (transfer(current,h,check,sizeof check,0,0,0,&info)!=ST_SUCCESS||
+        info!=sizeof check||memcmp(check,payload,sizeof payload)) goto fail;
+    tests++;
+    if (create_path(current,"/Windows/Temp/.ntio-phase1.tmp",rw,0,F_CREATE,0,&h2,&info)!=ST_NAME_COLLISION) goto fail;
+    tests++;
+    if (close_handle(current,h)!=ST_SUCCESS) return -1;
+    h=0; tests++;
+    if (close_handle(current,h)!=ST_INVALID_HANDLE) return -1;
+    tests++;
+    if (create_path(current,"/Windows/Temp/.ntio-phase1.tmp",rw,
+        F_SHARE_READ|F_SHARE_WRITE,F_OPEN,0,&h,&info)!=ST_SUCCESS) goto fail;
+    tests++;
+    if (create_path(current,"/Windows/Temp/.ntio-phase1.tmp",F_WRITE_DATA,
+        F_SHARE_READ,F_OPEN,0,&h2,&info)!=ST_SHARING_VIOLATION) goto fail;
+    tests++;
+    if (close_handle(current,h)!=ST_SUCCESS) return -1;
+    h=0; tests++;
+    if (create_path(current,"/Windows/Temp",F_READ_DATA,
+        F_SHARE_READ|F_SHARE_WRITE|F_SHARE_DELETE,F_OPEN,F_DIRECTORY,&dir,&info)!=ST_SUCCESS) goto fail;
+    tests++;
+    if (close_handle(current,dir)!=ST_SUCCESS) return -1;
+    dir=0; tests++;
+    if (vfs_unlink("/Windows/Temp/.ntio-phase1.tmp")) return -1;
+    DbgPrint("ntio: native file-object self-test PASS (%u checks)\n",tests);
+    return (int)tests;
+fail:
+    if (h) close_handle(current,h);
+    if (h2) close_handle(current,h2);
+    if (dir) close_handle(current,dir);
+    vfs_unlink("/Windows/Temp/.ntio-phase1.tmp");
+    DbgPrint("ntio: native file-object self-test FAILED after %u checks (status=%08x)\n",tests,s);
+    return -1;
+}

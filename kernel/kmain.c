@@ -40,6 +40,9 @@ void KiMain(BootInfo *bi) {
     ok("Io: RAM disk mounted as C:\\ (%lu boot files)", bi->file_count);
     input_init(bi);
     proc_init();
+    int ntio_checks=NtIoRunSelfTest();
+    if (ntio_checks<0) kpanic("NT I/O Manager self-test failed");
+    ok("Io: native NT file objects, handles, sharing and synchronous I/O (%d checks)",ntio_checks);
     HalEnableIrq(0);
     ok("Ps: preemptive scheduler, user processes in ring 3");
     for (uint64_t i = 0; i < bi->module_count; i++) {

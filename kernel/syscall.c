@@ -226,6 +226,7 @@ sbrk_rollback:
         break;
     case SYS_KILL: ret = proc_kill((int)a, (int)b); break;
     case SYS_NTFS_INDEX_TEST: ret = NtfsRunIndexSelfTest(); break;
+    case SYS_NT_IO: ret = NtIoSystemService(a); break;
     case SYS_VM_FREE: {
         if (!a || (a & 4095ULL) || !b || b > USER_LIMIT || a >= USER_LIMIT || b > USER_LIMIT - a) break;
         uint64_t span = (b + 4095ULL) & ~4095ULL;
