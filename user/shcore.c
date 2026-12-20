@@ -41,12 +41,34 @@ void sh_winpath(char *out, int max) {                      /* /Windows/System32 
     else for (const char *p = cwd; *p && o < max - 1; p++) out[o++] = *p == '/' ? '\\' : *p;
     out[o] = 0;
 }
-static void abspath(const char *arg, char *out) {          /* out: normalized absolute path, at most 95 chars */
-    char tmp[200];
-    if (arg[0] == '/' || arg[0] == '\\') snprintf(tmp, sizeof tmp, "%s", arg);
-    else if (arg[1] == ':') snprintf(tmp, sizeof tmp, "%s", arg);     /* C:\... (path_norm drops the drive) */
-    else snprintf(tmp, sizeof tmp, "%s/%s", cwd, arg);
-    if (path_norm(tmp, out)) snprintf(out, 96, "/");
+static void abspath(const char *arg, char *out) {
+    char clean[160],tmp[200];size_t n=0;
+    while(*arg==' '||*arg=='\t')arg++;
+    if(*arg=='"'){
+        arg++;
+        while(*arg&&*arg!='"'&&n+1<sizeof clean)clean[n++]=*arg++;
+    }else{
+        while(*arg&&n+1<sizeof clean)clean[n++]=*arg++;
+        while(n&&(clean[n-1]==' '||clean[n-1]=='\t'))n--;
+    }
+    clean[n]=0;
+    if(clean[0]=='/'||clean[0]=='\\')snprintf(tmp,sizeof tmp,"%s",clean);
+    else if(clean[1]==':')snprintf(tmp,sizeof tmp,"%s",clean);
+    else snprintf(tmp,sizeof tmp,"%s/%s",cwd,clean);
+    if(path_norm(tmp,out))snprintf(out,96,"/");
+}
+static int next_word(const char **cursor,char *out,size_t cap){
+    const char*p=*cursor;while(*p==' '||*p=='\t')p++;
+    if(!*p){*cursor=p;return 0;}
+    size_t n=0;int quoted=0;
+    if(*p=='"'){quoted=1;p++;}
+    while(*p){
+        if(quoted){if(*p=='"'){p++;break;}}
+        else if(*p==' '||*p=='\t')break;
+        if(n+1<cap)out[n++]=*p;
+        p++;
+    }
+    out[n]=0;while(*p==' '||*p=='\t')p++;*cursor=p;return 1;
 }
 
 /* ---------- output ---------- */
@@ -67,19 +89,18 @@ void sh_init(const sh_io_t *i) { io = *i; rfd = -1; }
 /* ---------- built-in commands ---------- */
 static void cmd_help(void) {
     sh_printf(C_HEAD "Built-in commands" C_RST "  (classic Windows and Unix names both work)\n"
-        "  dir|ls [dir]   cd|chdir <dir>   pwd   mkdir|md <dir>   rmdir|rd|rm|del|erase <x>\n"
-        "  type|cat <file>   copy|xcopy|cp <a> <b>   move|mv|ren <a> <b>   touch <file>\n"
-        "  echo <text> [> file | >> file]   cls|clear   ps|tasklist|top   mem|free\n"
-        "  taskkill <pid|name>   sleep <seconds>   where|which <program>   exit\n"
-        "  ver|uname   uptime   date|time   whoami   hostname   reboot   shutdown\n"
-        "  Network commands (ipconfig ping curl ssh ...) are stubs: no network stack yet.\n"
-        C_HEAD "Programs" C_RST "  type a name or a path; they run from the current directory, then C:\\Windows\\System32\n"
-        "  explorer  systeminfo  hello [crash|priv]  plasma  stars  lspci  dxdiag  w32*.exe\n"
-        "  setup.exe and other installers start, but most Windows APIs are not implemented yet.\n");
-    if (io.desktop)
-        sh_printf(C_HEAD "This window" C_RST "  Ctrl+C stops the running program   PgUp/PgDn scroll   Ctrl+L clear\n"
-                  "  Up/Down history   Home/End/Left/Right/Del edit the line\n");
-    sh_printf("Everything lives on a RAM disk for now and vanishes on reboot.\n");
+        "  dir|ls [dir]   cd|chdir <dir>   pwd   mkdir|md <dir>   rmdir|rd|rm|del <x>\n"
+        "  type|cat <file>   copy|xcopy|cp <src> <dst>   move|mv|ren <src> <dst>\n"
+        "  touch <file>   stat <file>   echo <text> [> file | >> file]   cls|clear\n"
+        "  ps|tasklist|top   mem|free   taskkill <pid|name>   sleep <seconds>\n"
+        "  where|which <program>   ver|uname   uptime   date|time   whoami   hostname\n"
+        "  reboot   shutdown   exit\n"
+        "  Network commands (ipconfig ping curl ssh ...) are not implemented yet.\n"
+        C_HEAD "Programs" C_RST "  type a name or path; lookup uses the current directory then System32\n"
+        "  explorer  systeminfo  hello [crash|priv]  plasma  stars  lspci  dxdiag  w32*.exe\n");
+    if(io.desktop)sh_printf(C_HEAD "This window" C_RST "  Ctrl+C stops programs   Up/Down history   Ctrl+L clear\n"
+        "  Home/End/Left/Right/Del edit the line\n");
+    sh_printf("C: is persistent NTFS. Existing-file writes are limited; persistent create, truncate, delete and mkdir are not implemented yet.\n");
 }
 
 static void cmd_ls(const char *arg) {
@@ -116,14 +137,10 @@ static void cmd_cat(const char *f) {
     if (last != '\n') sh_printf("\n");
     sys_close(fd);
 }
-static int split_two(const char *args, char *a, char *b) {       /* "src dst" -> two absolute paths; 0 if there is no second word */
-    const char *sp = args; while (*sp && *sp != ' ') sp++;
-    if (!*sp) return 0;
-    char tmp[96]; size_t l = (size_t)(sp - args); if (l > 95) l = 95; memcpy(tmp, args, l); tmp[l] = 0;
-    while (*sp == ' ') sp++;
-    if (!*sp) return 0;
-    abspath(tmp, a); abspath(sp, b);
-    return 1;
+static int split_two(const char *args,char *a,char *b){
+    const char*p=args;char wa[160],wb[160];
+    if(!next_word(&p,wa,sizeof wa)||!next_word(&p,wb,sizeof wb))return 0;
+    abspath(wa,a);abspath(wb,b);return 1;
 }
 static void cmd_cp(const char *args) {
     char a[96], b[96];
@@ -147,6 +164,14 @@ static void cmd_ps(void) {
     sh_printf("\x1b[1m  PID  PPID  STATE  CPU(ticks)  NAME" C_RST "\n");
     for (int i = 0; ps_get(i, &p) == 0; i++)
         sh_printf("  %3d  %4d  %s   %9lu  %s\n", p.pid, p.parent, st[p.state & 3], p.cpu_ticks, p.name);
+}
+static void cmd_stat(const char*arg){
+    if(!*arg){sh_printf("usage: stat <path>\\n");return;}
+    char p[96];dirent_t d;abspath(arg,p);
+    if(sys_stat(p,&d)){sh_printf(C_ERR "stat: %s: not found\\n" C_RST,arg);return;}
+    char wp[100];int o=0;wp[o++]='C';wp[o++]=':';
+    for(const char*q=p;*q&&o<98;q++)wp[o++]=*q=='/'?'\\\\':*q;wp[o]=0;
+    sh_printf("  %s\\n  Type: %s\\n  Size: %llu bytes\\n",wp,d.type==2?"Directory":"File",(unsigned long long)d.size);
 }
 static void cmd_mem(void) {
     sysinfo_t s; sysinfo(&s);
@@ -249,6 +274,7 @@ static int builtin(const char *cmd_in, const char *rest, int *ms) {
     else if (!strcmp(cmd, "mv")) cmd_mv(rest);
     else if (!strcmp(cmd, "echo")) sh_printf("%s\n", rest);
     else if (!strcmp(cmd, "ps")) cmd_ps();
+    else if (!strcmp(cmd, "stat")) cmd_stat(rest);
     else if (!strcmp(cmd, "mem")) cmd_mem();
     else if (!strcmp(cmd, "taskkill")) cmd_taskkill(rest);
     else if (!strcmp(cmd, "pwd")) { char wp[100]; sh_winpath(wp, sizeof wp); sh_printf("%s\n", wp); }
@@ -311,8 +337,8 @@ int sh_exec(const char *line, int *arg) {
     *arg = 0;
 
     /* output redirection: > file / >> file */
-    char *redir = 0; int append = 0; char target[96] = "";
-    for (char *q = p; *q; q++) if (*q == '>') { redir = q; append = q[1] == '>'; break; }
+    char *redir=0;int append=0,quoted=0;char target[96]="";
+    for(char*q=p;*q;q++){if(*q=='"')quoted=!quoted;else if(*q=='>'&&!quoted){redir=q;append=q[1]=='>';break;}}
     if (redir) {
         char *t = redir + 1 + append; while (*t == ' ') t++;
         size_t tl = strlen(t); while (tl && t[tl - 1] == ' ') t[--tl] = 0;
@@ -323,10 +349,12 @@ int sh_exec(const char *line, int *arg) {
         if (!*p) return SH_DONE;
     }
 
-    char *arg_s = p; while (*arg_s && *arg_s != ' ') arg_s++;
-    char *rest = arg_s; while (*rest == ' ') rest++;
-    char name[96]; size_t cl = (size_t)(arg_s - p); if (cl > 95) cl = 95;
-    memcpy(name, p, cl); name[cl] = 0;
+    char name[96];const char*q=p;size_t cl=0;int command_quoted=0;
+    if(*q=='"'){command_quoted=1;q++;}
+    while(*q&&(command_quoted?*q!='"':*q!=' '&&*q!='\\t')){if(cl+1<sizeof name)name[cl++]=*q;q++;}
+    name[cl]=0;if(command_quoted&&*q=='"')q++;
+    char *arg_s=(char*)q;while(*arg_s==' '||*arg_s=='\\t')arg_s++;
+    char *rest=arg_s;
     char cmd[96]; for (size_t i = 0; i <= cl; i++) cmd[i] = name[i] >= 'A' && name[i] <= 'Z' ? (char)(name[i] + 32) : name[i];
     if (cmd[0] == 'c' && cmd[1] == 'd' && (cmd[2] == '.' || cmd[2] == '\\' || cmd[2] == '/')) {   /* cd.. and cd\ */
         copy_str(cmd, sizeof cmd, "cd"); rest = p + 2;
