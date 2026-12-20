@@ -20,8 +20,16 @@ DATA="$B/lumen-data.img"
 rm -f "$ESP" "$DATA" "$IMG"
 truncate -s "${ESP_MB}M" "$ESP"
 truncate -s "${DATA_MB}M" "$DATA"
-mkfs.fat -F 32 -n LUMEN_EFI "$ESP" >/dev/null
-mkntfs -F -Q -L LUMEN_DATA "$DATA" >/dev/null
+# Calculate partition geometry before formatting so the NTFS BPB records the
+# real disk partition offset and conventional BIOS geometry, even in a file.
+ESP_START=2048
+ESP_SECTORS=$((ESP_MB * 2048))
+DATA_START=$((ESP_START + ESP_SECTORS))
+DATA_SECTORS=$((DATA_MB * 2048))
+DATA_END=$((DATA_START + DATA_SECTORS - 1))
+DISK_SECTORS=$((DATA_END + 34))
+mkfs.fat -F 32 -S 512 -n LUMEN_EFI "$ESP" >/dev/null
+mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$DATA_START" --heads 255 --sectors-per-track 63 "$DATA" >/dev/null 2>&1
 
 # Stage the complete boot tree on the ESP. The boot manager currently reads its
 # kernel and boot files from this FAT32 volume through UEFI Simple File System.
@@ -44,14 +52,7 @@ mc user/readme.txt ::/readme.txt
 mc_all "$S/" extras/*
 for f in extras/*; do if [ -d "$f" ]; then mc -s "$f" "$S/"; fi; done
 
-# Create GPT metadata, then write the two already-formatted filesystem images
-# into their partition offsets. All arithmetic is in 512-byte sectors.
-ESP_START=2048
-ESP_SECTORS=$((ESP_MB * 2048))
-DATA_START=$((ESP_START + ESP_SECTORS))
-DATA_SECTORS=$((DATA_MB * 2048))
-DATA_END=$((DATA_START + DATA_SECTORS - 1))
-DISK_SECTORS=$((DATA_END + 34))
+# Create GPT metadata, then write the two formatted filesystems at their offsets.
 truncate -s "$((DISK_SECTORS * 512))" "$IMG"
 sgdisk --clear --new="1:$ESP_START:$((DATA_START - 1))" --typecode=1:EF00 --change-name=1:"Lumen EFI" --new="2:$DATA_START:$DATA_END" --typecode=2:0700 --change-name=2:"Lumen Data" "$IMG" >/dev/null
 dd if="$ESP" of="$IMG" bs=512 seek="$ESP_START" conv=notrunc status=none
