@@ -136,7 +136,8 @@ long long vfs_read_all(const char *path, void *buf, uint64_t max) {
     char np[96];
     if (norm(path, np)) return -1;
     int n = find(np);
-    if (n < 0 || nodes[n].type != 1) return -1;
+    if (n < 0) { uint64_t size; int dir; if (NtfsGetFileInfo(np, &size, &dir) || dir) return -1; if (size > max) return -2; return NtfsReadFile(np, 0, buf, size); }
+    if (nodes[n].type != 1) return -1;
     if (nodes[n].size > max) return -2;
     return (long long)node_read(n, 0, (uint8_t *)buf, nodes[n].size);
 }
@@ -153,7 +154,7 @@ int vfs_open(proc_t *p, const char *path, int flags) {
         if (nodes[n].type == 2) return -1;
         if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
     } else {
-        if (!((flags & O_CREATE) && (flags & O_WRITE))) return -1;
+        if (!((flags & O_CREATE) && (flags & O_WRITE))) { uint64_t size; int dir; if (!(flags & O_READ) || (flags & O_WRITE) || NtfsGetFileInfo(np, &size, &dir) || dir) return -1; memset(f, 0, sizeof *f); f->kind = 2; f->size = size; f->flags = flags; memcpy(f->path, np, strlen(np) + 1); return fd; }
         n = new_node(np, 1);
         if (n < 0) return -1;
     }
@@ -167,6 +168,7 @@ int vfs_close(proc_t *p, int fd) {
 long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n) {
     if (fd < 0 || fd >= MAX_FD || !p->fds[fd].kind || !(p->fds[fd].flags & O_READ)) return -1;
     fd_t *f = &p->fds[fd];
+    if (f->kind == 2) { long long got = NtfsReadFile(f->path, f->pos, buf, n); if (got > 0) f->pos += (uint64_t)got; return got; }
     uint64_t got = node_read(f->node, f->pos, (uint8_t *)buf, n);
     f->pos += got; return (long long)got;
 }
@@ -179,9 +181,10 @@ long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n) {
     return done || !n ? (long long)done : -1;
 }
 long long vfs_seek(proc_t *p, int fd, long long off, int whence) {
-    if (fd < 0 || fd >= MAX_FD || p->fds[fd].kind != 1 || whence < 0 || whence > 2) return -1;
+    if (fd < 0 || fd >= MAX_FD || (p->fds[fd].kind != 1 && p->fds[fd].kind != 2) || whence < 0 || whence > 2) return -1;
     fd_t *f = &p->fds[fd];
-    long long base = whence == 0 ? 0 : whence == 1 ? (long long)f->pos : (long long)nodes[f->node].size;
+    uint64_t endsize = f->kind == 2 ? f->size : nodes[f->node].size;
+    long long base = whence == 0 ? 0 : whence == 1 ? (long long)f->pos : (long long)endsize;
     long long np = base + off;
     if (off > (1LL << 40) || off < -(1LL << 40) || np < 0 || np > (1LL << 32)) return -1;      /* no negative positions; sane upper bound */
     f->pos = (uint64_t)np;
@@ -222,7 +225,7 @@ int vfs_stat(const char *path, dirent_t *out) {
     if (norm(path, np)) return -1;
     if (!strcmp(np, "/")) { fill(out, "/", 0, 2); return 0; }
     int n = find(np);
-    if (n < 0) return -1;
+    if (n < 0) { uint64_t size; int dir; if (NtfsGetFileInfo(np, &size, &dir)) return -1; fill(out, np + last_slash(np) + 1, size, dir ? 2u : 1u); return 0; }
     fill(out, nodes[n].path + last_slash(nodes[n].path) + 1, nodes[n].size, (uint32_t)nodes[n].type);
     return 0;
 }
