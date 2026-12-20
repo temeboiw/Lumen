@@ -39,6 +39,7 @@ int  sys_unlink(const char *path);
 int  sys_mkdir(const char *path);
 int  sys_readdir(const char *path, int idx, dirent_t *d);
 int  sys_stat(const char *path, dirent_t *d);
+int  sys_ntfs_index_test(void);
 int  mouse_get(mouse_t *m);
 void *sbrk(long long n);
 void *malloc(size_t n);
