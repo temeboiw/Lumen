@@ -110,7 +110,7 @@ extern uint64_t kernel_pml4;
 /* ---- processes ---- */
 enum { P_FREE = 0, P_RUN, P_BLOCKED, P_ZOMBIE };
 enum { W_NONE = 0, W_KEY, W_PID, W_SLEEP, W_TID };
-typedef struct { int kind; int node; uint64_t size, pos; int flags; } fd_t;
+typedef struct { int kind; int node; uint64_t size, pos; int flags; char path[96]; } fd_t;
 #define MAX_FD 8
 typedef struct proc {
     int pid, parent, state, wait_kind, exit_code, wow64;
@@ -183,6 +183,7 @@ int ProcStaticDll64(int index, const char **name, uint64_t *base);   /* proc.c: 
 void vfs_init_boot(const BootInfo *bi);
 int NtfsInitializeVolumes(void);
 long long NtfsReadFile(const char *path, uint64_t offset, void *buffer, uint64_t length);
+int NtfsGetFileInfo(const char *path, uint64_t *size, int *is_directory);
 int  vfs_open(proc_t *p, const char *path, int flags);
 long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n);
 long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n);
