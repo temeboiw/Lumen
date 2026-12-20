@@ -171,6 +171,7 @@ void CapNoteDisplay(void);
 void CapNoteCtrlC(void);
 /* run-time loader (kernel/ldr.c) */
 void LdrInitProcess(proc_t *p, int wow, uint64_t exe_base, const char *exe_name);
+int LdrMapProcessImage(proc_t *p, const uint8_t *image, uint64_t fsz, const char *exe_name, uint64_t *entry);
 int64_t LdrSysLoad(const char *name, uint32_t flags);
 int64_t LdrSysInit(uint64_t out, uint32_t max);
 int64_t LdrSysProc(uint64_t base, const char *name, uint32_t ord);
