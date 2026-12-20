@@ -173,7 +173,7 @@ static int ntfs_index_entries(ntfs_volume_t*v,const uint8_t*rec,uint32_t used,co
             if(!(flags&1u))return -1;
             uint8_t bitmap[8192];uint64_t bitmap_size=0;long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,bitmap,sizeof bitmap,&bitmap_size);if(bn<0||bitmap_size>sizeof bitmap)return -1;
             uint64_t alloc_size=0;uint8_t size_probe=0;if(ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,&size_probe,0,&alloc_size)<0||!alloc_size||alloc_size%block_size)return -1;
-            uint8_t block[65536];uint64_t blocks=alloc_size/block_size;if(blocks>bitmap_size*8)blocks=bitmap_size*8;
+            static uint8_t block[65536];uint64_t blocks=alloc_size/block_size;if(blocks>bitmap_size*8)blocks=bitmap_size*8;
             for(uint64_t bi=0;bi<blocks;bi++){if(!(bitmap[bi>>3]&(1u<<(bi&7))))continue;uint64_t got=0;long long nr=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",bi*block_size,block,block_size,&got);if(nr!=(long long)block_size||got<block_size||memcmp(block,"INDX",4))return -1;
                 uint16_t usa=le16(block+4),uc=le16(block+6);uint32_t sectors=block_size/v->sector_size;if(!sectors||block_size%v->sector_size||uc!=sectors+1||usa<24||usa+(uint32_t)uc*2>block_size)return -1;uint16_t seq=le16(block+usa);int fix=1;for(uint32_t si=0;si<sectors;si++){uint8_t*tail=block+(si+1)*v->sector_size-2;if(le16(tail)!=seq){fix=0;break;}memcpy(tail,block+usa+2*(si+1),2);}if(!fix)return -1;
                 uint32_t be=le32(block+24),bl=le32(block+28);if(be>block_size-24||bl>block_size-24||bl<be)return -1;q=24+be;end=24+bl;while(q+16<=end){uint16_t el=le16(block+q+8),kl=le16(block+q+10),fl=le16(block+q+12);if(el<16||q+el>end||kl>el-16)return -1;if(!(fl&2)&&ntfs_index_entry_match(block+q,el,kl,name,outref,outdir)){if(name)return 0;if(found++==wanted)return 0;}if(fl&2)break;q+=el;}
@@ -676,7 +676,7 @@ int NtfsDeleteDirectoryEntry(const char*directory,const char*child){
 int NtfsReadDirectory(const char*path,int index,dirent_t*out){
     if(!path||!out||index<0)return -1;
     for(uint32_t vi=0;vi<NTFS_MAX_VOLUMES;vi++)if((int)vi==ntfs_mount_index&&volumes[vi].valid&&volumes[vi].root_valid){ntfs_volume_t*v=&volumes[vi];uint64_t ref;if(ntfs_find_path(v,path,&ref))continue;static uint8_t rec[65536];if(ref==5){if(read_mft_record(v,5,rec))return -1;}else if(read_checked_mft_reference(v,ref,rec))return -1;if(!(le16(rec+22)&2))return -1;
-        if(ntfs_index_entries(v,rec,le32(rec+24),0,index,0,out)==0){uint64_t child;if(ntfs_index_find(v,ref,out->name,&child))return -1;uint8_t cr[65536];if(read_checked_mft_reference(v,child,cr))return -1;if(le16(cr+22)&2)out->type=2;return 0;}return -1;
+        if(ntfs_index_entries(v,rec,le32(rec+24),0,index,0,out)==0){uint64_t child;if(ntfs_index_find(v,ref,out->name,&child))return -1;static uint8_t cr[65536];if(read_checked_mft_reference(v,child,cr))return -1;if(le16(cr+22)&2)out->type=2;return 0;}return -1;
     }return -1;
 }
 int NtfsGetFileInfo(const char*path,uint64_t*size,int*is_directory){
@@ -747,7 +747,7 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
    fixups are rebuilt on a private copy so callers retain their parsed view. */
 static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fixed){
     if(!v||(v->dirty&&!v->write_transaction)||!fixed||index>UINT64_MAX/v->record_size||v->record_size>65536)return -1;
-    uint8_t raw[65536];memcpy(raw,fixed,v->record_size);
+    static uint8_t raw[65536];memcpy(raw,fixed,v->record_size);
     uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(raw,"FILE",4))return -1;
     uint16_t usa=le16(raw+4),count=le16(raw+6);if(count!=sectors+1||usa<48||usa+(uint32_t)count*2>v->record_size)return -1;
     uint16_t seq=(uint16_t)(le16(raw+usa)+1u);if(!seq)seq=1;raw[usa]=(uint8_t)seq;raw[usa+1]=(uint8_t)(seq>>8);
