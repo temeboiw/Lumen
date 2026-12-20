@@ -65,9 +65,9 @@ static int prefix_ci(const char *s,const char *p) {
 }
 static int normalize(const char *in,char out[96]) {
     char parts[16][48]; unsigned count=0; const char *p=in;
-    if (prefix_ci(p,"\\\\??\\\\")) p+=4;
-    else if (prefix_ci(p,"\\\\DosDevices\\\\")) p+=12;
-    else if (prefix_ci(p,"\\\\\\\\?\\\\")) p+=4;
+    if (prefix_ci(p,"\\??\\")) p+=4;
+    else if (prefix_ci(p,"\\DosDevices\\")) p+=12;
+    else if (prefix_ci(p,"\\\\?\\")) p+=4;
     if (((p[0]>='A'&&p[0]<='Z')||(p[0]>='a'&&p[0]<='z'))&&p[1]==':') p+=2;
     while (*p) {
         while (is_sep(*p)) p++;
