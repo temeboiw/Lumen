@@ -135,9 +135,10 @@ void vfs_init_boot(const BootInfo *bi) {
 long long vfs_read_all(const char *path, void *buf, uint64_t max) {
     char np[96];
     if (norm(path, np)) return -1;
+    uint64_t disk_size; int disk_dir;
+    if (!NtfsGetFileInfo(np, &disk_size, &disk_dir)) { if (disk_dir) return -1; if (disk_size > max) return -2; return NtfsReadFile(np, 0, buf, disk_size); }
     int n = find(np);
-    if (n < 0) { uint64_t size; int dir; if (NtfsGetFileInfo(np, &size, &dir) || dir) return -1; if (size > max) return -2; return NtfsReadFile(np, 0, buf, size); }
-    if (nodes[n].type != 1) return -1;
+    if (n < 0 || nodes[n].type != 1) return -1;
     if (nodes[n].size > max) return -2;
     return (long long)node_read(n, 0, (uint8_t *)buf, nodes[n].size);
 }
@@ -149,16 +150,16 @@ int vfs_open(proc_t *p, const char *path, int flags) {
     for (int i = 0; i < MAX_FD; i++) if (!p->fds[i].kind) { fd = i; break; }
     if (fd < 0) return -1;
     fd_t *f = &p->fds[fd];
+    uint64_t disk_size = 0; int disk_dir = 0;
+    if (!NtfsGetFileInfo(np, &disk_size, &disk_dir)) {
+        if (disk_dir || (flags & O_TRUNC) || !(flags & (O_READ|O_WRITE))) return -1;
+        memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
+    }
     int n = find(np);
     if (n >= 0) {
         if (nodes[n].type == 2) return -1;
         if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
     } else {
-        uint64_t disk_size = 0; int disk_dir = 0;
-        if (!NtfsGetFileInfo(np, &disk_size, &disk_dir)) {
-            if (disk_dir || (flags & O_TRUNC) || !(flags & (O_READ|O_WRITE))) return -1;
-            memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
-        }
         if (!((flags & O_CREATE) && (flags & O_WRITE))) return -1;
         n = new_node(np, 1);
         if (n < 0) return -1;
@@ -217,17 +218,20 @@ static void fill(dirent_t *o, const char *name, uint64_t size, uint32_t type) {
 }
 int vfs_readdir(const char *path, int idx, dirent_t *out) {
     char np[96]; if(norm(path,np)||idx<0||!out)return -1;
-    int d=find(np); if(strcmp(np,"/")){if(d>=0){if(nodes[d].type!=2)return -1;}else{uint64_t z;int isdir;if(NtfsGetFileInfo(np,&z,&isdir)||!isdir)return -1;}}
-    int k=0;for(int i=0;i<RF_MAX;i++){if(!nodes[i].type||!is_child(nodes[i].path,np))continue;if(k++==idx){fill(out,nodes[i].path+last_slash(nodes[i].path)+1,nodes[i].size,(uint32_t)nodes[i].type);return 0;}}
-    for(int raw=0;raw<4096;raw++){dirent_t e;if(NtfsReadDirectory(np,raw,&e))break;int duplicate=0;for(int i=0;i<RF_MAX;i++)if(nodes[i].type&&is_child(nodes[i].path,np)&&!kstricmp(nodes[i].path+last_slash(nodes[i].path)+1,e.name)){duplicate=1;break;}if(duplicate)continue;if(k++==idx){*out=e;return 0;}}
+    int d=find(np); if(strcmp(np,"/")){if(d>=0&&nodes[d].type!=2)return -1;uint64_t z;int isdir;if(NtfsGetFileInfo(np,&z,&isdir)){if(d<0||nodes[d].type!=2)return -1;}else if(!isdir)return -1;}
+    int k=0;
+    for(int raw=0;raw<4096;raw++){dirent_t e;if(NtfsReadDirectory(np,raw,&e))break;if(k++==idx){*out=e;return 0;}}
+    for(int i=0;i<RF_MAX;i++){if(!nodes[i].type||!is_child(nodes[i].path,np))continue;int duplicate=0;for(int raw=0;raw<4096;raw++){dirent_t e;if(NtfsReadDirectory(np,raw,&e))break;if(!kstricmp(e.name,nodes[i].path+last_slash(nodes[i].path)+1)){duplicate=1;break;}}if(duplicate)continue;if(k++==idx){fill(out,nodes[i].path+last_slash(nodes[i].path)+1,nodes[i].size,(uint32_t)nodes[i].type);return 0;}}
     return -1;
 }
 int vfs_stat(const char *path, dirent_t *out) {
     char np[96];
     if (norm(path, np)) return -1;
     if (!strcmp(np, "/")) { fill(out, "/", 0, 2); return 0; }
+    uint64_t size; int dir;
+    if (!NtfsGetFileInfo(np, &size, &dir)) { fill(out, np + last_slash(np) + 1, size, dir ? 2u : 1u); return 0; }
     int n = find(np);
-    if (n < 0) { uint64_t size; int dir; if (NtfsGetFileInfo(np, &size, &dir)) return -1; fill(out, np + last_slash(np) + 1, size, dir ? 2u : 1u); return 0; }
+    if (n < 0) return -1;
     fill(out, nodes[n].path + last_slash(nodes[n].path) + 1, nodes[n].size, (uint32_t)nodes[n].type);
     return 0;
 }
