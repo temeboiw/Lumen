@@ -18,15 +18,15 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld xorriso mtools python3
-      - name: Build kernel, Windows compatibility layers, and ISO
+          sudo apt-get install -y clang lld mtools dosfstools ntfs-3g gdisk python3
+      - name: Build kernel, Windows compatibility layers, and GPT disk
         run: bash ./build.sh
-      - name: Verify generated ISO
-        run: test -s lumen.iso
-      - name: Upload bootable ISO
+      - name: Verify generated GPT disk
+        run: test -s lumendisk.img && sgdisk --verify lumendisk.img
+      - name: Upload bootable disk image
         uses: actions/upload-artifact@v4
         with:
-          name: lumen-iso
-          path: lumen.iso
+          name: lumen-disk
+          path: lumendisk.img
           if-no-files-found: error
           retention-days: 7
