@@ -43,7 +43,7 @@ $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180000000 /fixe
 $CLANG $UF -c win32/ntdll_x64.c -o $B/win32/ntdll_x64.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180500000 /fixed /dynamicbase:no /def:win32/ntdll_x64.def /out:$B/win32/ntdll.dll /implib:$B/win32/ntdll.lib $B/win32/ntdll_x64.o
 $LLD_LINK /lib /machine:x64 /def:win32/badk32.def /out:$B/win32/badk32.lib >/dev/null
-for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32 w32thread:kernel32; do
+for t in w32hello:kernel32 w32crt:kernel32 w32fs:kernel32 w32res:kernel32 w32bad:badk32 w32thread:kernel32 testos:kernel32; do
 (
   src=${t%%:*}; lib=${t##*:}
   $CLANG $UF -c user/$src.c -o $B/win32/$src.o
