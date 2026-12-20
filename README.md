@@ -167,6 +167,8 @@ The build scripts expect these tools to be available:
 - `ntfs-3g` (`mkntfs`) for NTFS formatting.
 - `gdisk` (`sgdisk`) for GPT partition tables.
 - `mtools` (including `mmd` and `mcopy`).
+- `ntfs-3g` (`mkntfs`) for NTFS formatting.
+- `gdisk` (`sgdisk`) for GPT partition tables.
 
 The exact package names and installation commands depend on the Linux distribution.
 
