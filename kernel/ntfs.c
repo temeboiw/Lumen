@@ -502,7 +502,7 @@ static int ix_grow_allocation(ntfs_volume_t*v,uint64_t dir,uint32_t add_blocks,u
         uint64_t c=ntfs_ix_new_clusters[i];if(run_count&&ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len==c)ntfs_ix_runs[run_count-1].len++;
         else{if(run_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_runs[run_count].lcn=c;ntfs_ix_runs[run_count].len=1;run_count++;}
     }
-    uint8_t mapping[8192];uint32_t mapping_len=0;if(ix_encode_allocation_runs(run_count,mapping,sizeof mapping,&mapping_len))return -1;
+    uint8_t mapping[16384];uint32_t mapping_len=0;if(ix_encode_allocation_runs(run_count,mapping,sizeof mapping,&mapping_len))return -1;
     uint16_t ro=le16(ntfs_ix_rec+aa+32);uint32_t new_al=ix_align8((uint32_t)ro+mapping_len);
     uint16_t bvo=le16(ntfs_ix_rec+ba+20);uint32_t new_bitmap_al=ix_align8((uint32_t)bvo+new_bitmap_len);
     int64_t extra=(int64_t)new_al-(int64_t)old_al+(int64_t)new_bitmap_al-(int64_t)le32(ntfs_ix_rec+ba+4);if(extra>(int64_t)(le32(ntfs_ix_rec+28)-used))return -1;
