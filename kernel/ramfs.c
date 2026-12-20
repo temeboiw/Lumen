@@ -180,7 +180,7 @@ long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n) {
 long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n) {
     if (fd < 0 || fd >= MAX_FD || (p->fds[fd].kind != 1 && p->fds[fd].kind != 2) || !(p->fds[fd].flags & O_WRITE) || (!buf && n)) return -1;
     fd_t *f = &p->fds[fd];
-    if (f->kind == 2) { if (f->flags & O_APPEND) f->pos = f->size; long long wrote = NtfsWriteFile(f->path, f->pos, buf, n); if (wrote > 0) f->pos += (uint64_t)wrote; return wrote; }
+    if (f->kind == 2) { if (f->flags & O_APPEND) f->pos = f->size; long long wrote = NtfsWriteFile(f->path, f->pos, buf, n); if (wrote > 0) { f->pos += (uint64_t)wrote; if (f->pos > f->size) f->size = f->pos; } return wrote; }
     if (f->flags & O_APPEND) f->pos = nodes[f->node].size;
     uint64_t done = node_write(f->node, f->pos, (const uint8_t *)buf, n);
     f->pos += done;
