@@ -41,6 +41,13 @@ int main(void){
     test_require(run_vcn_lcn_ex(runs,(uint16_t)run_length,2,&lcn)==0&&lcn==100,"decode negative run delta");
     test_require(run_vcn_lcn_ex(runs,(uint16_t)run_length,3,&lcn)==0&&lcn==101,"decode final cluster");
     test_require(ntfs_runlist_contains_lcn(runs,(uint16_t)run_length,100)&&!ntfs_runlist_contains_lcn(runs,(uint16_t)run_length,102),"metadata run coverage");
+    uint8_t attr[128]={0},reencoded[64];ix_put16(attr+32,72);memcpy(attr+72,runs,run_length);uint16_t run_count=0;uint64_t cluster_count=0;
+    test_require(ix_parse_allocation_runs(attr,72+run_length,&run_count,&cluster_count)==0&&run_count==2&&cluster_count==4,"parse allocation mapping pairs");
+    uint32_t encoded_length=0;test_require(ix_encode_allocation_runs(run_count,reencoded,sizeof reencoded,&encoded_length)==0,"re-encode allocation mapping pairs");
+    test_require(run_vcn_lcn_ex(reencoded,(uint16_t)encoded_length,2,&lcn)==0&&lcn==100,"round-trip fragmented runlist");
+    uint8_t record[128]={0};ix_put32(record+24,84);ix_put32(record+28,sizeof record);ix_put32(record+48,32);ix_put32(record+80,0xFFFFFFFFu);
+    uint32_t record_used=84;test_require(ix_resize_attr(record,&record_used,48,40)==0&&record_used==92&&le32(record+88)==0xFFFFFFFFu,"grow MFT attribute safely");
+    test_require(ix_resize_attr(record,&record_used,48,32)==0&&record_used==84&&le32(record+80)==0xFFFFFFFFu,"shrink MFT attribute safely");
     puts("NTFS INDEX B-TREE STRUCTURAL TEST PASS");
     return 0;
 }
