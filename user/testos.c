@@ -11,7 +11,6 @@ typedef void *LPVOID;
 #define MEM_COMMIT 0x1000u
 #define MEM_RESERVE 0x2000u
 #define PAGE_READWRITE 0x04u
-#define HEAP_ZERO_MEMORY 0x08u
 
 typedef struct {
     uint16_t arch, reserved;
@@ -66,7 +65,7 @@ void w32main(void) {
     }
 
     HANDLE heap=GetProcessHeap();
-    uint8_t *h=(uint8_t *)HeapAlloc(heap,HEAP_ZERO_MEMORY,32768);
+    uint8_t *h=(uint8_t *)HeapAlloc(heap,0,32768);
     check(heap!=0 && h!=0,"HeapAlloc allocates from process heap");
     if(h) {
         int zero=1; for(uint32_t i=0;i<32768;i++) if(h[i]){zero=0;break;}
