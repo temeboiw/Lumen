@@ -29,6 +29,7 @@ typedef struct {
     uint32_t size, operation;
     uint64_t object_name;
     uint16_t name_length, name_maximum_length;
+    uint32_t _reserved;
     uint32_t desired_access, share_access, disposition, options;
     uint64_t root_directory, handle, buffer, length;
     int64_t byte_offset;
