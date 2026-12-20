@@ -17,6 +17,9 @@ typedef struct {
     int valid, dirty, mft_valid, root_valid, write_transaction, write_transaction_modified; volatile uint32_t write_lock;
 } ntfs_volume_t;
 static ntfs_volume_t volumes[NTFS_MAX_VOLUMES];
+/* First fully validated NTFS volume is the persistent C: backing store. */
+static int ntfs_mount_index = -1;
+int NtfsIsMounted(void) { return ntfs_mount_index >= 0 && ntfs_mount_index < NTFS_MAX_VOLUMES && volumes[ntfs_mount_index].valid && volumes[ntfs_mount_index].root_valid; }
 static uint32_t ntfs_crc32(const uint8_t *p, size_t n) {
     uint32_t c=0xFFFFFFFFu;
     while(n--){c^=*p++;for(int i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}
@@ -71,11 +74,14 @@ static int parse_mft(ntfs_volume_t*v){
     if(!v->mft_valid)return -1;
     if(read_mft_record(v,5,rec))return -1;
     if(le32(rec+20)>=48&&le32(rec+24)<=v->record_size&&(le16(rec+22)&2))v->root_valid=1;
-    if(!v->root_valid||ntfs_load_bitmap(v))return -1;
+    if(!v->root_valid)return -1;
+    v->root_valid=0;
+    if(ntfs_load_bitmap(v))return -1;
     uint64_t first_cluster;if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,0,&first_cluster)!=0)return -1;
     if(ntfs_cluster_allocated(v,first_cluster)!=1)return -1;
     uint64_t root_vcn=(5ULL*v->record_size)/v->cluster_size,root_cluster;
     if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,root_vcn,&root_cluster)!=0||ntfs_cluster_allocated(v,root_cluster)!=1)return -1;
+    v->root_valid=1;
     return 0;
 }
 static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64_t offset,void*buffer,uint64_t length);
@@ -585,19 +591,19 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
 }
 
 int NtfsInsertDirectoryEntryRef(uint64_t directory_reference,uint64_t child_reference){
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
 int NtfsDeleteDirectoryEntryRef(uint64_t directory_reference,uint64_t child_reference){
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));int r=ix_mutate(v,directory_reference,child_reference,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
 
 int NtfsInsertDirectoryEntry(const char*directory,const char*child){
     if(!directory||!child)return -1;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,0);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
 int NtfsDeleteDirectoryEntry(const char*directory,const char*child){
     if(!directory||!child)return -1;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);uint32_t expected;do{expected=0;}while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED));uint64_t d=0,c=0;int r=ntfs_find_path(v,directory,&d)||ntfs_find_path(v,child,&c)?-1:ix_mutate(v,d,c,1);__atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!r)return 0;}return -1;
 }
 
 int NtfsReadDirectory(const char*path,int index,dirent_t*out){
@@ -608,7 +614,7 @@ int NtfsReadDirectory(const char*path,int index,dirent_t*out){
 }
 int NtfsGetFileInfo(const char*path,uint64_t*size,int*is_directory){
     if(!path||!size||!is_directory)return -1;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){uint64_t ref;if(ntfs_find_path(&volumes[i],path,&ref))continue;uint8_t rec[65536];int root=(ref==5);if(root?read_mft_record(&volumes[i],5,rec):read_checked_mft_reference(&volumes[i],ref,rec))return -1;
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid){uint64_t ref;if(ntfs_find_path(&volumes[i],path,&ref))continue;uint8_t rec[65536];int root=(ref==5);if(root?read_mft_record(&volumes[i],5,rec):read_checked_mft_reference(&volumes[i],ref,rec))return -1;
         *is_directory=(le16(rec+22)&2)!=0;*size=0;if(!*is_directory){uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>volumes[i].record_size||first>=used)return -1;for(uint32_t p=first;p+24<=used;){uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;if(type==0x80&&rec[p+9]==0){if(rec[p+8]){if(al<64)return -1;*size=le64(rec+p+48);}else{uint32_t vl=le32(rec+p+16),vo=le16(rec+p+20);if(vo>al||vl>al-vo)return -1;*size=vl;}break;}p+=al;}}
         return 0;
     }return -1;
@@ -801,7 +807,7 @@ static int ntfs_free_cluster(ntfs_volume_t*v,uint64_t cluster){
 }
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;if(!length)return 0;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){
         ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);
         long long result=-1;uint64_t ref=0;
         if(!v->dirty&&!ntfs_find_path(v,path,&ref))
@@ -812,20 +818,26 @@ long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64
 }
 long long NtfsReadFile(const char*path,uint64_t offset,void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;
-    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){
+    for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if((int)i==ntfs_mount_index&&volumes[i].valid&&volumes[i].root_valid){
         uint64_t index;if(!ntfs_find_path(&volumes[i],path,&index))return ntfs_read_record_data(&volumes[i],index,offset,buffer,length);
     }
     return -1;
 }
 
 int NtfsInitializeVolumes(void){
-    memset(volumes,0,sizeof(volumes));int total=0;
-    for(int id=1;id<=16&&total<NTFS_MAX_VOLUMES;id++){
+    memset(volumes,0,sizeof(volumes));ntfs_mount_index=-1;int discovered=0;
+    for(int id=1;id<=16&&discovered<NTFS_MAX_VOLUMES;id++){
         IO_BLOCK_DEVICE_INFO info;if(IoGetBlockDeviceInfo(id,&info))continue;
         if(info.SectorSize!=512&&info.SectorSize!=4096)continue;
-        total+=scan_gpt(id,&info,total);
+        discovered+=scan_gpt(id,&info,discovered);
     }
-    if(!total)DbgPrint("ntfs: no valid GPT NTFS data volume found\n");
-    else DbgPrint("ntfs: %d NTFS volume(s) discovered; MFT bootstrap completed where valid\n",total);
-    return total;
+    int mounted=0;
+    for(int i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid){
+        if(ntfs_mount_index<0)ntfs_mount_index=i;
+        mounted++;
+    }
+    if(ntfs_mount_index>=0){ntfs_volume_t*v=&volumes[ntfs_mount_index];DbgPrint("ntfs: mounted persistent volume as C: (disk %d, LBA %llu, %llu sectors); %d additional validated volume(s) available\n",v->device_id,(unsigned long long)v->first_lba,(unsigned long long)v->total_sectors,mounted-1);}
+    else if(!discovered)DbgPrint("ntfs: no valid GPT NTFS data volume found; C: remains boot RAM overlay only\n");
+    else DbgPrint("ntfs: found %d NTFS partition(s), but none passed MFT/bitmap/root validation; refusing mount\n",discovered);
+    return mounted;
 }
