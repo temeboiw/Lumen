@@ -32,6 +32,7 @@ typedef struct {
     volatile uint8_t *common, *notify, *device;
     uint32_t notify_off_multiplier;
     uint16_t qsize, avail_idx, last_used;
+    volatile uint32_t io_lock;
     void *dma;
     uint64_t dma_phys, sectors;
     int device_id, read_only, active;
@@ -93,6 +94,7 @@ static uint8_t *bounce(VIO *v) { return (uint8_t *)v->dma + 1024; }
 
 static int vio_io(VIO *v, uint64_t lba, uint32_t count, void *buffer, int write) {
     if (!v || !v->active || !buffer || !count || count > 6 || lba >= v->sectors || count > v->sectors-lba || (write && v->read_only)) return -1;
+    while (__atomic_test_and_set(&v->io_lock, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
     uint32_t bytes = count * 512u;
     if (write) memcpy(bounce(v),buffer,bytes);
     VREQ *h=request(v); h->type=write?1u:0u; h->reserved=0; h->sector=lba;
@@ -112,11 +114,12 @@ static int vio_io(VIO *v, uint64_t lba, uint32_t count, void *buffer, int write)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     uint32_t spin=100000000;
     while (u->idx==v->last_used && spin--) __asm__ volatile("pause");
-    if (u->idx==v->last_used) return -1;
+    if (u->idx==v->last_used) { __atomic_clear(&v->io_lock, __ATOMIC_RELEASE); return -1; }
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     v->last_used++;
-    if (*status != 0) return -1;
+    if (*status != 0) { __atomic_clear(&v->io_lock, __ATOMIC_RELEASE); return -1; }
     if (!write) memcpy(buffer,bounce(v),bytes);
+    __atomic_clear(&v->io_lock, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -157,9 +160,14 @@ static int vio_start(const pci_info_t *p) {
     info.SectorCount=v->sectors; info.SectorSize=512;
     if (v->read_only) info.Flags|=IO_BLOCK_READ_ONLY;
     const char name[]="VirtIO Disk"; memcpy(info.Name,name,sizeof(name));
+    w8(v->common,0x14,VIRTIO_STATUS_ACK|VIRTIO_STATUS_DRV|VIRTIO_STATUS_OK|4);
+    if (!(r8(v->common,0x14)&4)) { v->active=0; return -1; }
     v->device_id=IoRegisterBlockDevice(&info,vio_read,v->read_only?0:vio_write,v);
     if (v->device_id<0) { v->active=0; return -1; }
-    w8(v->common,0x14,VIRTIO_STATUS_ACK|VIRTIO_STATUS_DRV|VIRTIO_STATUS_OK|4);
+    uint8_t sector[512];
+    if (IoReadBlocks(v->device_id,1,1,sector)) DbgPrint("viostor: sector read self-test FAILED\n");
+    else if (!memcmp(sector,"EFI PART",8)) DbgPrint("viostor: sector read self-test PASS (GPT header)\n");
+    else DbgPrint("viostor: sector read self-test PASS (non-GPT media)\n");
     DbgPrint("viostor: registered VirtIO disk %llu sectors (%s)\n",(unsigned long long)v->sectors,v->read_only?"read-only":"read/write");
     return 0;
 }
