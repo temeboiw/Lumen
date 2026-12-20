@@ -274,18 +274,29 @@ static int ntfs_cluster_is_metadata(ntfs_volume_t*v,uint64_t cluster){
     return 0;
 }
 static long long ntfs_allocate_cluster(ntfs_volume_t*v){
-    if(!v||v->dirty||!v->bitmap_runs_len)return -1;uint64_t total=v->total_sectors/(v->cluster_size/v->sector_size);
-    for(uint64_t c=16;c<total;c++){if(ntfs_cluster_is_metadata(v,c))continue;int a=ntfs_cluster_allocated(v,c);if(a<0)return -1;if(!a){if(ntfs_bitmap_update(v,c,1))return -1;return (long long)c;}}return -1;
+    if(!v||v->dirty||!v->bitmap_runs_len)return -1;ntfs_volume_lock(v);
+    long long result=-1;uint64_t total=v->total_sectors/(v->cluster_size/v->sector_size);
+    for(uint64_t c=16;c<total;c++){
+        if(ntfs_cluster_is_metadata(v,c))continue;
+        int a=ntfs_cluster_allocated(v,c);if(a<0)break;
+        if(!a){if(!ntfs_bitmap_update(v,c,1))result=(long long)c;break;}
+    }
+    ntfs_volume_unlock(v);return result;
 }
 static int ntfs_free_cluster(ntfs_volume_t*v,uint64_t cluster){
-    if(!v||v->dirty||cluster<16||cluster>=v->total_sectors/(v->cluster_size/v->sector_size)||ntfs_cluster_is_metadata(v,cluster))return -1;
-    return ntfs_bitmap_update(v,cluster,0);
+    if(!v||v->dirty)return -1;ntfs_volume_lock(v);
+    int result=(cluster<16||cluster>=v->total_sectors/(v->cluster_size/v->sector_size)||ntfs_cluster_is_metadata(v,cluster))?-1:ntfs_bitmap_update(v,cluster,0);
+    ntfs_volume_unlock(v);return result;
 }
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;if(!length)return 0;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++)if(volumes[i].valid&&volumes[i].root_valid&&!volumes[i].dirty){
-        uint64_t ref;if(ntfs_find_path(&volumes[i],path,&ref))continue;
-        return ntfs_write_record_data(&volumes[i],ref,offset,(const uint8_t*)buffer,length);
+        ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);
+        long long result=-1;uint64_t ref=0;
+        if(!v->dirty&&!ntfs_find_path(v,path,&ref))
+            result=ntfs_write_record_data(v,ref,offset,(const uint8_t*)buffer,length);
+        ntfs_volume_unlock(v);
+        if(result>=0)return result;
     }return -1;
 }
 long long NtfsReadFile(const char*path,uint64_t offset,void*buffer,uint64_t length){
