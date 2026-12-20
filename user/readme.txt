@@ -7,3 +7,5 @@ LUMEN OS  --  NT-style architecture, prism 0.3
 
 Try:  dir   cd Windows\System32   systeminfo   explorer   hello crash   plasma   help
   ntfstest   run the NTFS/storage regression executable (reports unsupported tests as SKIP)
+
+ntapitest     run the native x64/WOW64 NT I/O API regression executable (ntapitest32 for WOW64)
