@@ -64,7 +64,7 @@ static int parse_mft(ntfs_volume_t*v){
     if(le32(rec+20)>=48&&le32(rec+24)<=v->record_size&&(le16(rec+22)&2))v->root_valid=1;
     return v->root_valid?0:-1;
 }
-static int scan_gpt(int id,const IO_BLOCK_DEVICE_INFO*info){
+static int scan_gpt(int id,const IO_BLOCK_DEVICE_INFO*info,int base){
     uint8_t h[4096],entry[GPT_MAX_ENTRIES*GPT_ENTRY_BYTES];if(info->SectorSize>sizeof h||IoReadBlocks(id,GPT_HEADER_LBA,1,h))return 0;
     if(memcmp(h,"EFI PART",8))return 0;
     uint32_t hs=le32(h+12),stored=le32(h+16);if(hs<92||hs>info->SectorSize)return 0;
@@ -90,7 +90,7 @@ int NtfsInitializeVolumes(void){
     for(int id=1;id<=16&&total<NTFS_MAX_VOLUMES;id++){
         IO_BLOCK_DEVICE_INFO info;if(IoGetBlockDeviceInfo(id,&info))continue;
         if(info.SectorSize!=512&&info.SectorSize!=4096)continue;
-        total+=scan_gpt(id,&info);
+        total+=scan_gpt(id,&info,total);
     }
     if(!total)DbgPrint("ntfs: no valid GPT NTFS data volume found\n");
     else DbgPrint("ntfs: %d NTFS volume(s) validated; file-system read/write mounting is not enabled yet\n",total);
