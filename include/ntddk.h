@@ -42,3 +42,21 @@ void  *memset(void *dst, int c, size_t n);
 int    memcmp(const void *a, const void *b, size_t n);
 size_t strlen(const char *s);
 int    strcmp(const char *a, const char *b);
+
+/* Block-device interface. Controllers register sector-addressable devices;
+ * disk.sys initializes the class layer and filesystem code uses these calls. */
+#define IO_BLOCK_READ_ONLY 0x0001u
+#define IO_BLOCK_REMOVABLE 0x0002u
+typedef int (*IO_BLOCK_TRANSFER)(void *context, uint64_t lba, uint32_t count, void *buffer);
+typedef struct {
+    uint64_t SectorCount;
+    uint32_t SectorSize;
+    uint32_t Flags;
+    char     Name[32];
+} IO_BLOCK_DEVICE_INFO;
+int IoInitializeDiskClass(void);
+int IoRegisterBlockDevice(const IO_BLOCK_DEVICE_INFO *info, IO_BLOCK_TRANSFER read_fn, IO_BLOCK_TRANSFER write_fn, void *context);
+int IoUnregisterBlockDevice(int device_id);
+int IoGetBlockDeviceInfo(int device_id, IO_BLOCK_DEVICE_INFO *info);
+int IoReadBlocks(int device_id, uint64_t lba, uint32_t count, void *buffer);
+int IoWriteBlocks(int device_id, uint64_t lba, uint32_t count, const void *buffer);
