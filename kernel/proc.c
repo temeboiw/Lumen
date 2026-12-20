@@ -446,6 +446,7 @@ int proc_spawn(const char *cmdline, int parent) {
     uint64_t entry;
     int rc;
     uint64_t wow_peb = 0, wow_teb = 0;
+    procs[slot].cr3 = cr3; /* unified loader needs the target address space before process publication */
     if (is_wow64) {
         char win_path[160] = "C:\\Windows\\System32\\";
         size_t wp = strlen(win_path), wn = strlen(base_name(path));
