@@ -49,7 +49,8 @@ void KiMain(BootInfo *bi) {
         ok("Io: DriverEntry(%s) returned %d", m[i].name, st);
     }
     int ntfs_volumes = NtfsInitializeVolumes();
-    ok("Io: %d NTFS volume(s) validated", ntfs_volumes);
+    if (NtfsIsMounted()) ok("Io: persistent NTFS filesystem mounted at C: (%d validated volume(s)); boot files remain a RAM overlay", ntfs_volumes);
+    else kprintf("\x1b[93mIo: NTFS mount failed; C: is running from the boot RAM filesystem only\x1b[0m\n");
     DxgkStartAdapters();
     ok("Dxgkrnl: %d display adapter(s) started", DxgkGetAdapterCount());
     for (int i = 0; i < DxgkGetAdapterCount(); i++) {
