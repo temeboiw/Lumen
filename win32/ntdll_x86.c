@@ -131,9 +131,10 @@ EXPORT NTSTATUS NtQueryDirectoryFile(HANDLE h,HANDLE event,void *apc,void *ctx,I
                                       void *buffer,ULONG length,ULONG info_class,BOOL single,
                                       UNICODE_STRING *filter,BOOL restart) {
     (void)ctx;(void)single;
-    if(event||apc||filter||!ios||!buffer||info_class!=12u)return STATUS_INVALID_PARAMETER;
+    if(event||apc||!ios||!buffer||info_class!=12u)return STATUS_INVALID_PARAMETER;
     NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_QUERY_DIRECTORY;r.handle=h;
     r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;r.information_class=info_class;r.flags=restart?1u:0u;
+    if(filter){r.object_name=filter->Buffer;r.name_length=filter->Length;r.name_maximum_length=filter->MaximumLength;}
     return nt_io_call(&r,ios);
 }
 EXPORT NTSTATUS NtQueryInformationFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *buffer,ULONG length,ULONG info_class) {

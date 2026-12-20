@@ -282,6 +282,25 @@ static uint32_t copy_name(proc_t *p,const NT_IO_REQUEST *r,char name[256]) {
     name[out]=0;
     return ST_SUCCESS;
 }
+static int ntio_wildcard_match(const char *pattern,const char *name) {
+    while(*pattern){
+        if(*pattern=='*'){
+            while(*pattern=='*')pattern++;
+            if(!*pattern)return 1;
+            do{if(ntio_wildcard_match(pattern,name))return 1;}while(*name++);
+            return 0;
+        }
+        if(!*name)return 0;
+        if(*pattern!='?'){
+            char a=*pattern,b=*name;
+            if(a>='A'&&a<='Z')a=(char)(a+32);
+            if(b>='A'&&b<='Z')b=(char)(b+32);
+            if(a!=b)return 0;
+        }
+        pattern++;name++;
+    }
+    return !*name;
+}
 static int ntio_utf8_to_utf16(const char *s,uint16_t out[48]) {
     uint32_t n=0;
     while(*s){
@@ -327,9 +346,17 @@ int64_t NtIoSystemService(uint64_t user_request) {
                  !vmm_user_ok(current->cr3,r.buffer,r.length,1)) status=ST_INVALID_PARAMETER;
         else {
             if (r.flags&1u) o->directory_cursor=0;
-            dirent_t de;
-            if (vfs_readdir(o->path,(int)o->directory_cursor,&de)) status=0x80000006u;
-            else {
+            char filter[256]={0};
+            if (r.name_length) status=copy_name(current,&r,filter);
+            else status=ST_SUCCESS;
+            dirent_t de;int found=0;
+            while(status==ST_SUCCESS){
+                if(vfs_readdir(o->path,(int)o->directory_cursor,&de)){status=0x80000006u;break;}
+                o->directory_cursor++;
+                if(!r.name_length||ntio_wildcard_match(filter,de.name)){found=1;break;}
+            }
+            if(found) {
+                o->directory_cursor--;
                 uint16_t name16[48];int chars=ntio_utf8_to_utf16(de.name,name16);
                 uint32_t need=chars<0?0u:12u+(uint32_t)chars*2u;
                 if (chars<0) status=ST_NAME_INVALID;
