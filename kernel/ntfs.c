@@ -331,7 +331,7 @@ static int ix_remove_leaf_key(ntfs_volume_t*v,uint64_t dir,uint32_t bs,uint32_t 
     if(read_mft_record(v,dir&0x0000FFFFFFFFFFFFULL,ntfs_ix_rec))return -1;
     uint64_t got=0;long long n=ntfs_read_attr_stream(v,ntfs_ix_rec,le32(ntfs_ix_rec+24),0xA0,"$I30",(uint64_t)slot*bs,ntfs_ix_block,bs,&got);
     if(n!=(long long)bs||got<bs||memcmp(ntfs_ix_block,"INDX",4)||ix_fix_block(v,ntfs_ix_block,bs))return -1;
-    uint32_t eo=le32(ntfs_ix_block+24),il=le32(ntfs_ix_block+28),q=24+eo,end=24+il,used=0;int removed=0;if(le32(ntfs_ix_block+36)!=0)return -1;
+    uint32_t eo=le32(ntfs_ix_block+24),il=le32(ntfs_ix_block+28),q=24+eo,end=24+il,used=0;int removed=0;if(le32(ntfs_ix_block+36)!=0||eo<16||il<eo||24+il>bs)return -1;
     while(q+16<=end){uint16_t el=le16(ntfs_ix_block+q+8),kl=le16(ntfs_ix_block+q+10),fl=le16(ntfs_ix_block+q+12);if(el<16||q+el>end||kl>el-16||(fl&1u))return -1;if(fl&2u)break;
         if(!removed&&le64(ntfs_ix_block+q)==le64(ntfs_ix_entries[key_index].bytes)&&kl==ntfs_ix_entries[key_index].keylen&&!memcmp(ntfs_ix_block+q+16,ntfs_ix_entries[key_index].bytes+16,kl)){removed=1;q+=el;continue;}
         if(used+el>bs-80)return -1;memcpy(ntfs_ix_builddata+used,ntfs_ix_block+q,el);used+=el;q+=el;
@@ -393,7 +393,6 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     /* Copy-on-write: old blocks stay allocated until the root switch succeeds. */
     uint32_t node_count=0,at=0;
     while(at<ntfs_ix_count){uint32_t bytes=0,start=at;while(at<ntfs_ix_count&&bytes+ntfs_ix_entries[at].len<=bs-80){bytes+=ntfs_ix_entries[at].len;at++;}if(at-start<2||node_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_leaf_first[node_count]=(uint16_t)start;ntfs_ix_leaf_count[node_count]=(uint16_t)(at-start);node_count++;}
-    if(node_count>1&&ntfs_ix_leaf_count[node_count-1]==1){if(ntfs_ix_leaf_count[node_count-2]<=2)return -1;ntfs_ix_leaf_count[node_count-2]--;ntfs_ix_leaf_first[node_count-1]--;ntfs_ix_leaf_count[node_count-1]=2;}
     uint32_t leafpos=0;for(uint32_t i=0;i<node_count;i++){if(ntfs_ix_leaf_first[i]!=leafpos)return -1;if(ix_write_leaf(v,dir,bs,as,bms,ntfs_ix_leaf_first[i],ntfs_ix_leaf_count[i],&ntfs_ix_nodes_a[i]))return -1;leafpos+=ntfs_ix_leaf_count[i];}if(leafpos!=ntfs_ix_count)return -1;
     ntfs_ix_node_t*cur=ntfs_ix_nodes_a,*next=ntfs_ix_nodes_b;
     while(node_count>1){
