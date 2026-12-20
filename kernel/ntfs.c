@@ -280,9 +280,10 @@ static int ix_load(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t*root_attr,u
         }ap+=al;
     }
     if(!*root_attr)return -1;
+    int has_children=(le32(rec+*root_value+28)&1u)!=0;
     long long an=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",0,0,0,alloc_size);
     long long bn=ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,0,0,bitmap_size);
-    if(an<0&&bn<0)return 0;
+    if(an<0&&bn<0)return has_children?-1:0;
     if(an<0||bn<0||!*alloc_size||!*bitmap_size||*bitmap_size>sizeof(ntfs_ix_bitmap)||*alloc_size%*block_size||*block_size<v->cluster_size||*block_size%v->cluster_size)return -1;
     if(ntfs_read_attr_stream(v,rec,used,0xB0,"$I30",0,ntfs_ix_bitmap,*bitmap_size,bitmap_size)!=(long long)*bitmap_size)return -1;
     memcpy(ntfs_ix_new_bitmap,ntfs_ix_bitmap,(size_t)*bitmap_size);
@@ -291,7 +292,7 @@ static int ix_load(ntfs_volume_t*v,uint64_t dir,uint8_t*rec,uint32_t*root_attr,u
         uint64_t got=0;long long n=ntfs_read_attr_stream(v,rec,used,0xA0,"$I30",i**block_size,ntfs_ix_block,*block_size,&got);
         if(n!=(long long)*block_size||got<*block_size||memcmp(ntfs_ix_block,"INDX",4)||ix_fix_block(v,ntfs_ix_block,*block_size))return -1;
         uint32_t eo=le32(ntfs_ix_block+24),il=le32(ntfs_ix_block+28);if(eo<16||il<eo||24+il>*block_size)return -1;
-        if(ix_collect_node(ntfs_ix_block,24+eo,24+il))return -1;
+        if(has_children&&ix_collect_node(ntfs_ix_block,24+eo,24+il))return -1;
         if(ntfs_ix_old_count<NTFS_IX_MAX_BLOCKS)ntfs_ix_old_slots[ntfs_ix_old_count++]=(uint16_t)i;else return -1;
     }
     (void)dir;return 0;
@@ -391,11 +392,13 @@ static int ix_mutate(ntfs_volume_t*v,uint64_t dir,uint64_t child,int remove){
     uint32_t leafpos=0;for(uint32_t i=0;i<node_count;i++){if(ntfs_ix_leaf_first[i]!=leafpos)return -1;if(ix_write_leaf(v,dir,bs,as,bms,ntfs_ix_leaf_first[i],ntfs_ix_leaf_count[i],&ntfs_ix_nodes_a[i]))return -1;leafpos+=ntfs_ix_leaf_count[i];}
     ntfs_ix_node_t*cur=ntfs_ix_nodes_a,*next=ntfs_ix_nodes_b;
     while(node_count>1){
+        uint32_t try_root=ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0);
+        if(try_root&&try_root+24<=root_cap)break;
         uint32_t nn=0,pos=0;
         while(pos<node_count){uint32_t cnt=ix_group_size(node_count,pos);if(cnt<2||nn>=NTFS_IX_MAX_BLOCKS||ix_write_parent(v,dir,bs,as,bms,cur+pos,cnt,&next[nn]))return -1;nn++;pos+=cnt;}
         ntfs_ix_node_t*tmp=cur;cur=next;next=tmp;node_count=nn;
     }
-    uint32_t rb=ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0);if(node_count>1&&!rb)return -1;
+    uint32_t rb=node_count>1?ix_make_internal_entries(cur,node_count,ntfs_ix_rootentries,root_cap>24?root_cap-24:0):0;if(node_count>1&&!rb)return -1;
     /* Reserve new blocks in $I30:$BITMAP before publishing their references. */
     if(ntfs_write_attr_stream(v,dir,0xB0,"$I30",0,ntfs_ix_new_bitmap,bms)!=(long long)bms)return -1;
     if(read_checked_mft_reference(v,dir,rec))return -1;
