@@ -6,3 +6,4 @@ LUMEN OS  --  NT-style architecture, prism 0.3
   C:\Windows\System32\drivers\i8042prt.sys   PS/2 keyboard + mouse driver
 
 Try:  dir   cd Windows\System32   systeminfo   explorer   hello crash   plasma   help
+  ntfstest   run the NTFS/storage regression executable (reports unsupported tests as SKIP)
