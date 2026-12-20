@@ -387,7 +387,9 @@ int64_t NtIoSystemService(uint64_t user_request) {
         else if (r.information_class==13u&&r.length>=1u&&r.buffer&&
                  vmm_user_ok(current->cr3,r.buffer,1,0)) {
             uint8_t remove=*(const uint8_t *)(uintptr_t)r.buffer;
+            uint64_t disk_size=0;int disk_directory=0;
             if (!(o->granted_access&F_DELETE)) status=ST_ACCESS_DENIED;
+            else if (!NtfsGetFileInfo(o->path,&disk_size,&disk_directory)) status=ST_NOT_SUPPORTED;
             else { o->delete_pending=remove?1u:0u; status=ST_SUCCESS; }
         } else status=ST_NOT_SUPPORTED;
     } else if (r.operation==NT_IO_FLUSH) {
