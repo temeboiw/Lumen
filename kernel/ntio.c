@@ -376,7 +376,7 @@ int64_t NtIoSystemService(uint64_t user_request) {
         nt_file_object_t *o=lookup(current,r.handle);
         dirent_t de;
         if (!o) status=ST_INVALID_HANDLE;
-        else if (!r.buffer||!vmm_user_ok(current->cr3,r.buffer,r.length,1)||vfs_stat(o->path,&de)) status=ST_INVALID_PARAMETER;
+        else if (!r.buffer||r.length>65536u||!vmm_user_ok(current->cr3,r.buffer,r.length,1)||vfs_stat(o->path,&de)) status=ST_INVALID_PARAMETER;
         else if (r.information_class==4u&&r.length>=40u) {
             uint8_t *dst=(uint8_t *)(uintptr_t)r.buffer; memset(dst,0,40);
             uint32_t attrs=de.type==2u?0x10u:0x80u; memcpy(dst+32,&attrs,4);
