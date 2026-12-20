@@ -67,22 +67,25 @@ static int read_mft_bootstrap_record(ntfs_volume_t*v,uint8_t*out){uint32_t done=
 static int ntfs_cluster_allocated(ntfs_volume_t*v,uint64_t cluster);
 static int ntfs_load_bitmap(ntfs_volume_t*v);
 static int parse_mft(ntfs_volume_t*v){
-    uint8_t rec[65536];if(v->record_size>sizeof rec||read_mft_bootstrap_record(v,rec))return -1;
-    uint32_t first=le32(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
-    uint32_t p=first;while(p+8<=used){uint32_t type=le32(rec+p);if(type==0xFFFFFFFFu)break;uint32_t len=le32(rec+p+4);if(len<24||p+len>used)return -1;
-        if(type==0x80&&rec[p+8]){uint16_t ro=le16(rec+p+32);if(ro>=len||len-ro>256)return -1;uint32_t rl=0;while(rl<len-ro&&rl<256&&rec[p+ro+rl])rl++;if(rl>=len-ro||rl>=256)return -1;rl++;memcpy(v->mft_runs,rec+p+ro,rl);v->mft_runs_len=(uint16_t)rl;v->mft_valid=1;break;}p+=len;}
-    if(!v->mft_valid)return -1;
-    if(read_mft_record(v,5,rec))return -1;
+    uint8_t rec[65536];
+    if(v->record_size>sizeof rec||read_mft_bootstrap_record(v,rec)){DbgPrint("ntfs: MFT bootstrap record read/fixup failed (LCN=%llu record=%u cluster=%u)\\n",(unsigned long long)v->mft_lcn,v->record_size,v->cluster_size);return -1;}
+    uint32_t first=le32(rec+20),used=le32(rec+24);
+    if(first<48||used>v->record_size||first>=used){DbgPrint("ntfs: MFT record 0 attribute bounds invalid (first=%u used=%u)\\n",first,used);return -1;}
+    uint32_t p=first;while(p+8<=used){uint32_t type=le32(rec+p);if(type==0xFFFFFFFFu)break;uint32_t len=le32(rec+p+4);if(len<24||p+len>used){DbgPrint("ntfs: MFT record 0 attribute malformed at %u (type=%08x len=%u used=%u)\\n",p,type,len,used);return -1;}
+        if(type==0x80&&rec[p+8]){uint16_t ro=le16(rec+p+32);if(ro>=len||len-ro>256){DbgPrint("ntfs: MFT runlist offset invalid (offset=%u attr=%u)\\n",ro,len);return -1;}uint32_t rl=0;while(rl<len-ro&&rl<256&&rec[p+ro+rl])rl++;if(rl>=len-ro||rl>=256){DbgPrint("ntfs: MFT runlist unterminated/too large\\n");return -1;}rl++;memcpy(v->mft_runs,rec+p+ro,rl);v->mft_runs_len=(uint16_t)rl;v->mft_valid=1;break;}p+=len;}
+    if(!v->mft_valid){DbgPrint("ntfs: MFT record 0 has no nonresident unnamed $DATA runlist\\n");return -1;}
+    if(read_mft_record(v,5,rec)){DbgPrint("ntfs: failed to read/fixup MFT root record 5\\n");return -1;}
     if(le32(rec+20)>=48&&le32(rec+24)<=v->record_size&&(le16(rec+22)&2))v->root_valid=1;
-    if(!v->root_valid)return -1;
+    if(!v->root_valid){DbgPrint("ntfs: MFT record 5 is not a valid directory (flags=%04x first=%u used=%u)\\n",le16(rec+22),le32(rec+20),le32(rec+24));return -1;}
     v->root_valid=0;
-    if(ntfs_load_bitmap(v))return -1;
-    uint64_t first_cluster;if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,0,&first_cluster)!=0)return -1;
-    if(ntfs_cluster_allocated(v,first_cluster)!=1)return -1;
+    if(ntfs_load_bitmap(v)){DbgPrint("ntfs: failed to load $Bitmap (MFT record 6)\\n");return -1;}
+    uint64_t first_cluster;
+    if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,0,&first_cluster)!=0){DbgPrint("ntfs: MFT VCN 0 is not mapped\\n");return -1;}
+    if(ntfs_cluster_allocated(v,first_cluster)!=1){DbgPrint("ntfs: MFT first cluster %llu is not marked allocated in $Bitmap\\n",(unsigned long long)first_cluster);return -1;}
     uint64_t root_vcn=(5ULL*v->record_size)/v->cluster_size,root_cluster;
-    if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,root_vcn,&root_cluster)!=0||ntfs_cluster_allocated(v,root_cluster)!=1)return -1;
-    v->root_valid=1;
-    return 0;
+    if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,root_vcn,&root_cluster)!=0){DbgPrint("ntfs: MFT VCN %llu for root record is not mapped\\n",(unsigned long long)root_vcn);return -1;}
+    if(ntfs_cluster_allocated(v,root_cluster)!=1){DbgPrint("ntfs: root MFT cluster %llu is not marked allocated in $Bitmap\\n",(unsigned long long)root_cluster);return -1;}
+    v->root_valid=1;return 0;
 }
 static long long ntfs_read_record_data(ntfs_volume_t*v,uint64_t reference,uint64_t offset,void*buffer,uint64_t length);
 static int ntfs_cluster_allocated(ntfs_volume_t*v,uint64_t cluster){
