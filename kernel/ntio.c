@@ -56,9 +56,9 @@ static int prefix_ci(const char *s,const char *p) {
 }
 static int normalize(const char *in,char out[96]) {
     char parts[16][48]; unsigned count=0; const char *p=in;
-    if (prefix_ci(p,"\\\\??\\\\")) p+=4;
-    else if (prefix_ci(p,"\\\\DosDevices\\\\")) p+=12;
-    else if (prefix_ci(p,"\\\\\\\\?\\\\")) p+=4;
+    if (prefix_ci(p,"\\??\\")) p+=4;
+    else if (prefix_ci(p,"\\DosDevices\\")) p+=12;
+    else if (prefix_ci(p,"\\\\?\\")) p+=4;
     if (((p[0]>='A'&&p[0]<='Z')||(p[0]>='a'&&p[0]<='z'))&&p[1]==':') p+=2;
     while (*p) {
         while (is_sep(*p)) p++;
@@ -124,8 +124,9 @@ static int share_ok(proc_t *p,const char *path,uint32_t access,uint32_t share) {
     uint32_t rd=(access&(F_READ_DATA|G_READ|G_ALL))!=0;
     uint32_t wr=(access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
     uint32_t del=(access&F_DELETE)!=0;
-    for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
-        nt_file_handle_t *o=&p->nt_handles[i];
+    (void)p;
+    for (uint32_t pi=0;pi<MAX_PROC;pi++) for (uint32_t i=0;i<MAX_NT_HANDLES;i++) {
+        nt_file_handle_t *o=&procs[pi].nt_handles[i];
         if (!o->used||kstricmp(o->path,path)) continue;
         uint32_t oldrd=(o->granted_access&(F_READ_DATA|G_READ|G_ALL))!=0;
         uint32_t oldwr=(o->granted_access&(F_WRITE_DATA|F_APPEND_DATA|G_WRITE|G_ALL))!=0;
@@ -225,6 +226,7 @@ int64_t NtIoSystemService(uint64_t user_request) {
         return (int64_t)(int32_t)ST_INVALID_PARAMETER;
     NT_IO_REQUEST r; memcpy(&r,(const void *)(uintptr_t)user_request,sizeof r);
     uint32_t status=ST_INVALID_PARAMETER;
+    r.information=0;
     if (r.size!=sizeof r) return (int64_t)(int32_t)status;
     if (r.operation==NT_IO_CREATE_FILE||r.operation==NT_IO_OPEN_FILE) {
         char name[256],path[96]; status=copy_name(current,&r,name);
