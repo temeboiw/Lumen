@@ -191,6 +191,7 @@ int NtfsInsertDirectoryEntry(const char *directory, const char *child);
 int NtfsDeleteDirectoryEntry(const char *directory, const char *child);
 int NtfsInsertDirectoryEntryRef(uint64_t directory_reference, uint64_t child_reference);
 int NtfsDeleteDirectoryEntryRef(uint64_t directory_reference, uint64_t child_reference);
+int NtfsRunIndexSelfTest(void);
 int  vfs_open(proc_t *p, const char *path, int flags);
 long long vfs_read(proc_t *p, int fd, void *buf, uint64_t n);
 long long vfs_write(proc_t *p, int fd, const void *buf, uint64_t n);
