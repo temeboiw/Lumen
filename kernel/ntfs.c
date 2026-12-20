@@ -14,7 +14,7 @@ typedef struct {
     uint8_t mft_runs[256]; uint16_t mft_runs_len;
     uint8_t bitmap_runs[256]; uint16_t bitmap_runs_len; uint64_t bitmap_size, bitmap_reference;
     uint16_t volume_flags;
-    int valid, dirty, mft_valid, root_valid;
+    int valid, dirty, mft_valid, root_valid; volatile uint32_t write_lock;
 } ntfs_volume_t;
 static ntfs_volume_t volumes[NTFS_MAX_VOLUMES];
 static uint32_t ntfs_crc32(const uint8_t *p, size_t n) {
@@ -256,6 +256,30 @@ static long long ntfs_write_record_data(ntfs_volume_t*v,uint64_t reference,uint6
             return (long long)done;
         }p+=al;
     }return -1;
+}
+
+static void ntfs_volume_lock(ntfs_volume_t*v){uint32_t expected;do{expected=0;if(!__atomic_compare_exchange_n(&v->write_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){} }while(expected);}
+static void ntfs_volume_unlock(ntfs_volume_t*v){__atomic_store_n(&v->write_lock,0,__ATOMIC_RELEASE);}
+static int ntfs_bitmap_update(ntfs_volume_t*v,uint64_t cluster,int allocated){
+    if(!v||v->dirty||cluster>=v->total_sectors/(v->cluster_size/v->sector_size))return -1;
+    uint64_t byte=cluster>>3;uint8_t value=0;if(ntfs_read_record_data(v,v->bitmap_reference,byte,&value,1)!=1)return -1;
+    uint8_t mask=(uint8_t)(1u<<(cluster&7));int was=(value&mask)!=0;if(was==allocated)return allocated?0:-1;
+    if(allocated)value|=mask;else value&=(uint8_t)~mask;
+    return ntfs_write_record_data(v,v->bitmap_reference,byte,&value,1)==1?0:-1;
+}
+static int ntfs_cluster_is_metadata(ntfs_volume_t*v,uint64_t cluster){
+    uint64_t mft=0,mirror=0;if(run_vcn_lcn_ex(v->mft_runs,v->mft_runs_len,0,&mft)==0&&cluster==mft)return 1;
+    if(cluster==v->mftmirr_lcn)return 1;
+    for(uint64_t vc=0;vc<2;vc++){uint64_t l=0;if(run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,vc,&l)==0&&cluster==l)return 1;}
+    return 0;
+}
+static long long ntfs_allocate_cluster(ntfs_volume_t*v){
+    if(!v||v->dirty||!v->bitmap_runs_len)return -1;uint64_t total=v->total_sectors/(v->cluster_size/v->sector_size);
+    for(uint64_t c=16;c<total;c++){if(ntfs_cluster_is_metadata(v,c))continue;int a=ntfs_cluster_allocated(v,c);if(a<0)return -1;if(!a){if(ntfs_bitmap_update(v,c,1))return -1;return (long long)c;}}return -1;
+}
+static int ntfs_free_cluster(ntfs_volume_t*v,uint64_t cluster){
+    if(!v||v->dirty||cluster<16||cluster>=v->total_sectors/(v->cluster_size/v->sector_size)||ntfs_cluster_is_metadata(v,cluster))return -1;
+    return ntfs_bitmap_update(v,cluster,0);
 }
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;if(!length)return 0;
