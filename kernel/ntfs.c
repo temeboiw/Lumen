@@ -140,7 +140,10 @@ static int ntfs_load_bitmap(ntfs_volume_t*v){
             uint64_t first_lcn=0;
             int first_map=run_vcn_lcn_ex(v->bitmap_runs,v->bitmap_runs_len,0,&first_lcn);
             if(first_map!=0||first_lcn>=clusters){
-                DbgPrint("ntfs: $Bitmap first VCN is unmapped/invalid (lcn=%llu status=%d)\\n",(unsigned long long)first_lcn,first_map);
+                uint16_t lo=le16(rec+p+16),hi=(uint16_t)le16(rec+p+24);
+                DbgPrint("ntfs: $Bitmap runlist debug: attr=%u mapoff=%u lowest=%u highest=%u bytes=%u\\n",al,ro,lo,hi,v->bitmap_runs_len);
+                for(uint16_t z=0;z<v->bitmap_runs_len&&z<32;z++)DbgPrint("%02x ",v->bitmap_runs[z]);
+                DbgPrint("\\n");
                 return -1;
             }
             return 0;
