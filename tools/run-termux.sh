@@ -3,7 +3,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 QEMU=${QEMU:-qemu-system-x86_64}
-ISO=${LUMEN_ISO:-$ROOT/lumen.iso}
+DISK=${LUMEN_DISK:-$ROOT/lumendisk.img}
 OVMF=${OVMF:-}
 
 if [ -z "$OVMF" ]; then
@@ -13,7 +13,7 @@ if [ -z "$OVMF" ]; then
 fi
 
 command -v "$QEMU" >/dev/null 2>&1 || { echo "run: $QEMU not found" >&2; exit 1; }
-[ -f "$ISO" ] || { echo "run: ISO not found: $ISO" >&2; exit 1; }
+[ -f "$DISK" ] || { echo "run: disk image not found: $DISK (run sh build.sh first)" >&2; exit 1; }
 [ -n "$OVMF" ] && [ -f "$OVMF" ] || { echo "run: set OVMF=/path/to/OVMF_CODE.fd" >&2; exit 1; }
 
 echo "Lumen serial console: type commands here (COM1 / stdio)"
@@ -24,4 +24,4 @@ exec "$QEMU" \
   -device virtio-vga -vga none \
   -display vnc=127.0.0.1:1 \
   -serial stdio -monitor none \
-  -drive "file=$ISO,media=cdrom,format=raw" -boot order=d
+  -drive "file=$DISK,if=virtio,format=raw" -boot order=c
