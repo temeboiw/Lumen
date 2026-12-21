@@ -48,16 +48,16 @@ static int ntfs_geometry(EFI_BLOCK_IO *io, uint64_t first, uint64_t last, NTFS_R
 
 /* Finds a GPT Microsoft Basic Data partition with a valid NTFS boot sector.
  * Whole-disk Block I/O handles only: logical partition handles are skipped. */
-EFI_STATUS NtfsRoLocate(NTFS_RO_VOLUME *out) {
+EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out) {
     EFI_HANDLE *handles = 0; UINTN count = 0;
-    EFI_STATUS st = BS->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &g_block_io, 0, &count, &handles);
+    EFI_STATUS st = bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &g_block_io, 0, &count, &handles);
     if (st != EFI_SUCCESS || !handles || !count) return st;
     uint8_t sector[NTFS_MAX_SECTOR];
     uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
     int found = 0;
     for (UINTN h=0; h<count && !found; h++) {
         EFI_BLOCK_IO *io = 0;
-        if (BS->HandleProtocol(handles[h], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || io->Media->LogicalPartition || !io->Media->MediaPresent) continue;
+        if (bs->HandleProtocol(handles[h], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || io->Media->LogicalPartition || !io->Media->MediaPresent) continue;
         uint32_t bps = io->Media->BlockSize;
         if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) continue;
         if (!bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) continue;
@@ -78,7 +78,16 @@ EFI_STATUS NtfsRoLocate(NTFS_RO_VOLUME *out) {
             }
         }
     }
-    void (*free_pool)(void *) = (void (*)(void *))BS->FreePool;
+    void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
     if (free_pool) free_pool(handles);
     return found ? EFI_SUCCESS : EFI_ERR(14);
 }
+
+static int ntfs_read_cluster(NTFS_RO_VOLUME*v,uint64_t lcn,uint32_t off,uint32_t len,uint8_t*out){uint64_t clusters=v->total_sectors/v->sectors_per_cluster;if(lcn>=clusters||off>v->cluster_size||len>v->cluster_size-off)return -1;uint8_t sec[4096];uint32_t done=0;while(done<len){uint64_t pos=(uint64_t)off+done;uint32_t in=pos%v->bytes_per_sector,take=v->bytes_per_sector-in;if(take>len-done)take=len-done;uint64_t lba=v->first_lba+lcn*v->sectors_per_cluster+pos/v->bytes_per_sector;if(disk_read(v->block_io,lba,1,sec))return -1;for(uint32_t i=0;i<take;i++)out[done+i]=sec[in+i];done+=take;}return 0;}
+static int ntfs_fixup(NTFS_RO_VOLUME*v,uint8_t*r){uint32_t ns=v->file_record_size/v->bytes_per_sector;uint16_t u=rd16(r+4),c=rd16(r+6);if(!ns||ns>128||c!=ns+1||u<8||(uint32_t)u+c*2>v->file_record_size||rd32(r)!=0x454c4946u)return -1;uint16_t seq=rd16(r+u);for(uint32_t i=0;i<ns;i++){uint8_t*t=r+(i+1)*v->bytes_per_sector-2;if(rd16(t)!=seq)return -1;t[0]=r[u+2+i*2];t[1]=r[u+3+i*2];}uint32_t first=rd16(r+20),used=rd32(r+24),alloc=rd32(r+28);return first>=48&&first<used&&used<=alloc&&alloc<=v->file_record_size?0:-1;}
+static int ntfs_map_run(const uint8_t*r,uint16_t n,uint64_t wanted,uint64_t*out){uint32_t p=0;uint64_t vcn=0;int64_t lcn=0;while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return -1;uint64_t count=0,raw=0;for(uint32_t i=0;i<a;i++)count|=(uint64_t)r[p+i]<<(i*8);p+=a;if(!count)return -1;if(b){for(uint32_t i=0;i<b;i++)raw|=(uint64_t)r[p+i]<<(i*8);if(b<8&&(r[p+b-1]&0x80))raw|=(~0ULL)<<(b*8);lcn+=(int64_t)raw;}p+=b;if(wanted>=vcn&&wanted-vcn<count){if(!b)return 1;if(lcn<0)return -1;*out=(uint64_t)lcn+wanted-vcn;return 0;}vcn+=count;}return -1;}
+static int ntfs_read_runs(NTFS_RO_VOLUME*v,const uint8_t*r,uint16_t rn,uint64_t size,uint64_t off,uint8_t*out,uint64_t len){if(off>=size)return 0;if(len>size-off)len=size-off;uint64_t done=0;while(done<len){uint64_t pos=off+done,lcn=0;uint32_t co=pos%v->cluster_size,take=v->cluster_size-co;if(take>len-done)take=(uint32_t)(len-done);int m=ntfs_map_run(r,rn,pos/v->cluster_size,&lcn);if(m==1){for(uint32_t i=0;i<take;i++)out[done+i]=0;}else if(m||ntfs_read_cluster(v,lcn,co,take,out+done))return -1;done+=take;}return (int)done;}
+static int ntfs_parse_mft(NTFS_RO_VOLUME*v){static uint8_t rec[65536];uint32_t done=0;while(done<v->file_record_size){uint32_t n=v->cluster_size;if(n>v->file_record_size-done)n=v->file_record_size-done;if(ntfs_read_cluster(v,v->mft_lcn+done/v->cluster_size,done%v->cluster_size,n,rec+done))return -1;done+=n;}if(ntfs_fixup(v,rec))return -1;uint32_t p=rd16(rec+20),used=rd32(rec+24);while(p+24<=used){uint32_t type=rd32(rec+p),len=rd32(rec+p+4);if(type==0xFFFFFFFFu)break;if(len<24||p+len>used)return -1;if(type==0x80&&rec[p+8]&&rec[p+9]==0){uint16_t ro=rd16(rec+p+32);if(ro<64||ro>=len||len-ro>sizeof v->mft_runs)return -1;uint32_t q=ro;while(q<len&&rec[p+q]){uint8_t h=rec[p+q++],a=h&15,b=h>>4;if(!a||a>8||b>8||q+a+b>len)return -1;q+=a+b;}if(q>=len||q-ro+1>sizeof v->mft_runs)return -1;v->mft_runs_size=(uint16_t)(q-ro+1);for(uint32_t i=0;i<v->mft_runs_size;i++)v->mft_runs[i]=rec[p+ro+i];v->mft_data_size=rd64(rec+p+48);return 0;}p+=len;}return -1;}
+EFI_STATUS NtfsRoInitializeMft(NTFS_RO_VOLUME*v){return v&&v->block_io&&!ntfs_parse_mft(v)?EFI_SUCCESS:EFI_ERR(14);}
+EFI_STATUS NtfsRoReadMftRecord(NTFS_RO_VOLUME*v,uint64_t index,void*out){if(!v||!out||!v->mft_runs_size||index>UINT64_MAX/v->file_record_size)return EFI_ERR(14);uint64_t pos=index*(uint64_t)v->file_record_size;uint32_t done=0;while(done<v->file_record_size){uint64_t lcn=0;uint32_t co=pos%v->cluster_size,n=v->cluster_size-co;if(n>v->file_record_size-done)n=v->file_record_size-done;int m=ntfs_map_run(v->mft_runs,v->mft_runs_size,pos/v->cluster_size,&lcn);if(m||ntfs_read_cluster(v,lcn,co,n,(uint8_t*)out+done))return EFI_ERR(14);done+=n;pos+=n;}if(ntfs_fixup(v,out)||!(rd16((uint8_t*)out+22)&1u))return EFI_ERR(14);return EFI_SUCCESS;}
+EFI_STATUS NtfsRoReadDataAttribute(NTFS_RO_VOLUME*v,const void*record,uint64_t offset,void*buffer,uint64_t length,uint64_t*read_bytes){const uint8_t*r=record;if(!v||!r||(!buffer&&length)||!read_bytes)return EFI_ERR(2);*read_bytes=0;uint32_t used=rd32(r+24),p=rd16(r+20);if(used>v->file_record_size||p<48||p>=used)return EFI_ERR(14);while(p+24<=used){uint32_t type=rd32(r+p),len=rd32(r+p+4);if(type==0xFFFFFFFFu)break;if(len<24||p+len>used)return EFI_ERR(14);if(type==0x80&&r[p+9]==0){if(!r[p+8]){uint32_t sz=rd32(r+p+16);uint16_t vo=rd16(r+p+20);if(vo>len||sz>len-vo)return EFI_ERR(14);if(offset>=sz)return EFI_SUCCESS;if(length>sz-offset)length=sz-offset;for(uint64_t i=0;i<length;i++)((uint8_t*)buffer)[i]=r[p+vo+offset+i];*read_bytes=length;return EFI_SUCCESS;}if(len<64)return EFI_ERR(14);uint64_t sz=rd64(r+p+48);uint16_t ro=rd16(r+p+32);if(ro<64||ro>=len)return EFI_ERR(14);uint32_t q=ro;while(q<len&&r[p+q]){uint8_t h=r[p+q++],a=h&15,b=h>>4;if(!a||a>8||b>8||q+a+b>len)return EFI_ERR(14);q+=a+b;}if(q>=len||q-ro+1>2048)return EFI_ERR(14);uint8_t runs[2048];uint32_t rn=q-ro+1;for(uint32_t i=0;i<rn;i++)runs[i]=r[p+ro+i];int n=ntfs_read_runs(v,runs,(uint16_t)rn,sz,offset,buffer,length);if(n<0)return EFI_ERR(14);*read_bytes=(uint64_t)n;return EFI_SUCCESS;}p+=len;}return EFI_ERR(14);}
