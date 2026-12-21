@@ -283,3 +283,8 @@ When changing Lumen:
 ## License and reuse
 
 No explicit license file is currently present in this repository. The repository being publicly viewable on GitHub does **not** automatically grant permission to copy, modify, redistribute, or use its code. Unless the owner adds a license, all rights remain with the copyright holder. Contact the repository owner for permission before reusing the source.
+
+
+### Phase 5.3 — durable block flush ordering
+
+The block-device class exposes `IoFlushBlocks`. VirtIO block negotiates and submits the standard FLUSH request when the device advertises `VIRTIO_BLK_F_FLUSH`; AHCI issues ATA FLUSH CACHE/FLUSH CACHE EXT; NVMe submits the namespace Flush command. NTFS now flushes the dirty-volume marker before starting a metadata mutation, flushes all preceding metadata writes before clearing the marker, and flushes the clean marker itself. A failed flush leaves the volume dirty and prevents a successful mutation completion. This provides durable write ordering and fail-closed dirty-volume detection; it is not a substitute for replaying an NTFS `$LogFile` after an interrupted metadata transaction.

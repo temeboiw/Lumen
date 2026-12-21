@@ -922,7 +922,7 @@ static int ntfs_write_sector(ntfs_volume_t*v,uint64_t lba,const uint8_t*data){
 static int ntfs_set_volume_dirty(ntfs_volume_t*v,int dirty){
     uint8_t b[4096];if(v->sector_size>sizeof b||IoReadBlocks(v->device_id,v->first_lba,1,b))return -1;
     uint16_t flags=le16(b+0xAA);if(dirty)flags|=1u;else flags&=(uint16_t)~1u;b[0xAA]=(uint8_t)flags;b[0xAB]=(uint8_t)(flags>>8);
-    if(IoWriteBlocks(v->device_id,v->first_lba,1,b))return -1;v->volume_flags=flags;v->dirty=dirty;return 0;
+    if(dirty){if(IoWriteBlocks(v->device_id,v->first_lba,1,b)||IoFlushBlocks(v->device_id))return -1;}else{if(IoFlushBlocks(v->device_id)||IoWriteBlocks(v->device_id,v->first_lba,1,b)||IoFlushBlocks(v->device_id))return -1;}v->volume_flags=flags;v->dirty=dirty;return 0;
 }
 
 static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fixed);
