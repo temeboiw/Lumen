@@ -19,7 +19,7 @@ void proc_boot_user_entry(void) {
     if (boot_handoff_done || !current) return;
     if (!kstricmp(current->name, "winlogon.exe")) {
         boot_handoff_done = 1;
-        VidBootComplete();
+        VidShowLogin();
     }
 }
 

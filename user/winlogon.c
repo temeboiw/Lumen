@@ -1,13 +1,14 @@
-/* winlogon.exe - interactive logon/session bootstrap; starts and supervises the desktop shell. */
+/* winlogon.exe - owns the interactive sign-in transition and desktop session. */
 #include "lumen.h"
 int main(void) {
-    printf("\x1b[38;2;125;207;255mwinlogon.exe\x1b[0m  Interactive session starting (pid %d)\n", getpid());
+    for (;;) {
+        int key = readkey();
+        if (key == 10 || key == 13) break;
+    }
+    clear_screen();
     for (;;) {
         int pid = spawn("explorer.exe");
-        if (pid < 0) {
-            printf("\x1b[91mwinlogon: cannot start explorer.exe (%d)\x1b[0m\n", pid);
-            for (;;) sleep_ms(1000);
-        }
+        if (pid < 0) { sleep_ms(1000); continue; }
         wait_pid(pid);
         sleep_ms(250);
     }

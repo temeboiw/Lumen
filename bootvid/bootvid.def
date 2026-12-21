@@ -11,3 +11,4 @@ EXPORTS
     VidSetSurface
     VidSetFlushCallback
     VidBootComplete
+    VidShowLogin

@@ -39,7 +39,7 @@ static inline uint64_t irq_save(void) { return 0; }
 static inline void irq_restore(uint64_t f) { (void)f; }
 #endif
 static uint32_t dirty_y0 = 0xFFFFFFFFu, dirty_y1;
-static int boot_active;
+static int boot_active, login_active;
 static uint32_t boot_ticks, boot_progress;
 static void (*flush_cb)(uint32_t y0, uint32_t y1);
 static void mark(int y, int h) {
@@ -182,9 +182,44 @@ static void draw_boot_splash(const BootInfo *bi) {
     boot_active = 1; boot_ticks = 0; boot_progress = 4;
     draw_boot_progress();
 }
+static void login_text(int x, int y, const char *s, uint32_t color, int scale) {
+    for (; *s; s++, x += 8 * scale) draw_glyph((uint8_t)*s, x, y, color, 0x111a2b, scale);
+}
+static void login_center(int y, const char *s, uint32_t color, int scale) {
+    int x = ((int)C.w - (int)strlen(s) * 8 * scale) / 2;
+    login_text(x, y, s, color, scale);
+}
+void VidShowLogin(void) {
+    if (!C.fb) return;
+    boot_active = 0; login_active = 1;
+    fill_rect(0, 0, C.w, C.h, 0x080d19);
+    for (uint32_t y = 0; y < C.h; y++) fill_rect(0, (int)y, C.w, 1, lerp(0x101d36, 0x080d19, (int)y, C.h ? (int)C.h : 1));
+    int cw = (int)C.w * 42 / 100, ch = (int)C.h * 54 / 100;
+    if (cw > 560) cw = 560;
+    if (cw < 300) cw = 300;
+    if (ch > 430) ch = 430;
+    if (ch < 300) ch = 300;
+    int x = ((int)C.w - cw) / 2, y = ((int)C.h - ch) / 2;
+    fill_rect(x + 8, y + 8, cw, ch, 0x050812);
+    fill_rect(x, y, cw, ch, 0x111a2b);
+    fill_rect(x, y, cw, 3, 0x7dcfff);
+    int cx = (int)C.w / 2, avatar_y = y + 48, ar = 34;
+    fill_rect(cx - ar, avatar_y, ar * 2, ar * 2, 0x263c60);
+    fill_rect(cx - 12, avatar_y + 12, 24, 24, 0x7dcfff);
+    fill_rect(cx - 22, avatar_y + 39, 44, 16, 0x7dcfff);
+    login_center(y + 166, "Welcome back", 0xf2f5ff, 2);
+    login_center(y + 207, "Lumen User", 0x9fb3d9, 1);
+    int bw = cw - 96, bx = x + 48, by = y + ch - 88;
+    fill_rect(bx, by, bw, 42, 0x4b8fd8);
+    fill_rect(bx + 1, by + 1, bw - 2, 40, 0x367fc7);
+    login_center(by + 13, "SIGN IN", 0xffffff, 1);
+    login_center(y + ch - 30, "Press ENTER to continue", 0x8294b8, 1);
+    flush_dirty();
+}
 void VidBootComplete(void) {
-    if (!C.fb || !boot_active) return;
+    if (!C.fb) return;
     boot_active = 0;
+    login_active = 0;
     VidClear();
 }
 
@@ -202,6 +237,7 @@ void VidInitialize(const BootInfo *bi) {
 void VidGetSize(uint32_t *c, uint32_t *r) { *c = C.cols; *r = C.rows; }
 
 void VidClear(void) {
+    login_active = 0;
     fill_rect(0, 0, C.w, C.h, BG_DEFAULT);
     draw_bar();
     C.cx = C.cy = 0; C.fg = FG_DEFAULT; C.bg = BG_DEFAULT; C.bold = C.rev = 0; C.st = 0; C.cur_vis = 0;
@@ -224,6 +260,7 @@ static void cursor_show(void) {
 }
 void VidBlink(void) {
     if (boot_active) { if (++boot_ticks % 10 == 0) { if (boot_progress < 92) boot_progress++; draw_boot_progress(); } return; }
+    if (login_active) return;
     if (C.gfx_owner) return;
     static int phase;
     if (++phase < 40) return;   /* 40 ticks ~ 400 ms */
@@ -321,7 +358,7 @@ void VidWrite(const char *s, size_t n) {
         if (s[i] == '\n') serial_putc('\r');
         serial_putc(s[i]);
     }
-    if (boot_active || C.gfx_owner) return;
+    if (boot_active || login_active || C.gfx_owner) return;
     cursor_hide();
     for (size_t i = 0; i < n; i++) putc_con((uint8_t)s[i]);
     cursor_show();

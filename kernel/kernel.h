@@ -53,6 +53,7 @@ void VidInitialize(const BootInfo *bi);
 void VidWrite(const char *s, size_t n);
 void VidClear(void);
 void VidBootComplete(void);
+void VidShowLogin(void);
 void VidBlink(void);
 void VidSetGfxOwner(int pid);
 int  VidGetGfxOwner(void);
