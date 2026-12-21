@@ -17,7 +17,7 @@ static int log_usa_valid(const uint8_t *p,uint32_t length,uint32_t sector,uint32
 int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTFS_LOG_RESTART_INFO *o){
     if(!p||!o||length<512u||length>65536u||!log_power2(length)||!log_power2(sector)||length%sector||!log_equal(p,(const uint8_t*)"RSTR",4))return -1;
     uint32_t usa_off=log_u16(p+4),usa_count=log_u16(p+6);
-    if(!log_usa_valid(p,length,sector,usa_off,usa_count))return -1;
+    if(usa_off<0x20u||!log_usa_valid(p,length,sector,usa_off,usa_count))return -1;
     uint32_t system=log_u32(p+16),logpage=log_u32(p+20);
     uint16_t restart=log_u16(p+24),minor=log_u16(p+26),major=log_u16(p+28);
     if(system!=length||!log_power2(system)||!log_power2(logpage)||logpage<sector||logpage>65536u||
@@ -51,7 +51,7 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
     return 0;
 }
 int NtfsLogParseRecordPage(const uint8_t *p,uint32_t length,uint32_t sector,NTFS_LOG_RECORD_PAGE_INFO *o){
-    if(!p||!o||length<512u||length>65536u||!log_power2(length)||!log_equal(p,(const uint8_t*)"RCRD",4)||!log_usa_valid(p,length,sector,log_u16(p+4),log_u16(p+6)))return -1;
+    if(!p||!o||length<512u||length>65536u||!log_power2(length)||!log_equal(p,(const uint8_t*)"RCRD",4)||log_u16(p+4)<0x28u||!log_usa_valid(p,length,sector,log_u16(p+4),log_u16(p+6)))return -1;
     uint16_t next=log_u16(p+24),data_off=(uint16_t)(log_u16(p+4)+log_u16(p+6)*2u);
     if(next<data_off||next>length||(next&7u))return -1;
     o->usa_offset=log_u16(p+4);o->usa_count=log_u16(p+6);o->last_lsn=log_u64(p+8);o->flags=log_u32(p+16);
