@@ -166,6 +166,9 @@ first_entry:
     sub rsp, 40
     call proc_thread_reap_deferred
     add rsp, 40
+    sub rsp, 40
+    call proc_boot_user_entry
+    add rsp, 40
     /* New native threads enter their Win64 start routine with RCX=parameter. */
     mov rcx, qword ptr [rip + user_thread_arg]
     iretq

@@ -14,6 +14,14 @@ static uint64_t kstack_tops[MAX_THREADS];
 static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
 static uint8_t thread_stack_reap_pending[MAX_THREADS];
+static int boot_handoff_done;
+void proc_boot_user_entry(void) {
+    if (boot_handoff_done || !current) return;
+    if (!kstricmp(current->name, "winlogon.exe")) {
+        boot_handoff_done = 1;
+        VidBootComplete();
+    }
+}
 
 static int kernel_stack_reserve_slot(void) {
     uint32_t index = (uint32_t)((KSTACK_BASE >> 39) & 511);

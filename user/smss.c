@@ -1,12 +1,11 @@
-/* smss.exe - Session Manager: launch the interactive desktop and restart it if it exits. */
+/* smss.exe - Session Manager starts winlogon and keeps the interactive session alive. */
 #include "lumen.h"
-
 int main(void) {
     printf("\x1b[38;2;125;207;255msmss.exe\x1b[0m  Session Manager started (pid %d)\n", getpid());
     for (;;) {
-        int pid = spawn("explorer.exe");
+        int pid = spawn("winlogon.exe");
         if (pid < 0) {
-            printf("\x1b[91msmss: cannot start explorer.exe (%d)\x1b[0m\n", pid);
+            printf("\x1b[91msmss: cannot start winlogon.exe (%d)\x1b[0m\n", pid);
             for (;;) sleep_ms(1000);
         }
         wait_pid(pid);

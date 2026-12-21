@@ -138,6 +138,7 @@ void kprintf(const char *fmt, ...) {
 }
 
 void kpanic(const char *fmt, ...) {
+    VidBootComplete();
     __asm__ volatile("cli");
     CapEnd();                                   /* a panic always goes to the console */
     console_gfx_owner(0);

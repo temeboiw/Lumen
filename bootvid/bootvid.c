@@ -39,6 +39,8 @@ static inline uint64_t irq_save(void) { return 0; }
 static inline void irq_restore(uint64_t f) { (void)f; }
 #endif
 static uint32_t dirty_y0 = 0xFFFFFFFFu, dirty_y1;
+static int boot_active;
+static uint32_t boot_ticks, boot_progress;
 static void (*flush_cb)(uint32_t y0, uint32_t y1);
 static void mark(int y, int h) {
     if (h <= 0) return;
@@ -112,6 +114,80 @@ static void draw_bar(void) {
     for (int i = 0; r[i]; i++, x += C.cw) draw_glyph((uint8_t)r[i], x, 6, 0x565f89, 0x16161e, C.scale);
 }
 
+
+static uint16_t bmp16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
+static uint32_t bmp32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static int draw_logo_bmp(const BootInfo *bi) {
+    const BootFile *files = (const BootFile *)(uintptr_t)bi->files;
+    const uint8_t *bmp = 0; uint64_t size = 0;
+    for (uint64_t i = 0; i < bi->file_count; i++) {
+        const char *p = files[i].path; size_t n = strlen(p);
+        if (n < 8) continue;
+        const char *q = p + n - 8;
+        if ((q[0]=='L'||q[0]=='l') && (q[1]=='o'||q[1]=='O') && (q[2]=='g'||q[2]=='G') &&
+            (q[3]=='o'||q[3]=='O') && q[4]=='.' && (q[5]=='b'||q[5]=='B') &&
+            (q[6]=='m'||q[6]=='M') && (q[7]=='p'||q[7]=='P')) {
+            bmp = (const uint8_t *)(uintptr_t)(bi->hhdm + files[i].data_phys); size = files[i].size; break;
+        }
+    }
+    if (!bmp || size < 54 || bmp16(bmp) != 0x4D42) return 0;
+    uint32_t off = bmp32(bmp + 10), dib = bmp32(bmp + 14);
+    int32_t sw = (int32_t)bmp32(bmp + 18), sh0 = (int32_t)bmp32(bmp + 22);
+    uint16_t planes = bmp16(bmp + 26), bpp = bmp16(bmp + 28);
+    uint32_t comp = bmp32(bmp + 30);
+    if (dib < 40 || sw <= 0 || !sh0 || planes != 1 || bpp != 24 || comp != 0) return 0;
+    uint32_t sh = (uint32_t)(sh0 < 0 ? -((int64_t)sh0) : sh0);
+    uint64_t stride = ((uint64_t)sw * 3 + 3) & ~3ULL;
+    if ((uint64_t)off + stride * sh > size) return 0;
+    uint32_t dw = (uint32_t)sw, dh = sh;
+    uint32_t maxw = C.w > 80 ? C.w - 80 : C.w, maxh = C.h * 58 / 100;
+    if (dw > maxw) { dh = (uint64_t)dh * maxw / dw; dw = maxw; }
+    if (dh > maxh) { dw = (uint64_t)dw * maxh / dh; dh = maxh; }
+    if (!dw || !dh) return 0;
+    int dx = ((int)C.w - (int)dw) / 2, dy = ((int)C.h - (int)dh) / 2 - (int)C.h / 14;
+    if (dy < 12) dy = 12;
+    mark(dy, (int)dh);
+    for (uint32_t y = 0; y < dh; y++) {
+        uint32_t sy = (uint64_t)y * sh / dh;
+        if (sh0 > 0) sy = sh - 1 - sy;
+        const uint8_t *src = bmp + off + (uint64_t)sy * stride;
+        uint32_t *dst = (uint32_t *)(C.fb + (size_t)(dy + (int)y) * C.pitch) + dx;
+        for (uint32_t x = 0; x < dw; x++) {
+            uint32_t sx = (uint64_t)x * (uint32_t)sw / dw;
+            const uint8_t *b = src + (size_t)sx * 3;
+            dst[x] = pack(((uint32_t)b[2] << 16) | ((uint32_t)b[1] << 8) | b[0]);
+        }
+    }
+    return 1;
+}
+static void draw_boot_progress(void) {
+    int bw = (int)C.w * 52 / 100, bh = 10, bx = ((int)C.w - bw) / 2, by = (int)C.h * 78 / 100;
+    fill_rect(bx - 2, by - 2, bw + 4, bh + 4, 0x26324d);
+    fill_rect(bx, by, bw, bh, 0x151d31);
+    int fw = (int)((uint64_t)bw * boot_progress / 100);
+    for (int x = 0; x < fw; x++) fill_rect(bx + x, by, 1, bh, lerp(0x55d8f2, 0xb18cff, x, bw > 1 ? bw - 1 : 1));
+    if (fw > 0) { int pulse = (int)((boot_ticks / 3) % (uint32_t)(bw > 32 ? bw - 24 : 1)); if (pulse > fw - 10) pulse = fw - 10; if (pulse < 0) pulse = 0; fill_rect(bx + pulse, by - 1, 10, bh + 2, 0xd7f4ff); }
+    const char *label = "STARTING LUMEN";
+    int x = ((int)C.w - (int)strlen(label) * 8) / 2;
+    for (int i = 0; label[i]; i++, x += 8) draw_glyph((uint8_t)label[i], x, by + 24, 0x8c9fca, 0x0b1020, 1);
+    flush_dirty();
+}
+static void draw_boot_splash(const BootInfo *bi) {
+    fill_rect(0, 0, C.w, C.h, 0x0b1020);
+    if (!draw_logo_bmp(bi)) {
+        const char *fallback = "LUMEN OS";
+        int x = ((int)C.w - (int)strlen(fallback) * 16) / 2;
+        for (int i = 0; fallback[i]; i++, x += 16) draw_glyph((uint8_t)fallback[i], x, (int)C.h / 3, 0x7dcfff, 0x0b1020, 2);
+    }
+    boot_active = 1; boot_ticks = 0; boot_progress = 4;
+    draw_boot_progress();
+}
+void VidBootComplete(void) {
+    if (!C.fb || !boot_active) return;
+    boot_active = 0;
+    VidClear();
+}
+
 void VidInitialize(const BootInfo *bi) {
     C.fb = (uint8_t *)(bi->hhdm + bi->fb_phys);
     C.w = bi->fb_width; C.h = bi->fb_height; C.pitch = bi->fb_pitch; C.fmt = bi->fb_format;
@@ -121,7 +197,7 @@ void VidInitialize(const BootInfo *bi) {
     C.top = C.ch + 12 + 2 + 10;
     C.cols = (C.w - 2 * C.mx) / C.cw;
     C.rows = (C.h - C.top - 8) / C.ch;
-    VidClear();
+    draw_boot_splash(bi);
 }
 void VidGetSize(uint32_t *c, uint32_t *r) { *c = C.cols; *r = C.rows; }
 
@@ -147,6 +223,7 @@ static void cursor_show(void) {
     xor_rect(C.cur_x, C.cur_y, C.cur_w, C.cur_h); C.cur_vis = 1;
 }
 void VidBlink(void) {
+    if (boot_active) { if (++boot_ticks % 10 == 0) { if (boot_progress < 92) boot_progress++; draw_boot_progress(); } return; }
     if (C.gfx_owner) return;
     static int phase;
     if (++phase < 40) return;   /* 40 ticks ~ 400 ms */
@@ -244,7 +321,7 @@ void VidWrite(const char *s, size_t n) {
         if (s[i] == '\n') serial_putc('\r');
         serial_putc(s[i]);
     }
-    if (C.gfx_owner) return;
+    if (boot_active || C.gfx_owner) return;
     cursor_hide();
     for (size_t i = 0; i < n; i++) putc_con((uint8_t)s[i]);
     cursor_show();

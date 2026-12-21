@@ -10,3 +10,4 @@ EXPORTS
     VidBigText
     VidSetSurface
     VidSetFlushCallback
+    VidBootComplete
