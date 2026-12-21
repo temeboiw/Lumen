@@ -14,3 +14,6 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out);
 EFI_STATUS NtfsRoInitializeMft(NTFS_RO_VOLUME *v);
 EFI_STATUS NtfsRoReadMftRecord(NTFS_RO_VOLUME *v, uint64_t record_number, void *output);
 EFI_STATUS NtfsRoReadDataAttribute(NTFS_RO_VOLUME *v, const void *record, uint64_t offset, void *buffer, uint64_t length, uint64_t *read_bytes);
+
+EFI_STATUS NtfsRoLookup(NTFS_RO_VOLUME *v, const char *path, uint64_t *record_number, uint64_t *file_size);
+EFI_STATUS NtfsRoReadFile(NTFS_RO_VOLUME *v, const char *path, uint64_t offset, void *buffer, uint64_t length, uint64_t *read_bytes);
