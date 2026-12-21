@@ -422,7 +422,7 @@ int64_t NtIoSystemService(uint64_t user_request) {
             int64_t eof;memcpy(&eof,(const void *)(uintptr_t)r.buffer,8);
             if(eof<0||o->directory)status=ST_INVALID_PARAMETER;
             else status=vfs_set_eof(o->path,(uint64_t)eof)?ST_NOT_SUPPORTED:ST_SUCCESS;
-        } else if (r.information_class==10u&&r.buffer&&r.length>=12u&&
+        } else if (r.information_class==10u&&r.buffer&&r.length>=12u&&r.length<=65536u&&
                    vmm_user_ok(current->cr3,r.buffer,r.length,0)&&(o->granted_access&F_DELETE)) {
             uintptr_t root=0;uint32_t name_bytes=0;uint32_t root_off=sizeof(uintptr_t)==8?8u:4u;
             uint32_t len_off=root_off+(uint32_t)sizeof(uintptr_t),name_off=len_off+4u;
