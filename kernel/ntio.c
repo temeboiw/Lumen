@@ -397,7 +397,6 @@ int64_t NtIoSystemService(uint64_t user_request) {
         else if (r.information_class==13u&&r.length>=1u&&r.buffer&&
                  vmm_user_ok(current->cr3,r.buffer,1,0)) {
             uint8_t remove=*(const uint8_t *)(uintptr_t)r.buffer;
-            uint64_t disk_size=0;int disk_directory=0;
             if (!(o->granted_access&F_DELETE)) status=ST_ACCESS_DENIED;
             else {
                 int share_okay=1;
