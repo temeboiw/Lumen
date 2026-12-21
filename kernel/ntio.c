@@ -418,6 +418,15 @@ int64_t NtIoSystemService(uint64_t user_request) {
                    vmm_user_ok(current->cr3,r.buffer,8,0)) {
             int64_t pos;memcpy(&pos,(const void *)(uintptr_t)r.buffer,8);
             status=vfs_seek(o->owner,o->fd,(long long)pos,0)<0?ST_INVALID_PARAMETER:ST_SUCCESS;
+        } else if (o->fd>=0&&r.information_class==20u&&r.length>=8u&&r.buffer&&
+                   vmm_user_ok(current->cr3,r.buffer,8,0)&&
+                   (o->granted_access&(F_WRITE_DATA|G_WRITE|G_ALL))) {
+            int64_t eof;memcpy(&eof,(const void *)(uintptr_t)r.buffer,8);
+            dirent_t current_info;
+            if(eof<0||o->directory||vfs_stat(o->path,&current_info))status=ST_INVALID_PARAMETER;
+            else if((uint64_t)eof==current_info.size)status=ST_SUCCESS;
+            else if(eof!=0)status=ST_NOT_SUPPORTED;
+            else {int fd=vfs_open(o->owner,o->path,O_WRITE|O_TRUNC);if(fd<0)status=ST_NOT_SUPPORTED;else{vfs_close(o->owner,fd);status=ST_SUCCESS;}}
         } else status=ST_NOT_SUPPORTED;
     } else if (r.operation==NT_IO_FLUSH) {
         status=lookup(current,r.handle)?ST_SUCCESS:ST_INVALID_HANDLE;
