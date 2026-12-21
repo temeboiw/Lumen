@@ -1227,6 +1227,119 @@ int NtfsRenamePath(const char*old_path,const char*new_path){
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
 }
 
+
+static int ntfs_write_cluster_bytes(ntfs_volume_t*v,uint64_t lcn,uint32_t offset,const uint8_t*src,uint32_t length){
+    uint8_t sector[4096];uint32_t done=0;
+    while(done<length){uint64_t pos=(uint64_t)offset+done;uint32_t in=(uint32_t)(pos%v->sector_size),take=v->sector_size-in;if(take>length-done)take=length-done;
+        uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+pos/v->sector_size;
+        if(IoReadBlocks(v->device_id,lba,1,sector))return -1;memcpy(sector+in,src+done,take);
+        if(IoWriteBlocks(v->device_id,lba,1,sector))return -1;done+=take;
+    }return 0;
+}
+static int ntfs_zero_cluster(ntfs_volume_t*v,uint64_t lcn){
+    uint8_t zero[4096];memset(zero,0,sizeof zero);
+    for(uint32_t off=0;off<v->cluster_size;off+=sizeof zero){uint32_t n=v->cluster_size-off;if(n>sizeof zero)n=sizeof zero;if(ntfs_write_cluster_bytes(v,lcn,off,zero,n))return -1;}return 0;
+}
+static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_size){
+    static uint8_t rec[65536],resident[65536],zeros[512];
+    if(read_checked_mft_reference(v,ref,rec))return -1;
+    uint32_t first=le16(rec+20),used=le32(rec+24),data_attr=0,fn_attr=0;uint64_t parent=0;
+    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x80&&ntfs_attr_name_is(rec+p,al,""))data_attr=p;
+        if(t==0x30&&rec[p+8]==0&&al>=90){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo<=al&&vl>=66&&vl<=al-vo){fn_attr=p;parent=le64(rec+p+vo);}}
+        p+=al;
+    }
+    if(!data_attr||!fn_attr)return -1;
+    uint32_t old_al=le32(rec+data_attr+4);int nonresident=rec[data_attr+8]!=0;
+    uint64_t old_size=nonresident?le64(rec+data_attr+48):le32(rec+data_attr+16);
+    uint64_t old_clusters=0;uint16_t run_count=0;
+    if(nonresident){uint64_t total=0;if(ix_parse_allocation_runs(rec+data_attr,old_al,&run_count,&total))return -1;old_clusters=total;}
+    else{
+        uint32_t vl=le32(rec+data_attr+16);uint16_t vo=le16(rec+data_attr+20);
+        if(vo>old_al||vl>old_al-vo||vl>sizeof resident)return -1;
+        memcpy(resident,rec+data_attr+vo,vl);
+    }
+    if(new_size==old_size)return 0;
+    if(new_size>0x7FFFFFFFFFFFFFFFULL)return -1;
+    uint64_t new_clusters=new_size?(new_size+v->cluster_size-1)/v->cluster_size:0;
+    if(new_clusters>NTFS_IX_MAX_BLOCKS*255ULL)return -1;
+    if(nonresident&&new_clusters<old_clusters){
+        uint64_t keep=new_clusters;
+        for(uint16_t i=0;i<run_count;i++){
+            uint64_t retain=keep<ntfs_ix_runs[i].len?keep:ntfs_ix_runs[i].len;
+            for(uint64_t j=retain;j<ntfs_ix_runs[i].len;j++)if(ntfs_bitmap_update(v,ntfs_ix_runs[i].lcn+j,0))return -1;
+            ntfs_ix_runs[i].len=retain;keep-=retain;
+        }
+        uint16_t w=0;for(uint16_t i=0;i<run_count;i++)if(ntfs_ix_runs[i].len)ntfs_ix_runs[w++]=ntfs_ix_runs[i];run_count=w;
+    }else if(new_clusters>old_clusters){
+        uint64_t need=new_clusters-old_clusters,start=16;
+        if(run_count)start=ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len;
+        uint32_t chosen=0;
+        while(need){
+            if(chosen>=NTFS_IX_MAX_BLOCKS)return -1;uint64_t c=0;
+            if(ix_find_new_cluster(v,start,ntfs_ix_new_clusters,chosen,&c))return -1;
+            if(ntfs_bitmap_update(v,c,1)||ntfs_zero_cluster(v,c))return -1;
+            ntfs_ix_new_clusters[chosen++]=c;start=c+1;need--;
+            if(run_count&&ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len==c)ntfs_ix_runs[run_count-1].len++;
+            else{if(run_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_runs[run_count].lcn=c;ntfs_ix_runs[run_count].len=1;run_count++;}
+        }
+    }
+    if(!nonresident&&new_clusters){
+        uint64_t start=16;uint32_t chosen=0;
+        while(chosen<new_clusters){uint64_t c=0;if(chosen>=NTFS_IX_MAX_BLOCKS||ix_find_new_cluster(v,start,ntfs_ix_new_clusters,chosen,&c))return -1;
+            if(ntfs_bitmap_update(v,c,1)||ntfs_zero_cluster(v,c))return -1;ntfs_ix_new_clusters[chosen++]=c;start=c+1;
+            if(run_count&&ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len==c)ntfs_ix_runs[run_count-1].len++;
+            else{if(run_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_runs[run_count].lcn=c;ntfs_ix_runs[run_count].len=1;run_count++;}
+        }
+    }
+    uint8_t mapping[16384];uint32_t mapping_len=0;
+    if(new_clusters&&ix_encode_allocation_runs(run_count,mapping,sizeof mapping,&mapping_len))return -1;
+    uint32_t attr_offset=le16(rec+data_attr+20);
+    if(!new_clusters){
+        if(ix_resize_attr(rec,&used,data_attr,24))return -1;
+        rec[data_attr+8]=0;ix_put32(rec+data_attr+16,0);ix_put16(rec+data_attr+20,24);
+    }else{
+        uint32_t mapoff=nonresident?le16(rec+data_attr+32):64u;
+        uint32_t new_al=ix_align8(mapoff+mapping_len);
+        if(ix_resize_attr(rec,&used,data_attr,new_al))return -1;
+        rec[data_attr+8]=1;ix_put16(rec+data_attr+32,(uint16_t)mapoff);
+        ix_put64(rec+data_attr+16,0);ix_put64(rec+data_attr+24,new_clusters-1);
+        ix_put64(rec+data_attr+40,new_clusters*v->cluster_size);
+        ix_put64(rec+data_attr+48,new_size);ix_put64(rec+data_attr+56,new_size);
+        memcpy(rec+data_attr+mapoff,mapping,mapping_len);
+    }
+    /* Update the FILE_NAME key as well as $DATA so directory listings and
+       index comparisons see the same logical file size. */
+    used=le32(rec+24);for(uint32_t p=le16(rec+20);p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x30&&rec[p+8]==0){uint16_t vo=le16(rec+p+20);uint32_t vl=le32(rec+p+16);if(vo<=al&&vl>=66&&vl<=al-vo){ix_put64(rec+p+vo+40,new_clusters*v->cluster_size);ix_put64(rec+p+vo+48,new_size);}}
+        p+=al;
+    }
+    if(ntfs_write_mft_record(v,ref&0x0000FFFFFFFFFFFFULL,rec))return -1;
+    if(!new_clusters)return 0;
+    if(!nonresident&&old_size){uint64_t lcn=ntfs_ix_runs[0].lcn;uint32_t keep=(uint32_t)(old_size<v->cluster_size?old_size:v->cluster_size);if(keep&&ntfs_write_cluster_bytes(v,lcn,0,resident,keep))return -1;}
+    if(new_size>old_size){
+        uint64_t pos=old_size;while(pos<new_size){uint32_t n=(uint32_t)(new_size-pos);if(n>sizeof zeros)n=sizeof zeros;memset(zeros,0,n);
+            if(ntfs_write_record_data(v,ref,pos,zeros,n)!=(long long)n)return -1;pos+=n;}
+    }
+    return 0;
+}
+int NtfsSetEndOfFile(const char*path,uint64_t size){
+    if(!path||!NtfsIsMounted())return -1;ntfs_volume_t*v=&volumes[ntfs_mount_index];if(v->dirty)return -1;
+    uint64_t ref=0;if(ntfs_find_path(v,path,&ref))return -1;
+    if(read_checked_mft_reference(v,ref,ntfs_ix_childrec)||(le16(ntfs_ix_childrec+22)&2u))return -1;
+    uint64_t parent=0;uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
+    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint16_t vo=le16(ntfs_ix_childrec+p+20);if(vo<=al&&le32(ntfs_ix_childrec+p+16)>=66){parent=le64(ntfs_ix_childrec+p+vo);break;}}p+=al;}
+    if(!parent)return -1;
+    ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
+    int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
+        if(!ix_mutate_body(v,parent,ref,1)&&!ntfs_set_record_size_tx(v,ref,size)&&!ix_mutate_body(v,parent,ref,0))result=0;
+        int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
+        if(!result)ntfs_set_volume_dirty(v,0);else if(!modified)ntfs_set_volume_dirty(v,0);
+    }
+    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
+}
+
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;
     if(!length)return 0;
