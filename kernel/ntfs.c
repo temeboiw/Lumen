@@ -1309,20 +1309,18 @@ static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_siz
     }else if(nonresident&&new_clusters>old_clusters){
         uint64_t need=new_clusters-old_clusters,start=16;
         if(run_count)start=ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len;
-        uint32_t chosen=0;
         while(need){
-            if(chosen>=NTFS_IX_MAX_BLOCKS)return -1;uint64_t c=0;
-            if(ix_find_new_cluster(v,start,ntfs_ix_new_clusters,chosen,&c))return -1;
+            uint64_t c=0;if(ix_find_new_cluster(v,start,0,0,&c))return -1;
             if(ntfs_bitmap_update(v,c,1)||ntfs_zero_cluster(v,c))return -1;
-            ntfs_ix_new_clusters[chosen++]=c;start=c+1;need--;
+            start=c+1;need--;
             if(run_count&&ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len==c)ntfs_ix_runs[run_count-1].len++;
             else{if(run_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_runs[run_count].lcn=c;ntfs_ix_runs[run_count].len=1;run_count++;}
         }
     }
     if(!nonresident&&new_clusters){
-        uint64_t start=16;uint32_t chosen=0;
-        while(chosen<new_clusters){uint64_t c=0;if(chosen>=NTFS_IX_MAX_BLOCKS||ix_find_new_cluster(v,start,ntfs_ix_new_clusters,chosen,&c))return -1;
-            if(ntfs_bitmap_update(v,c,1)||ntfs_zero_cluster(v,c))return -1;ntfs_ix_new_clusters[chosen++]=c;start=c+1;
+        uint64_t start=16;
+        for(uint64_t allocated=0;allocated<new_clusters;allocated++){uint64_t c=0;if(ix_find_new_cluster(v,start,0,0,&c))return -1;
+            if(ntfs_bitmap_update(v,c,1)||ntfs_zero_cluster(v,c))return -1;start=c+1;
             if(run_count&&ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len==c)ntfs_ix_runs[run_count-1].len++;
             else{if(run_count>=NTFS_IX_MAX_BLOCKS)return -1;ntfs_ix_runs[run_count].lcn=c;ntfs_ix_runs[run_count].len=1;run_count++;}
         }
