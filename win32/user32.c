@@ -135,7 +135,7 @@ static void textdraw(int x,int y,const WCHAR*s,uint32_t fg,uint32_t bg){if(!s)re
 #define CMAX 32
 #define QMAX 256
 typedef struct {int used;WCHAR name[64];WNDPROC proc;UINT style;void*inst;void*bg;} WCLASS;
-typedef struct {int used,visible,enabled,invalid,modal;uint32_t style,exstyle;int x,y,w,h,id;void*parent,*inst,*menu;WCHAR title[128];WCLASS*cls;LRESULT(*proc)(void*,UINT,WPARAM,LPARAM);intptr_t userdata,extra[8];} WINDOW;
+typedef struct {int used,visible,enabled,invalid,modal;uint32_t style,exstyle;int x,y,w,h,id;void*parent,*inst,*menu;WCHAR title[128];WCLASS*cls;WNDPROC proc;intptr_t userdata,extra[8];} WINDOW;
 static WCLASS classes[CMAX];static WCLASS builtin[6];static LUMEN_GDI_DC window_dcs[WMAX],desktop_dc;static int msg_result;static WINDOW wins[WMAX];static int zorder[WMAX],zcount,focus=-1,active=-1,quit=0,quitcode=0;static MSG queue[QMAX];static unsigned qhead,qtail;static int lastmx=-1,lastmy=-1,lastmb,drag=-1,drag_dx,drag_dy,capture=-1;static void *cursor_current;static void draw_cursor_now(void);API BOOL DrawIconEx(void*,int,int,void*,int,int,UINT,void*,UINT);
 static void *wh(int i){return (void*)(uintptr_t)(0x10001u+(unsigned)i);}
 static int wi(void*h){uintptr_t v=(uintptr_t)h;if(v==0x10000u)return -2;if(v<0x10001u||v>=0x10001u+WMAX)return -1;int i=(int)(v-0x10001u);return wins[i].used?i:-1;}
