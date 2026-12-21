@@ -33,6 +33,8 @@ mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$
 # Install a deterministic on-disk fixture so ntfstest.exe can exercise real NTFS reads/writes.
 printf "LUMEN_NTFS_TEST_FIXTURE_V1\\n" > "$B/ntfstest.dat"
 ntfscp "$DATA" "$B/ntfstest.dat" /NTFSTEST.BIN
+printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/phase4-seed.txt"
+ntfscp "$DATA" "$B/phase4-seed.txt" /PHASE4.SEED
 
 # Stage the complete boot tree on the ESP. The boot manager currently reads its
 # kernel and boot files from this FAT32 volume through UEFI Simple File System.
