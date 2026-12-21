@@ -169,7 +169,7 @@ int vfs_open(proc_t *p, const char *path, int flags) {
         if (nodes[n].type == 2) return -1;
         if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
     } else {
-        if (!((flags & O_CREATE) && (flags & O_WRITE))) return -1;
+        if (!(flags & O_CREATE)) return -1;
         n = new_node(np, 1);
         if (n < 0) return -1;
     }
