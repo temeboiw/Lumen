@@ -288,3 +288,8 @@ No explicit license file is currently present in this repository. The repository
 ### Phase 5.3 — durable block flush ordering
 
 The block-device class exposes `IoFlushBlocks`. VirtIO block negotiates and submits the standard FLUSH request when the device advertises `VIRTIO_BLK_F_FLUSH`; AHCI issues ATA FLUSH CACHE/FLUSH CACHE EXT; NVMe submits the namespace Flush command. NTFS now flushes the dirty-volume marker before starting a metadata mutation, flushes all preceding metadata writes before clearing the marker, and flushes the clean marker itself. A failed flush leaves the volume dirty and prevents a successful mutation completion. This provides durable write ordering and fail-closed dirty-volume detection; it is not a substitute for replaying an NTFS `$LogFile` after an interrupted metadata transaction.
+
+
+### Phase 5.3 log record format correction
+
+The NTFS client-data decoder now follows the on-disk `LOG_REC_HDR` layout: the target VCN is at offset 0x18, LCN-follow count at 0x0E, record/attribute/cluster offsets at 0x10/0x12/0x14, and the optional page-LCN vector starts at 0x20. Payload offsets are validated against the complete variable-sized header (including the mandatory first LCN slot). This corrects the earlier generic decoder's incorrect target-field offsets. It remains a parser correction, not a claim that full NTFS replay is finished.

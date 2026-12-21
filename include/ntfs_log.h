@@ -91,6 +91,8 @@ typedef struct {
     uint64_t lsn, previous_lsn, undo_next_lsn, target_vcn, target_file_reference;
     uint32_t transaction_id;
     uint16_t redo_operation, undo_operation, redo_offset, redo_length, undo_offset, undo_length, target_attribute;
+    uint16_t lcns_follow, record_offset, attribute_offset, cluster_offset;
+    uint64_t page_lcns[8];
     const uint8_t *client_data;
     uint32_t client_data_length;
 } NTFS_LOG_OPERATION;

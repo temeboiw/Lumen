@@ -86,32 +86,30 @@ int NtfsLogTrackRecord(NTFS_LOG_TRACKER *t,const NTFS_LOG_RECORD_INFO *r){
 
 
 int NtfsLogValidateOperation(const NTFS_LOG_OPERATION *o){
-    if(!o||!o->lsn||o->redo_operation>NTFS_LOG_OP_MAX||o->undo_operation>NTFS_LOG_OP_MAX)return -1;
+    uint32_t header;
+    if(!o||!o->lsn||o->redo_operation>NTFS_LOG_OP_MAX||o->undo_operation>NTFS_LOG_OP_MAX||o->lcns_follow>8u)return -1;
+    header=0x20u+((o->lcns_follow?o->lcns_follow:1u)*8u);
     if(o->redo_operation==NTFS_LOG_OP_COMPENSATION&&o->undo_operation!=NTFS_LOG_OP_NOOP)return -1;
     if(o->redo_operation==NTFS_LOG_OP_NOOP&&o->undo_operation==NTFS_LOG_OP_NOOP)return 0;
     if(o->redo_operation==NTFS_LOG_OP_PREPARE_TRANSACTION||o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||o->redo_operation==NTFS_LOG_OP_END_TOP_LEVEL)return o->undo_operation==NTFS_LOG_OP_NOOP?0:-1;
     if(o->redo_operation==NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE||o->redo_operation==NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_ATTRIBUTE_NAMES_DUMP||o->redo_operation==NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_TRANSACTION_TABLE_DUMP)return o->undo_operation==NTFS_LOG_OP_NOOP?0:-1;
-    if(o->redo_offset>o->client_data_length||o->redo_length>o->client_data_length-o->redo_offset||
+    if(o->redo_offset<header||o->undo_offset<header||o->redo_offset>o->client_data_length||o->redo_length>o->client_data_length-o->redo_offset||
        o->undo_offset>o->client_data_length||o->undo_length>o->client_data_length-o->undo_offset)return -1;
     if(o->redo_length&&!o->redo_operation)return -1;
     if(o->undo_length&&!o->undo_operation)return -1;
     return 0;
 }
 int NtfsLogDecodeOperation(const uint8_t *p,uint32_t length,const NTFS_LOG_RECORD_INFO *r,NTFS_LOG_OPERATION *o){
-    if(!p||!r||!o||length<4u||length!=r->client_data_length||r->record_type!=1u)return -1;
+    if(!p||!r||!o||length<0x28u||length!=r->client_data_length||r->record_type!=1u)return -1;
     log_zero(o,(uint32_t)sizeof(*o));o->lsn=r->this_lsn;o->previous_lsn=r->client_previous_lsn;o->undo_next_lsn=r->client_undo_next_lsn;
     o->transaction_id=r->transaction_id;o->client_data=p;o->client_data_length=length;
     o->redo_operation=log_u16(p);o->undo_operation=log_u16(p+2);
     if(o->redo_operation>NTFS_LOG_OP_MAX||o->undo_operation>NTFS_LOG_OP_MAX)return -1;
-    if(o->redo_operation==NTFS_LOG_OP_PREPARE_TRANSACTION||o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||
-       o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||o->redo_operation==NTFS_LOG_OP_END_TOP_LEVEL||
-       o->redo_operation==NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE||o->redo_operation==NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP||
-       o->redo_operation==NTFS_LOG_OP_ATTRIBUTE_NAMES_DUMP||o->redo_operation==NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP||
-       o->redo_operation==NTFS_LOG_OP_TRANSACTION_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_NOOP||
-       o->redo_operation==NTFS_LOG_OP_COMPENSATION)return NtfsLogValidateOperation(o);
-    if(length<32u)return -1;
     o->redo_offset=log_u16(p+4);o->redo_length=log_u16(p+6);o->undo_offset=log_u16(p+8);o->undo_length=log_u16(p+10);
-    o->target_attribute=log_u16(p+12);o->target_vcn=log_u64(p+16);o->target_file_reference=log_u64(p+24);
+    o->target_attribute=log_u16(p+12);o->lcns_follow=log_u16(p+14);o->record_offset=log_u16(p+16);
+    o->attribute_offset=log_u16(p+18);o->cluster_offset=log_u16(p+20);o->target_vcn=log_u64(p+24);
+    if(o->lcns_follow>8u||length<0x20u+(o->lcns_follow?o->lcns_follow:1u)*8u)return -1;
+    for(uint32_t i=0;i<o->lcns_follow;i++)o->page_lcns[i]=log_u64(p+0x20u+i*8u);
     return NtfsLogValidateOperation(o);
 }
 static NTFS_LOG_TX_STATE *log_find_tx(NTFS_LOG_TX_STATE *s,uint32_t cap,uint32_t id){
