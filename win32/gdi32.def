@@ -71,6 +71,7 @@ EXPORTS
     GetViewportOrgEx
     SetViewportOrgEx
     SetWindowOrgEx
+    GetWindowOrgEx
     ResetDCA
     ResetDCW
     DeleteEnhMetaFile
