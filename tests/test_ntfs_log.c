@@ -20,6 +20,8 @@ static void make_restart(uint8_t*p){
     uint8_t*c=a+0x30;p64(c,0x800);p64(c+8,0x900);p16(c+16,NTFS_LOG_NO_CLIENT);p16(c+18,NTFS_LOG_NO_CLIENT);p16(c+20,1);p32(c+28,8);memcpy(c+32,"N\0T\0F\0S\0",8);
 }
 typedef struct { uint8_t bytes[64]; } memlog;
+typedef struct { uint8_t bytes[65536]; } bigmemlog;
+static int test_bigread(void *ctx,uint64_t off,void *dst,uint32_t n){bigmemlog*m=(bigmemlog*)ctx;if(off+n>sizeof m->bytes)return -1;memcpy(dst,m->bytes+off,n);return 0;}
 static int test_memread(void *ctx,uint64_t off,void *dst,uint32_t n){memlog*m=(memlog*)ctx;if(off+n>sizeof m->bytes)return -1;memcpy(dst,m->bytes+off,n);return 0;}
 static void make_record(uint8_t*p,uint32_t tx,uint64_t lsn,uint64_t prev){
     memset(p,0,64);p64(p,lsn);p64(p+8,prev);p64(p+16,0);p32(p+24,4);p16(p+28,1);p16(p+30,0);p32(p+32,1);p32(p+36,tx);p16(p+40,0);memcpy(p+48,"DATA",4);
@@ -89,6 +91,14 @@ int main(void){
     need(NtfsLogAssembleRecordPages(mpages,mpi,2,512,0x30,1,0x40,assembled,sizeof assembled,&assembled_len)==0&&assembled_len==52,"assemble multipage record");
     need(!memcmp(assembled,split_record,52),"multipage bytes match");
     p16(mp2+22,1);need(NtfsLogParseRecordPage(mp2,sizeof mp2,512,&mpi[1])==0&&NtfsLogAssembleRecordPages(mpages,mpi,2,512,0x30,1,0x40,assembled,sizeof assembled,&assembled_len)<0,"reject bad multipage sequence");
+
+
+    bigmemlog disklog;memset(&disklog,0,sizeof disklog);uint8_t *diskpage=disklog.bytes+0x8000;
+    memcpy(diskpage,"RCRD",4);p64(diskpage+8,0x1008);p32(diskpage+16,1);p16(diskpage+20,1);p16(diskpage+22,1);p16(diskpage+24,0x80);p64(diskpage+32,0x1008);
+    make_record(diskpage+0x40,91,0x1008,0);fixup_page(diskpage,4096,0x28);
+    uint8_t page_scratch[4096],record_out[128];uint32_t record_out_len=0;NTFS_LOG_RECORD_INFO read_info;
+    need(NtfsLogReadRecord(test_bigread,&disklog,sizeof disklog.bytes,0x2000,0x1008,51,4096,512,0x30,1,page_scratch,sizeof page_scratch,record_out,sizeof record_out,&record_out_len,&read_info)==0,"read actual LFS record by LSN");
+    need(record_out_len==52&&read_info.this_lsn==0x1008&&!memcmp(record_out+0x30,"DATA",4),"record reader returns validated client payload");
 
     uint8_t raw[64];NTFS_LOG_RECORD_INFO r;make_record(raw,77,0x3000,0x2F00);
     need(NtfsLogParseRecordHeader(raw,sizeof raw,0x30,1,&r)==0,"valid LFS record header");

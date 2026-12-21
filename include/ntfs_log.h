@@ -17,6 +17,7 @@ typedef struct {
     uint32_t client_count;
     uint32_t ntfs_client_index;
     uint64_t ntfs_oldest_lsn, ntfs_restart_lsn;
+    uint16_t ntfs_client_sequence;
     uint8_t clean;
 } NTFS_LOG_RESTART_INFO;
 
@@ -131,3 +132,5 @@ int NtfsLogParseTableHeader(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_I
 int NtfsLogParseOpenAttributeTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_OPEN_ATTRIBUTE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseDirtyPageTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_DIRTY_PAGE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseTransactionTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_TRANSACTION_ENTRY *entries,uint32_t capacity,uint32_t *count);
+
+int NtfsLogReadRecord(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,uint64_t data_start,uint64_t lsn,uint32_t sequence_bits,uint32_t page_size,uint32_t sector_size,uint16_t record_header_length,uint16_t client_count,uint8_t *page_buffer,uint32_t page_capacity,uint8_t *record_buffer,uint32_t record_capacity,uint32_t *record_length,NTFS_LOG_RECORD_INFO *record_info);
