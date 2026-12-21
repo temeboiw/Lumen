@@ -32,7 +32,7 @@ K32_STUBS = [  # (name, nargs, kind)
  ('GetExitCodeProcess',2,'ns'),('GetFileTime',4,'ns'),('GetOverlappedResult',4,'ns'),
  ('GetProcessTimes',5,'ns'),('MapViewOfFile',5,'ns'),('OpenEventA',3,'nf'),('OpenEventW',3,'nf'),('OpenMutexW',3,'nf'),('OpenProcess',3,'ad'),
  ('Process32FirstW',2,'nomore'),('Process32NextW',2,'nomore'),('ReadConsoleW',5,'ns'),('ReleaseSemaphore',3,'ns'),('ResumeThread',1,'neg1ns'),
- ('SetEndOfFile',1,'ns'),('SetFileTime',4,'ns'),('UnmapViewOfFile',1,'ns'),('VirtualQuery',3,'ns'),('SetThreadPriority',2,'one'),
+ ('SetFileTime',4,'ns'),('UnmapViewOfFile',1,'ns'),('VirtualQuery',3,'ns'),('SetThreadPriority',2,'one'),
  ('SetEnvironmentVariableW',2,'ns'),('LCMapStringEx',9,'ns'),
 ]
 K32_MORE = r'''
@@ -245,24 +245,6 @@ EXPORT DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD m
 }
 EXPORT DWORD WaitForMultipleObjectsEx(DWORD n, const HANDLE *hs, BOOL all, DWORD ms, BOOL alertable) { (void)alertable; return WaitForMultipleObjects(n, hs, all, ms); }
 EXPORT BOOL TryAcquireSRWLockExclusive(SRWLOCK *l) { if (l->state) return 0; AcquireSRWLockExclusive(l); return 1; }
-EXPORT DWORD GetFileSize(HANDLE h, DWORD *high) {
-    int64_t sz; if (!GetFileSizeEx(h, &sz)) return 0xFFFFFFFFu;
-    if (high) *high = (DWORD)((uint64_t)sz >> 32); return (DWORD)sz;
-}
-EXPORT DWORD SetFilePointer(HANDLE h, LONG lo, LONG *hi, DWORD method) {
-    int64_t off = hi ? (((int64_t)*hi << 32) | (uint32_t)lo) : (int64_t)lo, np;
-    if (!SetFilePointerEx(h, off, &np, method)) return 0xFFFFFFFFu;
-    if (hi) *hi = (LONG)(np >> 32); return (DWORD)np;
-}
-EXPORT BOOL GetFileAttributesExW(const WCHAR *name, DWORD level, void *info) {
-    DWORD a = GetFileAttributesW(name); DWORD *o = (DWORD *)info; (void)level;
-    if (a == 0xFFFFFFFFu || !o) return 0;
-    memset(o, 0, 36); o[0] = a;
-    if (!(a & 0x10u)) { HANDLE f = CreateFileW(name, 0x80000000u, 1, 0, 3, 0, 0); int64_t sz;
-        if (f != (HANDLE)(intptr_t)-1) { if (GetFileSizeEx(f, &sz)) { o[7] = (DWORD)((uint64_t)sz >> 32); o[8] = (DWORD)sz; } CloseHandle(f); } }
-    return 1;
-}
-EXPORT BOOL SetFileAttributesW(const WCHAR *name, DWORD attrs) { (void)attrs; return GetFileAttributesW(name) != 0xFFFFFFFFu; }   /* attributes are not stored; reports success only for existing files */
 static DWORD tmpname_counter = 1;
 EXPORT DWORD GetTempFileNameW(const WCHAR *dir, const WCHAR *prefix, DWORD unique, WCHAR *out) {
     DWORD n = 0, u = unique ? unique : tmpname_counter++; static const char hex[] = "0123456789abcdef";
