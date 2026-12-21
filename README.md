@@ -136,7 +136,7 @@ The kernel starts `smss.exe` as its initial user-mode system process. The source
 
 The VFS combines a writable RAM boot overlay with a mounted persistent NTFS data volume. The kernel discovers GPT partitions, reads NTFS metadata and file data, and routes file creation, writes, growth, truncation, deletion, directory creation/removal, and rename operations to NTFS when the parent directory is on the persistent volume. Files preloaded by the UEFI boot manager remain available through the RAM overlay; overlay-only paths such as `C:\Windows\Temp` continue to use RAMFS.
 
-Completed NTFS mutations update MFT records, allocation bitmaps, and directory indexes. The volume is marked dirty during mutation and returned to the clean state after a successful operation. `$LogFile` replay and recovery from an interrupted/unclean mutation are not yet implemented, so this is not crash-consistent storage.
+Completed NTFS mutations update MFT records, allocation bitmaps, and directory indexes. The volume is marked dirty during mutation and returned to the clean state after a successful operation. Phase 5.1 adds bounded parsers and regression fixtures for `$LogFile` restart pages, record pages, LFS record headers, NTFS client metadata, and transaction/LSN tracking. It does not yet replay redo/undo operations or make writes crash-consistent; those are Phase 5.2 and 5.3.
 
 ### User-mode environment
 
@@ -247,7 +247,7 @@ Lumen is an early-stage operating system. The repository provides a bootable-sys
 
 Known scope limitations visible in the current source include:
 
-- NTFS read/write and persistent create, growth, truncation, delete, and rename paths are implemented and covered by x64/WOW64 regression executables. `$LogFile` replay, interrupted-transaction recovery, attribute-list extension records, and full Windows filesystem semantics remain incomplete.
+- NTFS read/write and persistent create, growth, truncation, delete, and rename paths are implemented and covered by x64/WOW64 regression executables. `$LogFile` redo/undo replay and interrupted-transaction recovery remain incomplete (Phase 5.2/5.3); Phase 5.1 currently provides validated structural parsing and transaction tracking only. Attribute-list extension records and full Windows filesystem semantics also remain incomplete.
 - SysWOW64 now has a PE32 mapper with HIGHLOW relocation support, recursive static-import DLL loading, export forwarding, I386 `ntdll.dll` / `kernel32.dll` / `advapi32.dll` / `user32.dll` build targets, and minimal PEB/TEB/process-parameter setup. This is a limited compatibility runtime: dynamic `LdrLoadDll`, TLS callbacks, `DllMain`, structured exception handling, broad Windows API coverage, and several common installer DLLs are still missing. Do not assume arbitrary installers such as `setup.exe` will run.
 - The driver set is still experimental; VirtIO block is runtime-tested, while AHCI and NVMe controller paths need broader hardware testing.
 - Hardware support is limited to the devices and platform services implemented in the source.
