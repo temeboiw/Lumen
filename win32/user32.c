@@ -441,7 +441,8 @@ static void *resource_find(void *module,const void *type,const void *name,uint16
  if(!off)off=e[0].offset;if(off&0x80000000u)return 0;off&=0x7fffffffu;if(off>rs||rs-off<sizeof(RESDATA))return 0;
  const RESDATA*rd=(const RESDATA*)(root+off);if(rd->rva>=image||rd->size>image-rd->rva)return 0;if(outsz)*outsz=rd->size;return (void*)(b+rd->rva);
 }
-API int LoadStringW(void*inst,UINT id,WCHAR*out,int cap){if(!out||cap<=0)return 0;uint32_t size=0;const uint8_t*raw=resource_find(inst,(void*)(uintptr_t)6,(void*)(uintptr_t)((id>>4)+1),0,&size);if(!raw)return 0;const WCHAR*p=(const WCHAR*)raw;uint32_t left=size;for(unsigned i=0;i<(id&15u);i++){if(left<2)return 0;uint16_t n=*p++;if(2u+(uint32_t)n*2u>left)return 0;p+=n;left-=2u+(uint32_t)n*2u;}if(left<2)return 0;uint16_t n=*p++;left-=2;if((uint32_t)n*2u>left)return 0;int copy=n<cap-1?n:cap-1;for(int k=0;k<copy;k++)out[k]=p[k];out[copy]=0;return copy;}\nstatic uint32_t tick_now(void){return (uint32_t)sc(SYS_TICKS,0,0,0);}
+API int LoadStringW(void*inst,UINT id,WCHAR*out,int cap){if(!out||cap<=0)return 0;uint32_t size=0;const uint8_t*raw=resource_find(inst,(void*)(uintptr_t)6,(void*)(uintptr_t)((id>>4)+1),0,&size);if(!raw)return 0;const WCHAR*p=(const WCHAR*)raw;uint32_t left=size;for(unsigned i=0;i<(id&15u);i++){if(left<2)return 0;uint16_t n=*p++;if(2u+(uint32_t)n*2u>left)return 0;p+=n;left-=2u+(uint32_t)n*2u;}if(left<2)return 0;uint16_t n=*p++;left-=2;if((uint32_t)n*2u>left)return 0;int copy=n<cap-1?n:cap-1;for(int k=0;k<copy;k++)out[k]=p[k];out[copy]=0;return copy;}
+static uint32_t tick_now(void){return (uint32_t)sc(SYS_TICKS,0,0,0);}
 typedef struct {int used;void*hwnd;uintptr_t id;uint32_t period,next;void*proc;} LUMEN_TIMER;
 static LUMEN_TIMER timers[32];
 static void timer_poll(void){uint32_t now=tick_now();for(int i=0;i<32;i++){LUMEN_TIMER*t=&timers[i];if(!t->used)continue;if((int32_t)(now-t->next)>=0){t->next=now+t->period;post(t->hwnd,WM_TIMER,t->id,(LPARAM)t->proc);}}}
