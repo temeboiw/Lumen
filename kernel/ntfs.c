@@ -15,7 +15,7 @@ typedef struct {
     uint8_t mft_runs[256]; uint16_t mft_runs_len;
     uint8_t bitmap_runs[256]; uint16_t bitmap_runs_len; uint64_t bitmap_size, bitmap_reference;
     uint16_t volume_flags;
-    uint64_t log_stream_size; NTFS_LOG_RESTART_INFO log_restart; int log_restart_valid;
+    uint64_t log_stream_size; NTFS_LOG_RESTART_INFO log_restart; NTFS_LOG_CHECKPOINT log_checkpoint; int log_restart_valid, log_checkpoint_valid;
     int valid, dirty, mft_valid, root_valid, write_transaction, write_transaction_modified; volatile uint32_t write_lock;
 } ntfs_volume_t;
 static ntfs_volume_t volumes[NTFS_MAX_VOLUMES];
@@ -68,6 +68,7 @@ static int read_mft_record(ntfs_volume_t*v,uint64_t index,uint8_t*out){
 static int read_mft_reference(ntfs_volume_t*v,uint64_t reference,uint8_t*out){uint64_t index=reference&0x0000FFFFFFFFFFFFULL;if(read_mft_record(v,index,out))return -1;return le16(out+16)==(uint16_t)(reference>>48)?0:-1;}
 static int read_mft_bootstrap_record(ntfs_volume_t*v,uint8_t*out){uint32_t done=0;uint64_t clusters=v->record_size/v->cluster_size;if(v->record_size%v->cluster_size)clusters++;if(v->mft_lcn>=v->total_sectors/(v->cluster_size/v->sector_size)||clusters>v->total_sectors/(v->cluster_size/v->sector_size)-v->mft_lcn)return -1;while(done<v->record_size){uint32_t take=v->cluster_size;if(take>v->record_size-done)take=v->record_size-done;if(ntfs_read_cluster_bytes(v,v->mft_lcn+done/v->cluster_size,done%v->cluster_size,take,out+done))return -1;done+=take;}uint32_t sectors=v->record_size/v->sector_size;if(!sectors||sectors>16||memcmp(out,"FILE",4))return -1;uint16_t usa=le16(out+4),count=le16(out+6);if(count!=sectors+1||usa<8||usa+(uint32_t)count*2>v->record_size)return -1;uint16_t seq=le16(out+usa);for(uint32_t i=0;i<sectors;i++){uint8_t*tail=out+(i+1)*v->sector_size-2;if(le16(tail)!=seq)return -1;memcpy(tail,out+usa+2*(i+1),2);}return 0;}
 static int ntfs_discover_logfile(ntfs_volume_t*v);
+static int ntfs_load_log_checkpoint(ntfs_volume_t*v);
 static long long ntfs_read_attr_stream(ntfs_volume_t*,const uint8_t*,uint32_t,uint32_t,const char*,uint64_t,void*,uint64_t,uint64_t*);
 static int ntfs_cluster_allocated(ntfs_volume_t*v,uint64_t cluster);
 static int ntfs_load_bitmap(ntfs_volume_t*v);
@@ -79,7 +80,7 @@ static int parse_mft(ntfs_volume_t*v){
     uint32_t p=first;while(p+8<=used){uint32_t type=le32(rec+p);if(type==0xFFFFFFFFu)break;uint32_t len=le32(rec+p+4);if(len<24||p+len>used){DbgPrint("ntfs: MFT record 0 attribute malformed at %u (type=%08x len=%u used=%u)\\n",p,type,len,used);return -1;}
         if(type==0x80&&rec[p+8]){uint16_t ro=le16(rec+p+32);if(ro>=len||len-ro>256){DbgPrint("ntfs: MFT runlist offset invalid (offset=%u attr=%u)\\n",ro,len);return -1;}uint16_t rl=0;if(ntfs_mapping_pairs_size(rec+p+ro,len-ro,&rl)){DbgPrint("ntfs: MFT runlist malformed/unterminated\\n");return -1;}memcpy(v->mft_runs,rec+p+ro,rl);v->mft_runs_len=(uint16_t)rl;v->mft_valid=1;break;}p+=len;}
     if(!v->mft_valid){DbgPrint("ntfs: MFT record 0 has no nonresident unnamed $DATA runlist\\n");return -1;}
-    if(v->dirty){if(ntfs_discover_logfile(v)){DbgPrint("ntfs: dirty volume has no usable $LogFile restart metadata; recovery cannot proceed\\n");return -1;}DbgPrint("ntfs: dirty volume $LogFile restart selected (LSN=%llx page=%u bytes=%llu); awaiting replay\\n",(unsigned long long)v->log_restart.current_lsn,v->log_restart.system_page_size,(unsigned long long)v->log_stream_size);return 0;}
+    if(v->dirty){if(ntfs_discover_logfile(v)){DbgPrint("ntfs: dirty volume has no usable $LogFile restart metadata; recovery cannot proceed\\n");return -1;}if(ntfs_load_log_checkpoint(v)){DbgPrint("ntfs: dirty volume checkpoint record could not be read or validated; refusing mount\\n");return -1;}DbgPrint("ntfs: dirty volume checkpoint loaded (checkpoint LSN=%llx open-attrs=%u dirty-pages=%u transactions=%u); metadata replay pending\\n",(unsigned long long)v->log_checkpoint.checkpoint_lsn,v->log_checkpoint.open_attr_length,v->log_checkpoint.dirty_pages_length,v->log_checkpoint.transaction_length);return 0;}
     if(read_mft_record(v,5,rec)){DbgPrint("ntfs: failed to read/fixup MFT root record 5\\n");return -1;}
     if(le16(rec+20)>=48&&le32(rec+24)<=v->record_size&&(le16(rec+22)&2))v->root_valid=1;
     if(!v->root_valid){DbgPrint("ntfs: MFT record 5 is not a valid directory (flags=%04x first=%u used=%u)\\n",le16(rec+22),le16(rec+20),le32(rec+24));return -1;}
@@ -227,6 +228,38 @@ static int ntfs_discover_logfile(ntfs_volume_t*v){
     if(va&&(!vb||a.current_lsn>=b.current_lsn))best=&a;else best=&b;
     v->log_restart=*best;v->log_stream_size=stream_size;v->log_restart_valid=1;
     return 0;
+}
+
+
+typedef struct { ntfs_volume_t *volume; const uint8_t *record; uint32_t used; } ntfs_log_stream_context;
+static int ntfs_log_stream_read(void *context,uint64_t offset,void *buffer,uint32_t length){
+    ntfs_log_stream_context *s=(ntfs_log_stream_context*)context;
+    if(!s||!s->volume||!s->record||!buffer||!length)return -1;
+    return ntfs_read_attr_stream(s->volume,s->record,s->used,0x80,"",offset,buffer,length,0)==(long long)length?0:-1;
+}
+static int ntfs_load_log_checkpoint(ntfs_volume_t*v){
+    static uint8_t mft_record[65536],page[65536],log_record[65536];
+    ntfs_log_stream_context stream;NTFS_LOG_RECORD_INFO info;uint32_t record_length=0;
+    if(!v||!v->log_restart_valid||!v->log_restart.ntfs_restart_lsn||v->record_size>sizeof mft_record||
+       v->log_restart.file_size>v->log_stream_size||v->log_restart.file_size<((uint64_t)v->log_restart.system_page_size*4u))return -1;
+    if(read_mft_record(v,2,mft_record))return -1;
+    uint32_t used=le32(mft_record+24);if(used>v->record_size||le16(mft_record+20)<48)return -1;
+    stream.volume=v;stream.record=mft_record;stream.used=used;
+    uint64_t data_start=(uint64_t)(v->log_restart.major_version>=2u?0x22u:4u)*v->log_restart.log_page_size;
+    if(data_start>=v->log_restart.file_size||v->log_restart.file_size%v->log_restart.log_page_size)return -1;
+    if(NtfsLogReadRecord(ntfs_log_stream_read,&stream,v->log_restart.file_size,data_start,
+       v->log_restart.ntfs_restart_lsn,v->log_restart.seq_number_bits,v->log_restart.log_page_size,
+       v->sector_size,v->log_restart.record_header_length,(uint16_t)v->log_restart.client_count,
+       page,sizeof page,log_record,sizeof log_record,&record_length,&info))return -1;
+    if(info.client_index!=v->log_restart.ntfs_client_index||
+       info.client_sequence!=v->log_restart.ntfs_client_sequence||
+       info.client_data_length<NTFS_LOG_RESTART_DATA_SIZE||
+       info.header_length>record_length||info.client_data_length>record_length-info.header_length)return -1;
+    if(NtfsLogParseCheckpoint(log_record+info.header_length,info.client_data_length,&v->log_checkpoint))return -1;
+    if(v->log_checkpoint.checkpoint_lsn&&
+       (v->log_checkpoint.checkpoint_lsn<v->log_restart.ntfs_oldest_lsn||
+        v->log_checkpoint.checkpoint_lsn>v->log_restart.current_lsn))return -1;
+    v->log_checkpoint_valid=1;return 0;
 }
 
 static int ntfs_utf8_next(const char **text,uint32_t *cp){

@@ -265,7 +265,7 @@ int NtfsLogParseTransactionTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO
 
 int NtfsLogReadRecord(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,uint64_t data_start,uint64_t lsn,uint32_t sequence_bits,uint32_t page_size,uint32_t sector_size,uint16_t header_length,uint16_t client_count,uint8_t *page,uint32_t page_capacity,uint8_t *record,uint32_t record_capacity,uint32_t *record_length,NTFS_LOG_RECORD_INFO *record_info){
     uint64_t vbo,page_vbo;uint32_t page_off,done=0,total=0;NTFS_LOG_RECORD_PAGE_INFO pi;NTFS_LOG_RECORD_INFO ri;uint8_t header[256];uint32_t expected_pages=0;
-    if(!read_at||!page||!record||!record_length||!record_info||!log_power2(page_size)||page_capacity<page_size||
+    if(!read_at||!page||!record||!record_length||!record_info||record_capacity<0x30u||!log_power2(page_size)||page_capacity<page_size||
        !log_power2(sector_size)||page_size%sector_size||header_length<0x30u||header_length>sizeof(header)||
        !client_count||!file_size||data_start>=file_size||(file_size-data_start)%page_size)return -1;
     *record_length=0;
