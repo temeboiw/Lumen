@@ -5,6 +5,7 @@ typedef uint32_t UINT,DWORD,BOOL,COLORREF; typedef int32_t LONG; typedef intptr_
 #if defined(__i386__)
 #define API __declspec(dllexport) __attribute__((stdcall))
 #define CB __attribute__((stdcall))
+#define CALLBACK CB
 #define IMP __declspec(dllimport) __attribute__((stdcall))
 #else
 #define API __declspec(dllexport)
@@ -220,7 +221,6 @@ API void InitMUILanguage(uint16_t x){(void)x;} API uint16_t GetMUILanguage(void)
    cell format matches the system image-list sizes used by shell/common controls. */
 typedef struct {int used,cx,cy,count,bk;uint32_t pix[128][4096];} IL;
 static IL ils[12];
-static uint32_t mask_tmp[4096];
 static IL*il(HIMAGELIST h){for(int i=0;i<12;i++)if(h==(HIMAGELIST)(uintptr_t)&ils[i]&&ils[i].used)return &ils[i];return 0;}
 API HIMAGELIST ImageList_Create(int x,int y,UINT f,int n,int grow){(void)f;(void)grow;if(x<1||y<1||x>64||y>64||n<0||n>128)return 0;for(int i=0;i<12;i++)if(!ils[i].used){IL*p=&ils[i];z(p,sizeof(*p));p->used=1;p->cx=x;p->cy=y;p->bk=-1;return (HIMAGELIST)(uintptr_t)p;}return 0;}
 API BOOL ImageList_Destroy(HIMAGELIST h){IL*p=il(h);if(!p)return 0;p->used=0;return 1;}
