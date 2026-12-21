@@ -1363,7 +1363,7 @@ int NtfsSetEndOfFile(const char*path,uint64_t size){
     uint64_t parent=0;int data_found=0;uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if(t==0x80&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"")){data_found=1;if(ntfs_ix_childrec[p+8]){if(le16(ntfs_ix_childrec+p+12)&(0x0001u|0x4000u|0x8000u))return -1;uint16_t rc=0;uint64_t clusters=0;if(ix_parse_allocation_runs(ntfs_ix_childrec+p,al,&rc,&clusters))return -1;}}
-        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint16_t vo=le16(ntfs_ix_childrec+p+20);uint32_t vl=le32(ntfs_ix_childrec+p+16);if(vo<=al&&vl>=66&&vl<=al-vo){parent=le64(ntfs_ix_childrec+p+vo);break;}}p+=al;}
+        if(t==0x30&&ntfs_ix_childrec[p+8]==0){uint16_t vo=le16(ntfs_ix_childrec+p+20);uint32_t vl=le32(ntfs_ix_childrec+p+16);if(vo<=al&&vl>=66&&vl<=al-vo){parent=le64(ntfs_ix_childrec+p+vo);}}p+=al;}
     if(!parent||!data_found)return -1;
     ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
     int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
