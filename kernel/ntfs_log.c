@@ -168,6 +168,6 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
         }
         if(apply(context,o,1))return -1;
     }
-    for(uint32_t i=0;i<NTFS_LOG_MAX_TRANSACTIONS;i++)if(skip_lsn[i])return -1;
+    for(uint32_t i=0;i<NTFS_LOG_MAX_TRANSACTIONS;i++)if(skip_lsn[i]&&skip_lsn[i]!=UINT64_MAX)return -1;
     return 0;
 }
