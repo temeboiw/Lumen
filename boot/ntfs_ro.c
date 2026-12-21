@@ -26,24 +26,42 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
     EFI_DEVICE_PATH_NODE *dp = 0;
     if (bs->HandleProtocol(image, &loaded_guid, (void **)&loaded) != EFI_SUCCESS || !loaded || !loaded->DeviceHandle) return 0;
     if (bs->HandleProtocol(loaded->DeviceHandle, &path_guid, (void **)&dp) != EFI_SUCCESS || !dp) return 0;
-    uint8_t parent_path[1024];
-    uint32_t pos = 0, last_hd = 0xFFFFFFFFu;
-    while (pos + 4 <= sizeof parent_path) {
+    uint32_t pos = 0, parent_bytes = 0xFFFFFFFFu;
+    while (pos + 4 <= 4096) {
         uint8_t *n = (uint8_t *)dp + pos;
         uint32_t len = (uint32_t)n[2] | ((uint32_t)n[3] << 8);
-        if (len < 4 || pos + len > sizeof parent_path) break;
-        if (n[0] == 4 && n[1] == 1) last_hd = pos;
+        if (len < 4 || pos + len > 4096) break;
+        if (n[0] == 4 && n[1] == 1) { parent_bytes = pos; break; }
         if (n[0] == 0x7F) break;
         pos += len;
     }
-    if (last_hd == 0xFFFFFFFFu || last_hd + 4 > sizeof parent_path) return 0;
-    for (uint32_t i = 0; i < last_hd; i++) parent_path[i] = ((uint8_t *)dp)[i];
-    parent_path[last_hd] = 0x7F; parent_path[last_hd + 1] = 0xFF;
-    parent_path[last_hd + 2] = 4; parent_path[last_hd + 3] = 0;
-    void *remaining = parent_path;
-    EFI_HANDLE parent = 0;
-    if (!bs->LocateDevicePath || bs->LocateDevicePath(&g_block_io, &remaining, &parent) != EFI_SUCCESS) return 0;
-    return parent;
+    if (parent_bytes == 0xFFFFFFFFu || !parent_bytes) return 0;
+    EFI_HANDLE *paths = 0;
+    UINTN count = 0;
+    if (bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &path_guid, 0, &count, &paths) != EFI_SUCCESS || !paths) return 0;
+    EFI_HANDLE result = 0;
+    for (UINTN i = 0; i < count && !result; i++) {
+        EFI_DEVICE_PATH_NODE *candidate = 0;
+        EFI_BLOCK_IO *io = 0;
+        if (bs->HandleProtocol(paths[i], &path_guid, (void **)&candidate) != EFI_SUCCESS || !candidate) continue;
+        uint32_t q = 0;
+        while (q + 4 <= 4096) {
+            uint8_t *n = (uint8_t *)candidate + q;
+            uint32_t len = (uint32_t)n[2] | ((uint32_t)n[3] << 8);
+            if (len < 4 || q + len > 4096) break;
+            if (n[0] == 0x7F) break;
+            q += len;
+        }
+        if (q != parent_bytes || ((uint8_t *)candidate)[q] != 0x7F || ((uint8_t *)candidate)[q+1] != 0xFF) continue;
+        uint32_t j = 0;
+        for (; j < parent_bytes; j++) if (((uint8_t *)candidate)[j] != ((uint8_t *)dp)[j]) break;
+        if (j != parent_bytes) continue;
+        if (bs->HandleProtocol(paths[i], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent || io->Media->LogicalPartition) continue;
+        result = paths[i];
+    }
+    void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
+    if (free_pool) free_pool(paths);
+    return result;
 }
 
 static int disk_read(EFI_BLOCK_IO *io, uint64_t lba, uint32_t count, void *buffer) {
