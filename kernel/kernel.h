@@ -192,6 +192,11 @@ int ProcStaticDll64(int index, const char **name, uint64_t *base);   /* proc.c: 
 void vfs_init_boot(const BootInfo *bi);
 int NtfsInitializeVolumes(void);
 int NtfsIsMounted(void);
+int NtfsCreatePath(const char *path,int directory);
+int NtfsDeletePath(const char *path);
+int NtfsRenamePath(const char *old_path,const char *new_path);
+int NtfsSetEndOfFile(const char *path,uint64_t size);
+int vfs_rename(const char *old_path,const char *new_path,int replace);
 long long NtfsReadFile(const char *path, uint64_t offset, void *buffer, uint64_t length);
 long long NtfsWriteFile(const char *path, uint64_t offset, const void *buffer, uint64_t length);
 int NtfsGetFileInfo(const char *path, uint64_t *size, int *is_directory);
