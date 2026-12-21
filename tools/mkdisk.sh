@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build a GPT disk with a small FAT16 ESP and a fully populated NTFS Windows volume.
 set -eu
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "mkdisk: aborted at line ${LINENO:-unknown} (exit $rc)" >&2; fi' EXIT
 cd "$(dirname "$0")/.."
 B=build
 IMG=$(printenv LUMEN_DISK 2>/dev/null || printf lumendisk.img)
@@ -27,13 +28,16 @@ echo "Formatting NTFS system partition: $DATA ($DATA_MB MiB)"
 if ! mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$DATA_START" --heads 255 --sectors-per-track 63 "$DATA"; then
   die "mkntfs failed while formatting $DATA; see the mkntfs diagnostics above"
 fi
+echo "Creating NTFS Windows directory tree"
 "$B/ntfs-mkdir" "$DATA" /Windows /Windows/System32 /Windows/System32/config /Windows/System32/drivers /Windows/SysWOW64 /Windows/Temp /Windows/Fonts /Windows/Resources /Windows/Resources/Themes /Windows/Logs /Windows/Prefetch /ProgramData /Users /Users/Default /Program Files /Program Files/Common Files
 printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\n" > "$B/ntfstest.dat"
 ntfscp "$DATA" "$B/ntfstest.dat" /NTFSTEST.BIN
 printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/phase4-seed.txt"
 ntfscp "$DATA" "$B/phase4-seed.txt" /PHASE4.SEED
+echo "Populating EFI system partition"
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT
 mcopy -o -i "$ESP" "$B/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+echo "Copying Windows system files into NTFS"
 put_system() { ntfscp "$DATA" "$1" "$2"; }
 put_system "$B/ntoskrnl.exe" "/Windows/System32/ntoskrnl.exe"
 put_system "$B/hal.dll" "/Windows/System32/hal.dll"
@@ -56,6 +60,7 @@ if [ -d extras ]; then
   done < "$B/lumen-extras.list"
 fi
 [ -f user/readme.txt ] && put_system user/readme.txt "/readme.txt"
+echo "Creating GPT disk container: $IMG"
 truncate -s "$((DISK_SECTORS * 512))" "$IMG"
 sgdisk --clear --new="1:$ESP_START:$((DATA_START - 1))" --typecode=1:EF00 --change-name=1:"Lumen EFI" --new="2:$DATA_START:$DATA_END" --typecode=2:0700 --change-name=2:"Lumen NTFS System" "$IMG" >/dev/null
 dd if="$ESP" of="$IMG" bs=512 seek="$ESP_START" conv=notrunc status=none
