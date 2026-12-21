@@ -63,8 +63,10 @@ fi
 echo "Creating GPT disk container: $IMG"
 truncate -s "$((DISK_SECTORS * 512))" "$IMG"
 python3 tools/mkgpt.py "$IMG" "$ESP_START" "$ESP_SECTORS" "$DATA_START" "$DATA_SECTORS"
-dd if="$ESP" of="$IMG" bs=512 seek="$ESP_START" conv=notrunc status=none
-dd if="$DATA" of="$IMG" bs=512 seek="$DATA_START" conv=notrunc status=none
+echo "Writing EFI partition to disk image"
+dd if="$ESP" of="$IMG" bs=512 seek="$ESP_START" conv=notrunc,sparse status=progress
+echo "Writing NTFS partition to disk image (this copies $DATA_MB MiB)"
+dd if="$DATA" of="$IMG" bs=512 seek="$DATA_START" conv=notrunc,sparse status=progress
 rm -f "$ESP" "$DATA" "$B/lumen-extras.list"
 echo "Created $IMG"
 echo "  GPT partition 1: FAT16 EFI, $ESP_MB MiB, boot manager only"
