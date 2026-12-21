@@ -375,17 +375,17 @@ OLE_RAW_NAMES = ['StringFromGUID2', 'CoRegisterClassObject', 'CoRevokeClassObjec
 USR_STUBS = [
     
     # APIs outside the implemented window/message core remain explicit failures.
-    ('CreatePopupMenu',0,'ns'),
     
     
     
-    ('SetClassLongW',3,'zero'),('GetSystemMenu',2,'zero'),
     
     
-    ('DialogBoxParamW',5,'zero'),('CharNextA',1,'zero'),
-    ('CreateDialogParamW',5,'zero'),
     
-    ('LoadImageW',6,'zero'),
+    
+    
+    
+    
+    
     
     
     
@@ -439,7 +439,7 @@ EXPORT int wsprintfW(WCHAR *out, const WCHAR *fmt, ...) { (void)out; (void)fmt; 
 EXPORT int wsprintfA(char *out, const char *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
 """
 USR_RAW_NAMES += ['wsprintfW', 'wsprintfA']
-USR_RAW_NAMES += ["DestroyWindow","InvalidateRect","SendMessageW","RegisterClassW","RegisterClassExW","UnregisterClassW","GetClassInfoW","GetClassInfoExW","CreateWindowExW","ShowWindow","IsWindow","IsWindowVisible","IsWindowEnabled","EnableWindow","SetWindowTextW","GetWindowTextW","GetWindowTextLengthW","GetWindowRect","GetClientRect","ClientToScreen","ScreenToClient","SetFocus","GetFocus","SetCapture","ReleaseCapture","GetCapture","SetActiveWindow","GetActiveWindow","SetForegroundWindow","GetForegroundWindow","UpdateWindow","SetWindowPos","SetWindowLongW","GetWindowLongW","GetWindow","GetParent","GetDlgItem","FindWindowExW","IsChild","SetDlgItemTextW","GetDlgItemTextW","CheckDlgButton","EndDialog","DefWindowProcW","PostMessageW","PostQuitMessage","PeekMessageW","GetMessageW","DispatchMessageW","BeginPaint","EndPaint","GetDC","ReleaseDC","FillRect","DrawTextW","LoadCursorW","SetCursor","GetSystemMetrics","GetSysColor","GetMessagePos","CallWindowProcW","SetTimer","KillTimer","SystemParametersInfoW","ExitWindowsEx","AllowSetForegroundWindow","LoadStringW","SendMessageTimeoutW","IsDialogMessageW","GetCursorPos","SetCursorPos","IsWindowUnicode","GetWindowThreadProcessId","GetWindowLongPtrW","SetWindowLongPtrW","GetWindowTextLengthA","IsIconic","IsZoomed","BringWindowToTop","GetDesktopWindow","GetTopWindow","RedrawWindow","ValidateRect","GetUpdateRect","AdjustWindowRect","AdjustWindowRectEx","CheckRadioButton","EnableMenuItem","AppendMenuW","TrackPopupMenu","OpenClipboard","EmptyClipboard","SetClipboardData","CloseClipboard","GetWindowTextA","SetWindowTextA","TranslateMessage","MessageBoxW"]
+USR_RAW_NAMES += ['CreatePopupMenu','DestroyMenu','GetMenuItemCount','RemoveMenu','GetMenuStringW','GetClipboardData','IsClipboardFormatAvailable','GetClipboardOwner','GetClipboardSequenceNumber','SetClassLongW','GetSystemMenu','DialogBoxParamW','CreateDialogParamW','LoadImageW','EndDialog','DestroyWindow',"InvalidateRect","SendMessageW","RegisterClassW","RegisterClassExW","UnregisterClassW","GetClassInfoW","GetClassInfoExW","CreateWindowExW","ShowWindow","IsWindow","IsWindowVisible","IsWindowEnabled","EnableWindow","SetWindowTextW","GetWindowTextW","GetWindowTextLengthW","GetWindowRect","GetClientRect","ClientToScreen","ScreenToClient","SetFocus","GetFocus","SetCapture","ReleaseCapture","GetCapture","SetActiveWindow","GetActiveWindow","SetForegroundWindow","GetForegroundWindow","UpdateWindow","SetWindowPos","SetWindowLongW","GetWindowLongW","GetWindow","GetParent","GetDlgItem","FindWindowExW","IsChild","SetDlgItemTextW","GetDlgItemTextW","CheckDlgButton","EndDialog","DefWindowProcW","PostMessageW","PostQuitMessage","PeekMessageW","GetMessageW","DispatchMessageW","BeginPaint","EndPaint","GetDC","ReleaseDC","FillRect","DrawTextW","LoadCursorW","SetCursor","GetSystemMetrics","GetSysColor","GetMessagePos","CallWindowProcW","SetTimer","KillTimer","SystemParametersInfoW","ExitWindowsEx","AllowSetForegroundWindow","LoadStringW","SendMessageTimeoutW","IsDialogMessageW","GetCursorPos","SetCursorPos","IsWindowUnicode","GetWindowThreadProcessId","GetWindowLongPtrW","SetWindowLongPtrW","GetWindowTextLengthA","IsIconic","IsZoomed","BringWindowToTop","GetDesktopWindow","GetTopWindow","RedrawWindow","ValidateRect","GetUpdateRect","AdjustWindowRect","AdjustWindowRectEx","CheckRadioButton","EnableMenuItem","AppendMenuW","TrackPopupMenu","OpenClipboard","EmptyClipboard","SetClipboardData","CloseClipboard","GetWindowTextA","SetWindowTextA","TranslateMessage","MessageBoxW"]
 
 
 # ------------------------------------------------------------------ oleaut32 (ordinal exports) ------------------------------------------------------------------

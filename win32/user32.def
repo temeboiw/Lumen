@@ -70,3 +70,11 @@ EXPORTS
     GetMessageW
     wsprintfW
     wsprintfA
+    DestroyMenu
+    GetMenuItemCount
+    RemoveMenu
+    GetMenuStringW
+    GetClipboardData
+    IsClipboardFormatAvailable
+    GetClipboardOwner
+    GetClipboardSequenceNumber
