@@ -251,24 +251,10 @@ int NtfsLogParseTableHeader(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *o){
     if(last!=o->last_free)return -1;
     return 0;
 }
-int NtfsLogParseOpenAttributeTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *t,NTFS_LOG_OPEN_ATTRIBUTE *out,uint32_t cap,uint32_t *count){
-    if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<0x2Cu||t->used>cap)return -1;
-    *count=0;
-    for(uint32_t i=0;i<t->used;i++){const uint8_t *e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;
-        NTFS_LOG_OPEN_ATTRIBUTE *x=&out[(*count)++];x->file_reference_low=log_u32(e+8);x->file_reference_high=log_u32(e+12);
-        x->open_lsn=log_u64(e+16);x->flags=e[24];x->attribute_type=log_u32(e+28);x->name_length=e[32];
-        if(x->name_length>255u||x->attribute_type==0u)return -1;
-    }return 0;
-}
-int NtfsLogParseDirtyPageTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *t,NTFS_LOG_DIRTY_PAGE *out,uint32_t cap,uint32_t *count){
-    if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<0x24u||t->used>cap)return -1;
-    *count=0;
-    for(uint32_t i=0;i<t->used;i++){const uint8_t *e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;
-        NTFS_LOG_DIRTY_PAGE *x=&out[(*count)++];x->target_attribute=log_u32(e+4);x->transfer_length=log_u32(e+8);x->lcn_count=log_u32(e+12);
-        x->vcn=log_u64(e+20);x->oldest_lsn=log_u64(e+28);
-        if(!x->transfer_length||!x->oldest_lsn||x->lcn_count>8u||0x24u+x->lcn_count*8u>t->entry_size)return -1;
-    }return 0;
-}
+int NtfsLogParseOpenAttributeTableEx(const uint8_t*p,uint32_t n,uint32_t major,NTFS_LOG_TABLE_INFO*t,NTFS_LOG_OPEN_ATTRIBUTE*out,uint32_t cap,uint32_t*count){uint32_t min=major>=1u?0x28u:0x2Cu;if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<min||t->used>cap)return -1;*count=0;for(uint32_t i=0;i<t->used;i++){const uint8_t*e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;NTFS_LOG_OPEN_ATTRIBUTE*x=&out[(*count)++];x->file_reference_low=log_u32(e+8);x->file_reference_high=log_u32(e+12);x->open_lsn=log_u64(e+16);x->flags=e[24];x->attribute_type=major>=1u?log_u32(e+4):log_u32(e+28);x->name_length=major>=1u?e[25]:e[32];if(x->name_length>255u||!x->attribute_type||!x->open_lsn)return -1;}return 0;}
+int NtfsLogParseOpenAttributeTable(const uint8_t*p,uint32_t n,NTFS_LOG_TABLE_INFO*t,NTFS_LOG_OPEN_ATTRIBUTE*out,uint32_t cap,uint32_t*count){return NtfsLogParseOpenAttributeTableEx(p,n,0,t,out,cap,count);}
+int NtfsLogParseDirtyPageTableEx(const uint8_t*p,uint32_t n,uint32_t major,NTFS_LOG_TABLE_INFO*t,NTFS_LOG_DIRTY_PAGE*out,uint32_t cap,uint32_t*count){uint32_t base=major>=1u?0x20u:0x24u;if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<base||t->used>cap)return -1;*count=0;for(uint32_t i=0;i<t->used;i++){const uint8_t*e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;NTFS_LOG_DIRTY_PAGE*x=&out[(*count)++];x->target_attribute=log_u32(e+4);x->transfer_length=log_u32(e+8);x->lcn_count=log_u32(e+12);x->vcn=log_u64(e+(major>=1u?16u:20u));x->oldest_lsn=log_u64(e+(major>=1u?24u:28u));if(!x->transfer_length||!x->oldest_lsn||x->lcn_count>8u||base+x->lcn_count*8u>t->entry_size)return -1;}return 0;}
+int NtfsLogParseDirtyPageTable(const uint8_t*p,uint32_t n,NTFS_LOG_TABLE_INFO*t,NTFS_LOG_DIRTY_PAGE*out,uint32_t cap,uint32_t*count){return NtfsLogParseDirtyPageTableEx(p,n,0,t,out,cap,count);}
 int NtfsLogParseTransactionTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *t,NTFS_LOG_TRANSACTION_ENTRY *out,uint32_t cap,uint32_t *count){
     if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<0x28u||t->used>cap)return -1;
     *count=0;
@@ -300,11 +286,11 @@ int NtfsLogExtractTableDump(const uint8_t *p,uint32_t length,const NTFS_LOG_RECO
     uint32_t header=0x20u+((lcns?lcns:1u)*8u);
     if(redo!=expected||undo!=NTFS_LOG_OP_NOOP||lcns>8u||header>length||redo_off<header||redo_off>length)return -1;
     uint32_t available=length-redo_off;
-    if(redo_len>available||available>capacity)return -1;
+    if(redo_len>available||redo_len<NTFS_LOG_RESTART_TABLE_HEADER||redo_len>capacity)return -1;
     if(available<NTFS_LOG_RESTART_TABLE_HEADER)return -1;
     uint32_t entry_size=log_u16(p+redo_off),used=log_u16(p+redo_off+2);
-    if(entry_size<4u||entry_size>4096u||used>(available-NTFS_LOG_RESTART_TABLE_HEADER)/entry_size)return -1;
-    uint32_t table_bytes=NTFS_LOG_RESTART_TABLE_HEADER+used*entry_size;
+    if(entry_size<4u||entry_size>4096u||used>(redo_len-NTFS_LOG_RESTART_TABLE_HEADER)/entry_size)return -1;
+    uint32_t table_bytes=NTFS_LOG_RESTART_TABLE_HEADER+used*entry_size;if(table_bytes>redo_len)return -1;
     for(uint32_t i=0;i<table_bytes;i++)out[i]=p[redo_off+i];
     *out_length=table_bytes;
     return 0;

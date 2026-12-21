@@ -131,7 +131,9 @@ typedef struct { uint32_t transaction_id, state, undo_records, undo_length; uint
 int NtfsLogParseCheckpoint(const uint8_t *data,uint32_t length,NTFS_LOG_CHECKPOINT *out);
 int NtfsLogParseTableHeader(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *out);
 int NtfsLogSelectRedoLsn(uint64_t checkpoint_lsn,const NTFS_LOG_DIRTY_PAGE *dirty_pages,uint32_t dirty_count,const NTFS_LOG_TRANSACTION_ENTRY *transactions,uint32_t transaction_count,uint64_t current_lsn,uint64_t *redo_lsn);
+int NtfsLogParseOpenAttributeTableEx(const uint8_t *data,uint32_t length,uint32_t restart_major,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_OPEN_ATTRIBUTE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseOpenAttributeTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_OPEN_ATTRIBUTE *entries,uint32_t capacity,uint32_t *count);
+int NtfsLogParseDirtyPageTableEx(const uint8_t *data,uint32_t length,uint32_t restart_major,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_DIRTY_PAGE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseDirtyPageTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_DIRTY_PAGE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseTransactionTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_TRANSACTION_ENTRY *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogExtractTableDump(const uint8_t *client_data,uint32_t length,const NTFS_LOG_RECORD_INFO *record,uint16_t expected_operation,uint8_t *output,uint32_t capacity,uint32_t *output_length);
