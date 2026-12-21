@@ -44,6 +44,7 @@ typedef struct {
     uint32_t transaction_count, record_count;
 } NTFS_LOG_TRACKER;
 
+int NtfsLogLsnToOffset(uint64_t lsn, uint32_t sequence_bits, uint64_t log_file_size, uint64_t *offset);
 int NtfsLogParseRestartPage(const uint8_t *page, uint32_t page_length, uint32_t sector_size, NTFS_LOG_RESTART_INFO *out);
 int NtfsLogParseRecordPage(const uint8_t *page, uint32_t page_length, uint32_t sector_size, NTFS_LOG_RECORD_PAGE_INFO *out);
 int NtfsLogParseRecordHeader(const uint8_t *record, uint32_t available, uint16_t header_length, uint16_t client_count, NTFS_LOG_RECORD_INFO *out);
@@ -85,7 +86,10 @@ int NtfsLogTrackRecord(NTFS_LOG_TRACKER *tracker, const NTFS_LOG_RECORD_INFO *re
 #define NTFS_LOG_OP_TRANSACTION_TABLE_DUMP 32u
 #define NTFS_LOG_OP_UPDATE_RECORD_DATA_ROOT 33u
 #define NTFS_LOG_OP_UPDATE_RECORD_DATA_ALLOCATION 34u
-#define NTFS_LOG_OP_MAX 34u
+#define NTFS_LOG_OP_UPDATE_RELATIVE_DATA_IN_INDEX 35u
+#define NTFS_LOG_OP_UPDATE_RELATIVE_DATA_IN_INDEX2 36u
+#define NTFS_LOG_OP_ZERO_END_OF_FILE_RECORD 37u
+#define NTFS_LOG_OP_MAX 37u
 
 typedef struct {
     uint64_t lsn, previous_lsn, undo_next_lsn, target_vcn, target_file_reference;

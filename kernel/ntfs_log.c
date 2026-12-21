@@ -14,6 +14,11 @@ static int log_usa_valid(const uint8_t *p,uint32_t length,uint32_t sector,uint32
     for(uint32_t i=1;i<usa_count;i++)if(log_u16(p+i*sector-2u)!=seq)return 0;
     return 1;
 }
+int NtfsLogLsnToOffset(uint64_t lsn,uint32_t seqbits,uint64_t size,uint64_t *offset){
+    if(!offset||seqbits<3u||seqbits>63u||!size)return -1;
+    uint32_t offbits=64u-seqbits;uint64_t mask=(1ULL<<offbits)-1u;uint64_t off=(lsn&mask)<<3;
+    if(off>=size)return -1;*offset=off;return 0;
+}
 int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTFS_LOG_RESTART_INFO *o){
     if(!p||!o||length<512u||length>65536u||!log_power2(length)||!log_power2(sector)||length%sector||!log_equal(p,(const uint8_t*)"RSTR",4))return -1;
     uint32_t usa_off=log_u16(p+4),usa_count=log_u16(p+6);
@@ -21,12 +26,13 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
     uint32_t system=log_u32(p+16),logpage=log_u32(p+20);
     uint16_t restart=log_u16(p+24),minor=log_u16(p+26),major=log_u16(p+28);
     if(system!=length||!log_power2(system)||!log_power2(logpage)||logpage<sector||logpage>65536u||
-       (major!=1u)||(minor>1u)||restart<usa_off+usa_count*2u||(restart&7u)||restart>length-0x2Cu)return -1;
+       (major<1u||major>2u)||(major==1u&&minor==0u)||restart<usa_off+usa_count*2u||(restart&7u)||restart>length-0x2Cu)return -1;
     const uint8_t *a=p+restart;
     uint16_t clients=log_u16(a+8),free_list=log_u16(a+10),in_use=log_u16(a+12),area_flags=log_u16(a+14);
     uint32_t seqbits=log_u32(a+16);uint16_t area_len=log_u16(a+20),client_off=log_u16(a+22);
     uint64_t file_size=log_u64(a+24);uint32_t last_len=log_u32(a+32);
     uint16_t rec_header=log_u16(a+36),data_off=log_u16(a+38);uint32_t revision=log_u32(a+40);
+    uint32_t expected_seq=67u;for(uint64_t fs=file_size;fs;fs>>=1)expected_seq--;if(seqbits!=expected_seq)return -1;
     if(!clients||clients>NTFS_LOG_MAX_CLIENTS||(free_list!=NTFS_LOG_NO_CLIENT&&free_list>=clients)||
        (in_use!=NTFS_LOG_NO_CLIENT&&in_use>=clients)||client_off<0x2Cu||(client_off&7u)||
        area_len<client_off||area_len>length-restart||clients>(area_len-client_off)/0xA0u||restart>length-area_len||(area_flags&~3u)||
