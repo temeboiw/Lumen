@@ -67,7 +67,10 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
         NtfsRoParentStats[5]++;
         if (bs->HandleProtocol(paths[i], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
         NtfsRoParentStats[6]++;
-        /* Device-path ancestry is stronger than LogicalPartition on firmware that\n         * exposes the parent handle with a partition-marked media descriptor. */\n        NtfsRoParentStats[7]++;\n        result = paths[i];
+        /* Device-path ancestry is stronger than LogicalPartition on firmware that
+         * exposes the parent handle with a partition-marked media descriptor. */
+        NtfsRoParentStats[7]++;
+        result = paths[i];
     }
     void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
     if (free_pool) free_pool(paths);
