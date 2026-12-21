@@ -79,10 +79,10 @@ int main(void){
     need(ri.current_lsn==0x1000&&ri.ntfs_client_index==0&&ri.ntfs_restart_lsn==0x900,"restart LSN and NTFS client");
     need(ri.clean&&ri.file_size==1024u*1024u&&ri.record_header_length==0x30,"restart parameters");
     need(NTFS_LOG_CLIENT_RECORD_SIZE==0xA0u,"LFS client record uses 0xA0-byte stride");
-    memcpy(bad,restart,sizeof bad);p16(bad+0x50+20,0xD0);need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject undersized client array");
+    uint8_t bad[4096];memcpy(bad,restart,sizeof bad);p16(bad+0x50+20,0xD0);need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject undersized client array");
 
     uint64_t logoff=0;need(NtfsLogLsnToOffset(0x1000,47,1024u*1024u,&logoff)==0&&logoff==0x8000,"LSN to circular log offset");need(NtfsLogLsnToOffset(0xFFFFFFFFFFFFFFFFULL,47,65536u,&logoff)<0,"reject out-of-range LSN offset");
-    uint8_t bad[4096];memcpy(bad,restart,sizeof bad);p16(bad+511,0x1234);
+    memcpy(bad,restart,sizeof bad);p16(bad+511,0x1234);
     need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject torn restart sector");
     memcpy(bad,restart,sizeof bad);p32(bad+16,2048);
     need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject invalid system page size");
