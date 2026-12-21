@@ -440,6 +440,7 @@ EXPORT int wsprintfW(WCHAR *out, const WCHAR *fmt, ...) { (void)out; (void)fmt; 
 EXPORT int wsprintfA(char *out, const char *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
 """
 USR_RAW_NAMES += ['wsprintfW', 'wsprintfA']
+USR_RAW_NAMES += ['SetWindowLongW','GetWindowLongW','IsWindowEnabled','SetWindowPos','SetDlgItemTextW','GetDlgItemTextW','CheckDlgButton','EndDialog','FindWindowExW','DialogBoxParamW','CreateDialogParamW']
 
 
 # ------------------------------------------------------------------ oleaut32 (ordinal exports) ------------------------------------------------------------------
