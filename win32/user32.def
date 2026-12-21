@@ -44,6 +44,7 @@ EXPORTS
     DestroyWindow
     CreateDialogParamW
     SetTimer
+    KillTimer
     SetWindowTextW
     PostQuitMessage
     SetForegroundWindow
