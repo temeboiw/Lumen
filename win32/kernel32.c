@@ -1012,14 +1012,18 @@ EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
     return p;
 }
 static int k32_directory_module_name(const char *name) {
-    const char *base = name;
-    for (const char *p = name; *p; ++p) if (*p == '\\\\' || *p == '/') base = p + 1;
-    size_t n = k_strlen(base);
-    while (n && (base[n - 1] == '\\\\' || base[n - 1] == '/')) --n;
-    if (n != 8 && n != 7) return 0;
-    const char *want = n == 8 ? "system32" : "syswow64";
-    for (size_t i = 0; i < n; ++i) { char c = base[i]; if (c >= 'A' && c <= 'Z') c = (char)(c + 32); if (c != want[i]) return 0; }
-    return 1;
+    const char *end = name + k_strlen(name);
+    while (end > name && (end[-1] == '\\\\' || end[-1] == '/')) --end;
+    const char *base = end;
+    while (base > name && base[-1] != '\\\\' && base[-1] != '/') --base;
+    if ((size_t)(end - base) != 8) return 0;
+    static const char *const dirs[] = { "system32", "syswow64" };
+    for (unsigned d = 0; d < 2; ++d) {
+        unsigned i;
+        for (i = 0; i < 8; ++i) { char c = base[i]; if (c >= 'A' && c <= 'Z') c = (char)(c + 32); if (c != dirs[d][i]) break; }
+        if (i == 8) return 1;
+    }
+    return 0;
 }
 static HANDLE k32_load_a(const char *name, DWORD flags) {
     uint32_t err = 0, lf = 0;
