@@ -23,7 +23,10 @@ truncate -s "$ESP_MB"M "$ESP"; truncate -s "$DATA_MB"M "$DATA"
 ESP_START=2048; ESP_SECTORS=$((ESP_MB * 2048)); DATA_START=$((ESP_START + ESP_SECTORS))
 DATA_SECTORS=$((DATA_MB * 2048)); DATA_END=$((DATA_START + DATA_SECTORS - 1)); DISK_SECTORS=$((DATA_END + 34))
 mkfs.fat -F 16 -S 512 -n LUMEN_EFI "$ESP" >/dev/null
-mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$DATA_START" --heads 255 --sectors-per-track 63 "$DATA" >/dev/null 2>&1
+echo "Formatting NTFS system partition: $DATA ($DATA_MB MiB)"
+if ! mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$DATA_START" --heads 255 --sectors-per-track 63 "$DATA"; then
+  die "mkntfs failed while formatting $DATA; see the mkntfs diagnostics above"
+fi
 "$B/ntfs-mkdir" "$DATA" /Windows /Windows/System32 /Windows/System32/config /Windows/System32/drivers /Windows/SysWOW64 /Windows/Temp /Windows/Fonts /Windows/Resources /Windows/Resources/Themes /Windows/Logs /Windows/Prefetch /ProgramData /Users /Users/Default /Program Files /Program Files/Common Files
 printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\n" > "$B/ntfstest.dat"
 ntfscp "$DATA" "$B/ntfstest.dat" /NTFSTEST.BIN
