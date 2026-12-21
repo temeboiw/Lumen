@@ -1100,6 +1100,133 @@ static int ntfs_free_cluster(ntfs_volume_t*v,uint64_t cluster){
     int result=(cluster<16||cluster>=v->total_sectors/(v->cluster_size/v->sector_size)||ntfs_cluster_is_metadata(v,cluster))?-1:ntfs_bitmap_update(v,cluster,0);
     ntfs_volume_unlock(v);return result;
 }
+
+static int ntfs_split_parent(const char*path,char parent[96],char name[96]){
+    size_t n=strlen(path);if(!n||n>=96||path[0]!='/')return -1;
+    int slash=-1;for(size_t i=0;i<n;i++)if(path[i]=='/')slash=(int)i;
+    if(slash<0||(size_t)(n-slash-1)>=96||n==(size_t)slash+1)return -1;
+    size_t pn=slash?((size_t)slash):1;memcpy(parent,path,pn);parent[pn]=0;
+    memcpy(name,path+slash+1,n-(size_t)slash);return 0;
+}
+static int ntfs_encode_filename(const char*name,uint16_t*out,uint32_t*units){
+    const char*p=name;uint32_t n=0;
+    while(*p){uint32_t cp;if(ntfs_utf8_next(&p,&cp)||cp=='/'||cp=='\\'||cp==':'||cp=='*'||cp=='?'||cp=='"'||cp=='<'||cp=='>'||cp=='|')return -1;
+        if(cp<=0xFFFFu){if(n>=255)return -1;out[n++]=(uint16_t)cp;}
+        else{if(n+2>255)return -1;cp-=0x10000u;out[n++]=(uint16_t)(0xD800u+(cp>>10));out[n++]=(uint16_t)(0xDC00u+(cp&0x3FFu));}
+    }
+    if(!n||(name[0]=='.'&&(!name[1]||(name[1]=='.'&&!name[2]))))return -1;*units=n;return 0;
+}
+static int ntfs_build_new_record(ntfs_volume_t*v,uint64_t recno,uint64_t parent,const char*name,int directory,uint64_t*outref){
+    static uint16_t wide[255];uint32_t units=0;if(ntfs_encode_filename(name,wide,&units))return -1;
+    if(read_mft_record(v,recno,ntfs_ix_childrec))return -1;
+    uint32_t first=le16(ntfs_ix_childrec+20),allocated=le32(ntfs_ix_childrec+28);
+    uint32_t fn_value=66u+units*2u,fn_attr=ix_align8(24u+fn_value);
+    uint32_t total=96u+fn_attr+24u+(directory?72u:0u)+4u;
+    if(first<48||first>allocated||total>allocated-first)return -1;
+    uint8_t*r=ntfs_ix_childrec;ix_put16(r+22,(uint16_t)(1u|(directory?2u:0u)));
+    uint32_t p=first;
+    memset(r+p,0,96);ix_put32(r+p,0x10);ix_put32(r+p+4,96);r[p+8]=0;ix_put32(r+p+16,72);ix_put16(r+p+20,24);p+=96;
+    memset(r+p,0,fn_attr);ix_put32(r+p,0x30);ix_put32(r+p+4,fn_attr);r[p+8]=0;ix_put32(r+p+16,fn_value);ix_put16(r+p+20,24);
+    uint8_t*k=r+p+24;ix_put64(k,parent);ix_put32(k+56,directory?0x10u:0x80u);k[64]=(uint8_t)units;k[65]=1;
+    for(uint32_t i=0;i<units;i++)ix_put16(k+66+i*2,wide[i]);p+=fn_attr;
+    memset(r+p,0,24);ix_put32(r+p,0x80);ix_put32(r+p+4,24);r[p+8]=0;ix_put32(r+p+16,0);ix_put16(r+p+20,24);p+=24;
+    if(directory){
+        memset(r+p,0,72);ix_put32(r+p,0x90);ix_put32(r+p+4,72);r[p+8]=0;ix_put32(r+p+16,48);ix_put16(r+p+20,24);
+        uint8_t*x=r+p+24;ix_put32(x,0x30);ix_put32(x+4,1);ix_put32(x+8,v->cluster_size);x[12]=1;
+        ix_put32(x+16,16);ix_put32(x+20,32);ix_put32(x+24,32);
+        ix_put16(x+40,16);ix_put16(x+44,2);p+=72;
+    }
+    ix_put32(r+p,0xFFFFFFFFu);ix_put32(r+24,p+4);
+    if(ntfs_write_mft_record(v,recno,r))return -1;
+    *outref=((uint64_t)le16(r+16)<<48)|recno;return 0;
+}
+int NtfsCreatePath(const char*path,int directory){
+    if(!path||!NtfsIsMounted())return -1;char parent[96],name[96];if(ntfs_split_parent(path,parent,name))return -1;
+    ntfs_volume_t*v=&volumes[ntfs_mount_index];if(v->dirty)return -1;
+    uint64_t parent_ref=0,existing=0;if(ntfs_find_path(v,parent,&parent_ref))return -1;
+    if(ntfs_find_path(v,path,&existing)==0)return -1;
+    if(read_checked_mft_reference(v,parent_ref,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u))return -1;
+    ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
+    long long recno=ntfs_allocate_mft_record(v);int result=-1;uint64_t child_ref=0;
+    if(recno>=24&&!ntfs_build_new_record(v,(uint64_t)recno,parent_ref,name,directory,&child_ref)&&!ix_mutate(v,parent_ref,child_ref,0))result=0;
+    if(result&&recno>=24&&!v->dirty)ntfs_free_mft_record(v,(uint64_t)recno);
+    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);
+    if(!result)ntfs_dir_cache_valid=0;return result;
+}
+static int ntfs_update_file_name(uint8_t*rec,uint64_t old_parent,const uint16_t*wide,uint32_t units,uint64_t new_parent){
+    uint32_t used=le32(rec+24),first=le16(rec+20);
+    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x30&&rec[p+8]==0){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo>al||vl>al-vo||vl<66)return -1;uint8_t*k=rec+p+vo;
+            if(le64(k)==old_parent){
+                uint32_t nv=66u+units*2u,na=ix_align8((uint32_t)vo+nv);
+                if(ix_resize_attr(rec,&used,p,na))return -1;
+                ix_put32(rec+p+16,nv);ix_put64(rec+p+vo,new_parent);k=rec+p+vo;k[64]=(uint8_t)units;
+                for(uint32_t i=0;i<units;i++)ix_put16(k+66+i*2,wide[i]);
+                return 0;
+            }
+        }p+=al;
+    }return -1;
+}
+static int ntfs_free_mft_record_tx(ntfs_volume_t*v,uint64_t recno){
+    if(!v||recno<24||recno>0xFFFFFFFFULL||read_mft_record(v,recno,ntfs_ix_childrec))return -1;
+    uint16_t seq=(uint16_t)(le16(ntfs_ix_childrec+16)+1);if(!seq)seq=1;ix_put16(ntfs_ix_childrec+16,seq);
+    ix_put16(ntfs_ix_childrec+22,(uint16_t)(le16(ntfs_ix_childrec+22)&~1u));
+    uint32_t first=le16(ntfs_ix_childrec+20);if(first<48||first+4>v->record_size)return -1;
+    ix_put32(ntfs_ix_childrec+24,first+4);ix_put32(ntfs_ix_childrec+first,0xFFFFFFFFu);
+    if(ntfs_write_mft_record(v,recno,ntfs_ix_childrec)||read_mft_record(v,0,ntfs_ix_rec))return -1;
+    uint64_t mft_ref=(uint64_t)le16(ntfs_ix_rec+16)<<48,byte=recno>>3;uint8_t value=0;
+    if(ntfs_read_attr_stream(v,ntfs_ix_rec,le32(ntfs_ix_rec+24),0xB0,"",byte,&value,1,0)!=1)return -1;
+    value&=(uint8_t)~(1u<<(recno&7));return ntfs_write_attr_stream(v,mft_ref,0xB0,"",byte,&value,1)==1?0:-1;
+}
+static int ntfs_free_file_clusters_tx(ntfs_volume_t*v,uint64_t ref){
+    if(read_checked_mft_reference(v,ref,ntfs_ix_childrec))return -1;
+    uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
+    for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
+        if(t==0x80&&ntfs_ix_childrec[p+8]&&ntfs_ix_childrec[p+9]==0){
+            if(le16(ntfs_ix_childrec+p+12)&(0x0001u|0x4000u|0x8000u))return -1;
+            uint16_t count=0;uint64_t clusters=0;if(ix_parse_allocation_runs(ntfs_ix_childrec+p,al,&count,&clusters))return -1;
+            for(uint16_t i=0;i<count;i++)for(uint64_t j=0;j<ntfs_ix_runs[i].len;j++)if(ntfs_bitmap_update(v,ntfs_ix_runs[i].lcn+j,0))return -1;
+        }p+=al;
+    }return 0;
+}
+int NtfsDeletePath(const char*path){
+    if(!path||!NtfsIsMounted()||!strcmp(path,"/"))return -1;ntfs_volume_t*v=&volumes[ntfs_mount_index];if(v->dirty)return -1;
+    char par[96],base[96];if(ntfs_split_parent(path,par,base))return -1;
+    uint64_t child=0,parent=0;if(ntfs_find_path(v,path,&child)||ntfs_find_path(v,par,&parent))return -1;
+    if(read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
+    int isdir=(le16(ntfs_ix_childrec+22)&2u)!=0;if(isdir){int count=0;if(NtfsGetDirectoryCount(path,&count)||count)return -1;}
+    ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
+    int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
+        if(!ix_mutate_body(v,parent,child,1)&&!ntfs_free_file_clusters_tx(v,child)&&!ntfs_free_mft_record_tx(v,child&0x0000FFFFFFFFFFFFULL))result=0;
+        int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
+        if(!result)ntfs_set_volume_dirty(v,0);else if(!modified)ntfs_set_volume_dirty(v,0);
+    }
+    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
+}
+int NtfsRenamePath(const char*old_path,const char*new_path){
+    if(!old_path||!new_path||!NtfsIsMounted()||!strcmp(old_path,"/")||!strcmp(new_path,"/"))return -1;
+    ntfs_volume_t*v=&volumes[ntfs_mount_index];if(v->dirty)return -1;
+    char old_parent_path[96],old_name[96],new_parent_path[96],new_name[96];
+    if(ntfs_split_parent(old_path,old_parent_path,old_name)||ntfs_split_parent(new_path,new_parent_path,new_name))return -1;
+    uint64_t child=0,old_parent=0,new_parent=0,collision=0;
+    if(ntfs_find_path(v,old_path,&child)||ntfs_find_path(v,old_parent_path,&old_parent)||ntfs_find_path(v,new_parent_path,&new_parent))return -1;
+    if(ntfs_find_path(v,new_path,&collision)==0)return -1;
+    if(read_checked_mft_reference(v,new_parent,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u)||
+       read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
+    if((le16(ntfs_ix_childrec+22)&2u)&&strlen(new_parent_path)>strlen(old_path)&&!strncmp(old_path,new_parent_path,strlen(old_path)))return -1;
+    static uint16_t wide[255];uint32_t units=0;if(ntfs_encode_filename(new_name,wide,&units))return -1;
+    ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
+    int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
+        if(!ix_mutate_body(v,old_parent,child,1)&&!read_checked_mft_reference(v,child,ntfs_ix_childrec)&&
+           !ntfs_update_file_name(ntfs_ix_childrec,old_parent,wide,units,new_parent)&&
+           !ntfs_write_mft_record(v,child&0x0000FFFFFFFFFFFFULL,ntfs_ix_childrec)&&
+           !ix_mutate_body(v,new_parent,child,0))result=0;
+        int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
+        if(!result)ntfs_set_volume_dirty(v,0);else if(!modified)ntfs_set_volume_dirty(v,0);
+    }
+    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
+}
+
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
     if(!path||(!buffer&&length))return -1;
     if(!length)return 0;
