@@ -387,11 +387,15 @@ static int ldr_load_name(const char *name, uint32_t flags, int depth) {
     /* LoadLibrary on a directory is a normal failed load, not a DLL search.
        Do not turn C:\\Windows\\System32 into System32.dll and repeatedly
        walk NTFS when a caller retries the same invalid directory load. */
-    const char *base = name;
-    for (const char *p = name; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
-    if (!strchr(base, '.') &&
-        (!strcmp(base, "System32") || !strcmp(base, "system32") ||
-         !strcmp(base, "SysWOW64") || !strcmp(base, "syswow64"))) return -E_NOMOD;
+    const char *path_base = name;
+    int has_extension = 0;
+    for (const char *p = name; *p; p++) {
+        if (*p == '/' || *p == '\\') path_base = p + 1;
+        else if (*p == '.') has_extension = 1;
+    }
+    if (!has_extension &&
+        (!strcmp(path_base, "System32") || !strcmp(path_base, "system32") ||
+         !strcmp(path_base, "SysWOW64") || !strcmp(path_base, "syswow64"))) return -E_NOMOD;
     if (ldr_norm(name, stem, sizeof stem)) return -E_INVAL;
     int idx = ldr_find(stem);
     if (idx >= 0) { S->m[idx].ref++; return idx; }
