@@ -9,6 +9,7 @@ typedef uint32_t UINT,DWORD,BOOL,COLORREF; typedef int32_t LONG; typedef intptr_
 #else
 #define API __declspec(dllexport)
 #define CB
+#define CALLBACK CB
 #define IMP __declspec(dllimport)
 #endif
 #define WM_NCCREATE 0x81
