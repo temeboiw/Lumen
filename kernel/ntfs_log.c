@@ -213,3 +213,52 @@ int NtfsLogAssembleRecordPages(const uint8_t *const *pages,const NTFS_LOG_RECORD
     }
     return -1;
 }
+
+
+int NtfsLogParseCheckpoint(const uint8_t *p,uint32_t n,NTFS_LOG_CHECKPOINT *o){
+    if(!p||!o||n<NTFS_LOG_RESTART_DATA_SIZE)return -1;
+    o->major_version=log_u32(p);o->minor_version=log_u32(p+4);o->checkpoint_lsn=log_u64(p+8);
+    o->open_attr_lsn=log_u64(p+16);o->attr_names_lsn=log_u64(p+24);o->dirty_pages_lsn=log_u64(p+32);o->transaction_lsn=log_u64(p+40);
+    o->open_attr_length=log_u32(p+48);o->attr_names_length=log_u32(p+52);o->dirty_pages_length=log_u32(p+56);o->transaction_length=log_u32(p+60);
+    if(o->major_version>1u||o->minor_version>0xFFFFu)return -1;
+    if((o->open_attr_length&&!o->open_attr_lsn)||(o->attr_names_length&&!o->attr_names_lsn)||
+       (o->dirty_pages_length&&!o->dirty_pages_lsn)||(o->transaction_length&&!o->transaction_lsn))return -1;
+    return 0;
+}
+int NtfsLogParseTableHeader(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *o){
+    if(!p||!o||n<0x18u)return -1;
+    o->entry_size=log_u16(p);o->used=log_u16(p+2);o->total=log_u16(p+4);
+    o->free_goal=log_u32(p+12);o->first_free=log_u32(p+16);o->last_free=log_u32(p+20);
+    if(o->entry_size<4u||o->entry_size>4096u||o->used>o->total||
+       (uint64_t)0x18u+(uint64_t)o->used*o->entry_size>n)return -1;
+    if(o->first_free!=0xFFFFFFFFu&&o->first_free>=o->total)return -1;
+    if(o->last_free!=0xFFFFFFFFu&&o->last_free>=o->total)return -1;
+    return 0;
+}
+int NtfsLogParseOpenAttributeTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *t,NTFS_LOG_OPEN_ATTRIBUTE *out,uint32_t cap,uint32_t *count){
+    if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<0x2Cu||t->used>cap)return -1;
+    *count=0;
+    for(uint32_t i=0;i<t->used;i++){const uint8_t *e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;
+        NTFS_LOG_OPEN_ATTRIBUTE *x=&out[(*count)++];x->file_reference_low=log_u32(e+8);x->file_reference_high=log_u32(e+12);
+        x->open_lsn=log_u64(e+16);x->flags=e[24];x->attribute_type=log_u32(e+28);x->name_length=e[32];
+        if(x->name_length>255u||x->attribute_type==0u)return -1;
+    }return 0;
+}
+int NtfsLogParseDirtyPageTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *t,NTFS_LOG_DIRTY_PAGE *out,uint32_t cap,uint32_t *count){
+    if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<0x24u||t->used>cap)return -1;
+    *count=0;
+    for(uint32_t i=0;i<t->used;i++){const uint8_t *e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;
+        NTFS_LOG_DIRTY_PAGE *x=&out[(*count)++];x->target_attribute=log_u32(e+4);x->transfer_length=log_u32(e+8);x->lcn_count=log_u32(e+12);
+        x->vcn=log_u64(e+20);x->oldest_lsn=log_u64(e+28);
+        if(!x->transfer_length||!x->oldest_lsn||x->lcn_count>8u||0x24u+x->lcn_count*8u>t->entry_size)return -1;
+    }return 0;
+}
+int NtfsLogParseTransactionTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO *t,NTFS_LOG_TRANSACTION_ENTRY *out,uint32_t cap,uint32_t *count){
+    if(!p||!t||!count||(!out&&cap)||NtfsLogParseTableHeader(p,n,t)||t->entry_size<0x28u||t->used>cap)return -1;
+    *count=0;
+    for(uint32_t i=0;i<t->used;i++){const uint8_t *e=p+0x18u+i*t->entry_size;if(log_u32(e)!=0xFFFFFFFFu)continue;
+        NTFS_LOG_TRANSACTION_ENTRY *x=&out[(*count)++];x->transaction_id=i;x->state=e[4];x->first_lsn=log_u64(e+8);x->previous_lsn=log_u64(e+16);
+        x->undo_next_lsn=log_u64(e+24);x->undo_records=log_u32(e+32);x->undo_length=log_u32(e+36);
+        if(x->state>3u||!x->first_lsn)return -1;
+    }return 0;
+}

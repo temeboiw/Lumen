@@ -39,6 +39,21 @@ static void make_operation(NTFS_LOG_OPERATION*o,uint8_t*p,uint32_t tx,uint64_t l
 }
 
 int main(void){
+
+    uint8_t checkpoint[64]={0};NTFS_LOG_CHECKPOINT ck;
+    p32(checkpoint,1);p32(checkpoint+4,0);p64(checkpoint+8,0x1000);p64(checkpoint+16,0x1100);p64(checkpoint+24,0x1200);p64(checkpoint+32,0x1300);p64(checkpoint+40,0x1400);
+    p32(checkpoint+48,0x48);p32(checkpoint+52,0x20);p32(checkpoint+56,0x28);p32(checkpoint+60,0x28);
+    need(NtfsLogParseCheckpoint(checkpoint,sizeof checkpoint,&ck)==0&&ck.checkpoint_lsn==0x1000&&ck.dirty_pages_length==0x28,"parse NTFS checkpoint restart data");
+    p64(checkpoint+16,0);need(NtfsLogParseCheckpoint(checkpoint,sizeof checkpoint,&ck)<0,"reject checkpoint dump without LSN");
+    uint8_t tablebuf[256]={0};NTFS_LOG_TABLE_INFO ti;uint32_t parsed_count=0;
+    p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,2);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x20,0x1234);p64(tablebuf+0x28,0x2000);p32(tablebuf+0x34,0x80);tablebuf[0x38]=3;
+    NTFS_LOG_OPEN_ATTRIBUTE oa[2];need(NtfsLogParseOpenAttributeTable(tablebuf,0x48,&ti,oa,2,&parsed_count)==0&&parsed_count==1&&oa[0].attribute_type==0x80&&oa[0].open_lsn==0x2000,"parse open attribute checkpoint table");
+    memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,1);p64(tablebuf+0x2C,8);p64(tablebuf+0x34,0x3000);
+    NTFS_LOG_DIRTY_PAGE dp[2];need(NtfsLogParseDirtyPageTable(tablebuf,0x48,&ti,dp,2,&parsed_count)==0&&parsed_count==1&&dp[0].oldest_lsn==0x3000&&dp[0].vcn==8,"parse dirty page checkpoint table");
+    memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x28);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);tablebuf[0x1C]=2;p64(tablebuf+0x20,0x4000);p64(tablebuf+0x28,0x3F00);p64(tablebuf+0x30,0x3E00);p32(tablebuf+0x38,2);p32(tablebuf+0x3C,64);
+    NTFS_LOG_TRANSACTION_ENTRY te[2];need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)==0&&parsed_count==1&&te[0].state==2&&te[0].undo_next_lsn==0x3E00,"parse transaction checkpoint table");
+    p16(tablebuf+2,2);need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject truncated transaction table");
+
     uint8_t restart[4096];NTFS_LOG_RESTART_INFO ri;make_restart(restart);
     need(NtfsLogParseRestartPage(restart,sizeof restart,512,&ri)==0,"valid restart page");
     need(ri.current_lsn==0x1000&&ri.ntfs_client_index==0&&ri.ntfs_restart_lsn==0x900,"restart LSN and NTFS client");
