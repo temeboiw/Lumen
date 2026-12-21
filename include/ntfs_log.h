@@ -49,3 +49,60 @@ int NtfsLogParseRecordPage(const uint8_t *page, uint32_t page_length, uint32_t s
 int NtfsLogParseRecordHeader(const uint8_t *record, uint32_t available, uint16_t header_length, uint16_t client_count, NTFS_LOG_RECORD_INFO *out);
 void NtfsLogTrackerInitialize(NTFS_LOG_TRACKER *tracker);
 int NtfsLogTrackRecord(NTFS_LOG_TRACKER *tracker, const NTFS_LOG_RECORD_INFO *record);
+
+#define NTFS_LOG_OP_NOOP 0u
+#define NTFS_LOG_OP_COMPENSATION 1u
+#define NTFS_LOG_OP_INITIALIZE_FILE_RECORD 2u
+#define NTFS_LOG_OP_DEALLOCATE_FILE_RECORD 3u
+#define NTFS_LOG_OP_WRITE_END_FILE_RECORD 4u
+#define NTFS_LOG_OP_CREATE_ATTRIBUTE 5u
+#define NTFS_LOG_OP_DELETE_ATTRIBUTE 6u
+#define NTFS_LOG_OP_UPDATE_RESIDENT_VALUE 7u
+#define NTFS_LOG_OP_UPDATE_NONRESIDENT_VALUE 8u
+#define NTFS_LOG_OP_UPDATE_MAPPING_PAIRS 9u
+#define NTFS_LOG_OP_DELETE_DIRTY_CLUSTERS 10u
+#define NTFS_LOG_OP_SET_ATTRIBUTE_SIZES 11u
+#define NTFS_LOG_OP_ADD_INDEX_ROOT 12u
+#define NTFS_LOG_OP_DELETE_INDEX_ROOT 13u
+#define NTFS_LOG_OP_ADD_INDEX_ALLOCATION 14u
+#define NTFS_LOG_OP_DELETE_INDEX_ALLOCATION 15u
+#define NTFS_LOG_OP_WRITE_END_INDEX_BUFFER 16u
+#define NTFS_LOG_OP_SET_INDEX_VCN_ROOT 17u
+#define NTFS_LOG_OP_SET_INDEX_VCN_ALLOCATION 18u
+#define NTFS_LOG_OP_UPDATE_FILENAME_ROOT 19u
+#define NTFS_LOG_OP_UPDATE_FILENAME_ALLOCATION 20u
+#define NTFS_LOG_OP_SET_BITMAP_BITS 21u
+#define NTFS_LOG_OP_CLEAR_BITMAP_BITS 22u
+#define NTFS_LOG_OP_HOTFIX 23u
+#define NTFS_LOG_OP_END_TOP_LEVEL 24u
+#define NTFS_LOG_OP_PREPARE_TRANSACTION 25u
+#define NTFS_LOG_OP_COMMIT_TRANSACTION 26u
+#define NTFS_LOG_OP_FORGET_TRANSACTION 27u
+#define NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE 28u
+#define NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP 29u
+#define NTFS_LOG_OP_ATTRIBUTE_NAMES_DUMP 30u
+#define NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP 31u
+#define NTFS_LOG_OP_TRANSACTION_TABLE_DUMP 32u
+#define NTFS_LOG_OP_UPDATE_RECORD_DATA_ROOT 33u
+#define NTFS_LOG_OP_UPDATE_RECORD_DATA_ALLOCATION 34u
+#define NTFS_LOG_OP_MAX 34u
+
+typedef struct {
+    uint64_t lsn, previous_lsn, undo_next_lsn, target_vcn, target_file_reference;
+    uint32_t transaction_id;
+    uint16_t redo_operation, undo_operation, redo_offset, redo_length, undo_offset, undo_length, target_attribute;
+    const uint8_t *client_data;
+    uint32_t client_data_length;
+} NTFS_LOG_OPERATION;
+
+typedef struct {
+    uint32_t transaction_id;
+    uint8_t committed, forgotten, prepared, used;
+} NTFS_LOG_TX_STATE;
+
+typedef int (*NTFS_LOG_APPLY)(void *context, const NTFS_LOG_OPERATION *operation, int undo);
+
+int NtfsLogDecodeOperation(const uint8_t *client_data, uint32_t length, const NTFS_LOG_RECORD_INFO *record, NTFS_LOG_OPERATION *out);
+int NtfsLogValidateOperation(const NTFS_LOG_OPERATION *operation);
+int NtfsLogBuildTransactionStates(const NTFS_LOG_OPERATION *operations, uint32_t count, NTFS_LOG_TX_STATE *states, uint32_t capacity, uint32_t *state_count);
+int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *operations, uint32_t count, NTFS_LOG_APPLY apply, void *context);
