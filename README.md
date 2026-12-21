@@ -293,3 +293,7 @@ The block-device class exposes `IoFlushBlocks`. VirtIO block negotiates and subm
 ### Phase 5.3 log record format correction
 
 The NTFS client-data decoder now follows the on-disk `LOG_REC_HDR` layout: the target VCN is at offset 0x18, LCN-follow count at 0x0E, record/attribute/cluster offsets at 0x10/0x12/0x14, and the optional page-LCN vector starts at 0x20. Payload offsets are validated against the complete variable-sized header (including the mandatory first LCN slot). This corrects the earlier generic decoder's incorrect target-field offsets. It remains a parser correction, not a claim that full NTFS replay is finished.
+
+### Phase 5.3 — dirty-volume log discovery
+
+The NTFS mount path now bootstraps the MFT on dirty volumes, locates MFT record 2 (`$LogFile`), reads both LFS restart pages, validates them with the existing restart-page parser, and selects the valid checkpoint with the greatest current LSN. This is intentionally not described as crash recovery: dirty volumes remain unmounted until log-record reconstruction and metadata redo/undo are implemented.
