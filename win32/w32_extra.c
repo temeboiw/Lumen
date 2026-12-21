@@ -32,6 +32,8 @@ typedef int32_t HRESULT;
 #else
 #define EXPORT __declspec(dllexport)
 #endif
+/* Variadic Win32 APIs use cdecl on x86; do not apply stdcall here. */
+#define EXPORTC __declspec(dllexport)
 
 static long long sc(long long n, long long a, long long b, long long c) {
 #if defined(__i386__)
