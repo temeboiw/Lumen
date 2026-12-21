@@ -19,6 +19,33 @@ static int bytes_equal(const uint8_t *a, const uint8_t *b, uint32_t n) { for (ui
 static uint32_t gpt_crc32(const uint8_t*p,uint32_t n){uint32_t c=0xFFFFFFFFu;while(n--){c^=*p++;for(uint32_t i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}return ~c;}
 uint32_t NtfsRoScanStats[7];
 
+static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
+    static EFI_GUID loaded_guid = {0x5B1B31A1,0x9562,0x11D2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
+    static EFI_GUID path_guid = {0x09576E91,0x6D3F,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
+    EFI_LOADED_IMAGE_PROTOCOL *loaded = 0;
+    EFI_DEVICE_PATH_NODE *dp = 0;
+    if (bs->HandleProtocol(image, &loaded_guid, (void **)&loaded) != EFI_SUCCESS || !loaded || !loaded->DeviceHandle) return 0;
+    if (bs->HandleProtocol(loaded->DeviceHandle, &path_guid, (void **)&dp) != EFI_SUCCESS || !dp) return 0;
+    uint8_t parent_path[1024];
+    uint32_t pos = 0, last_hd = 0xFFFFFFFFu;
+    while (pos + 4 <= sizeof parent_path) {
+        uint8_t *n = (uint8_t *)dp + pos;
+        uint32_t len = (uint32_t)n[2] | ((uint32_t)n[3] << 8);
+        if (len < 4 || pos + len > sizeof parent_path) break;
+        if (n[0] == 4 && n[1] == 1) last_hd = pos;
+        if (n[0] == 0x7F) break;
+        pos += len;
+    }
+    if (last_hd == 0xFFFFFFFFu || last_hd + 4 > sizeof parent_path) return 0;
+    for (uint32_t i = 0; i < last_hd; i++) parent_path[i] = ((uint8_t *)dp)[i];
+    parent_path[last_hd] = 0x7F; parent_path[last_hd + 1] = 0xFF;
+    parent_path[last_hd + 2] = 4; parent_path[last_hd + 3] = 0;
+    void *remaining = parent_path;
+    EFI_HANDLE parent = 0;
+    if (!bs->LocateDevicePath || bs->LocateDevicePath(&g_block_io, &remaining, &parent) != EFI_SUCCESS) return 0;
+    return parent;
+}
+
 static int disk_read(EFI_BLOCK_IO *io, uint64_t lba, uint32_t count, void *buffer) {
     if (!io || !io->Media || !io->Media->MediaPresent || !count || io->Media->BlockSize < 512 || io->Media->BlockSize > NTFS_MAX_SECTOR) return -1;
     if (lba > io->Media->LastBlock || (uint64_t)count - 1 > io->Media->LastBlock - lba) return -1;
@@ -49,19 +76,21 @@ static int ntfs_geometry(EFI_BLOCK_IO *io, uint64_t first, uint64_t last, NTFS_R
 
 /* Finds a GPT Microsoft Basic Data partition with a valid NTFS boot sector.
  * Whole-disk Block I/O handles only: logical partition handles are skipped. */
-EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out) {
+EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME *out) {
     if (!bs || !out) return EFI_ERR(2);
     EFI_HANDLE *handles = 0; UINTN count = 0;
     EFI_STATUS st = bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &g_block_io, 0, &count, &handles);
     if (st != EFI_SUCCESS) return st;
     if (!handles || !count) return EFI_ERR(14);
+    EFI_HANDLE parent = parent_disk_handle(bs, image);
     uint8_t sector[NTFS_MAX_SECTOR];
     uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
     int found = 0;
     uint32_t whole=0,gpt=0,header_ok=0,entries_ok=0,basic=0,ntfs=0;
-    for (UINTN h=0; h<count && !found; h++) {
+    for (UINTN h=0; h<count + (parent ? 1u : 0u) && !found; h++) {
+        EFI_HANDLE candidate = h < count ? handles[h] : parent;
         EFI_BLOCK_IO *io = 0;
-        if (bs->HandleProtocol(handles[h], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
+        if (bs->HandleProtocol(candidate, &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
         if (io->Media->LogicalPartition) continue;
         whole++;
         uint32_t bps = io->Media->BlockSize;
@@ -86,7 +115,7 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out) {
             if (!first || last < first || first < first_usable || last > last_usable || last > io->Media->LastBlock) continue;
             if (!ntfs_geometry(io, first, last, out)) {
                 ntfs++;
-                out->disk_handle = handles[h]; found = 1; break;
+                out->disk_handle = candidate; found = 1; break;
             }
         }
     }
