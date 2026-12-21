@@ -194,7 +194,7 @@ int NtfsInitializeVolumes(void);
 int NtfsIsMounted(void);
 int NtfsCreatePath(const char *path,int directory);
 int NtfsDeletePath(const char *path);
-int NtfsRenamePath(const char *old_path,const char *new_path);
+int NtfsRenamePath(const char *old_path,const char *new_path,int replace);
 int NtfsSetEndOfFile(const char *path,uint64_t size);
 int vfs_rename(const char *old_path,const char *new_path,int replace);
 int vfs_set_eof(const char *path,uint64_t size);
