@@ -22,6 +22,20 @@ static void make_restart(uint8_t*p){
 static void make_record(uint8_t*p,uint32_t tx,uint64_t lsn,uint64_t prev){
     memset(p,0,64);p64(p,lsn);p64(p+8,prev);p64(p+16,0);p32(p+24,4);p16(p+28,1);p16(p+30,0);p32(p+32,1);p32(p+36,tx);p16(p+40,0);memcpy(p+48,"DATA",4);
 }
+
+typedef struct { uint32_t count; uint64_t lsn[16]; uint8_t undo[16]; } replay_trace;
+static int trace_apply(void *ctx,const NTFS_LOG_OPERATION *o,int undo){
+    replay_trace*t=(replay_trace*)ctx;if(t->count>=16)return -1;t->lsn[t->count]=o->lsn;t->undo[t->count]=(uint8_t)undo;t->count++;return 0;
+}
+static void make_op_data(uint8_t*p,uint16_t redo,uint16_t undo){
+    memset(p,0,40);p16(p,redo);p16(p+2,undo);p16(p+4,32);p16(p+6,4);p16(p+8,36);p16(p+10,4);p16(p+12,0x80);
+    p64(p+16,4);p64(p+24,0x1000000005ULL);memcpy(p+32,"REDO",4);memcpy(p+36,"UNDO",4);
+}
+static void make_operation(NTFS_LOG_OPERATION*o,uint8_t*p,uint32_t tx,uint64_t lsn,uint16_t redo,uint16_t undo){
+    NTFS_LOG_RECORD_INFO r;memset(&r,0,sizeof r);r.record_type=1;r.transaction_id=tx;r.this_lsn=lsn;r.client_data_length=40;
+    make_op_data(p,redo,undo);need(NtfsLogDecodeOperation(p,40,&r,o)==0,"decode operation fixture");
+}
+
 int main(void){
     uint8_t restart[4096];NTFS_LOG_RESTART_INFO ri;make_restart(restart);
     need(NtfsLogParseRestartPage(restart,sizeof restart,512,&ri)==0,"valid restart page");
@@ -51,6 +65,6 @@ int main(void){
     need(NtfsLogParseRecordHeader(raw,sizeof raw,0x30,1,&r)==0&&NtfsLogTrackRecord(&tracker,&r)==0,"track transaction continuation");
     need(tracker.transaction_count==1&&tracker.record_count==2&&tracker.transactions[0].first_lsn==0x3000&&tracker.transactions[0].last_lsn==0x3100,"transaction chain summary");
     need(NtfsLogTrackRecord(&tracker,&r)<0,"reject duplicate last LSN");
-    puts("NTFS LOG STRUCTURAL TEST PASS");
+    NTFS_LOG_OPERATION ops[4];uint8_t payload[4][40];\n    make_operation(&ops[0],payload[0],10,0x4000,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);\n    make_operation(&ops[1],payload[1],10,0x4100,NTFS_LOG_OP_COMMIT_TRANSACTION,NTFS_LOG_OP_NOOP);\n    make_operation(&ops[2],payload[2],20,0x4200,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);\n    make_operation(&ops[3],payload[3],20,0x4300,NTFS_LOG_OP_NOOP,NTFS_LOG_OP_NOOP);\n    NTFS_LOG_TX_STATE txs[8];uint32_t tx_count=0;need(NtfsLogBuildTransactionStates(ops,4,txs,8,&tx_count)==0&&tx_count==2,"reconstruct transaction states");\n    replay_trace trace={0};need(NtfsLogReplayOperations(ops,4,trace_apply,&trace)==0,"redo committed and undo incomplete transactions");\n    need(trace.count==2&&trace.lsn[0]==0x4000&&!trace.undo[0]&&trace.lsn[1]==0x4200&&trace.undo[1],"redo forward and undo reverse selection");\n    uint8_t comp_data[4]={0};p16(comp_data,NTFS_LOG_OP_COMPENSATION);p16(comp_data+2,NTFS_LOG_OP_NOOP);NTFS_LOG_RECORD_INFO cr={0};cr.record_type=1;cr.transaction_id=20;cr.this_lsn=0x4400;cr.client_undo_next_lsn=0x4200;cr.client_data_length=4;NTFS_LOG_OPERATION comp;need(NtfsLogDecodeOperation(comp_data,4,&cr,&comp)==0,"decode compensation log record");\n    ops[3]=comp;trace.count=0;need(NtfsLogReplayOperations(ops,4,trace_apply,&trace)==0,"replay with compensation record");need(trace.count==1&&trace.lsn[0]==0x4000,"compensation prevents repeated undo");\n    uint8_t invalid_data[40];make_op_data(invalid_data,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);p16(invalid_data+4,39);p16(invalid_data+6,4);NTFS_LOG_RECORD_INFO ir={0};ir.record_type=1;ir.transaction_id=1;ir.this_lsn=1;ir.client_data_length=40;need(NtfsLogDecodeOperation(invalid_data,40,&ir,&comp)<0,"reject operation data bounds");\n    puts("NTFS LOG RECOVERY ENGINE TEST PASS");
     return 0;
 }
