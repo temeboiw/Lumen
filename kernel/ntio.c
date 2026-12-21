@@ -451,6 +451,7 @@ int64_t NtIoSystemService(uint64_t user_request) {
     } else if (r.operation==NT_IO_FLUSH) {
         status=lookup(current,r.handle)?ST_SUCCESS:ST_INVALID_HANDLE;
     } else if (r.operation==NT_IO_CLOSE) status=close_handle(current,r.handle);
+    if(r.operation==NT_IO_SET_INFORMATION&&r.information_class==10u&&status!=ST_SUCCESS)DbgPrint("ntio: rename request rejected status=%08x handle=%llx buffer=%llx length=%llu\n",status,(unsigned long long)r.handle,(unsigned long long)r.buffer,(unsigned long long)r.length);
     r.status=status;
     memcpy((void *)(uintptr_t)user_request,&r,sizeof r);
     return (int64_t)(int32_t)status;
