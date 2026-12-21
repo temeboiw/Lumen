@@ -49,9 +49,11 @@ static int ntfs_geometry(EFI_BLOCK_IO *io, uint64_t first, uint64_t last, NTFS_R
 /* Finds a GPT Microsoft Basic Data partition with a valid NTFS boot sector.
  * Whole-disk Block I/O handles only: logical partition handles are skipped. */
 EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out) {
+    if (!bs || !out) return EFI_ERR(2);
     EFI_HANDLE *handles = 0; UINTN count = 0;
     EFI_STATUS st = bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &g_block_io, 0, &count, &handles);
-    if (st != EFI_SUCCESS || !handles || !count) return st;
+    if (st != EFI_SUCCESS) return st;
+    if (!handles || !count) return EFI_ERR(14);
     uint8_t sector[NTFS_MAX_SECTOR];
     uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
     int found = 0;

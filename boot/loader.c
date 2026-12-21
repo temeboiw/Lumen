@@ -245,6 +245,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
     say("  NTFS system volume mounted read-only by EFI\n");
     ntfs_load_map();
     say("  NTFS system file map loaded\n");
+    EFI_FILE_PROTOCOL *root = 0;
 
     /* ---- graphics: pick the largest <=1920x1080 32-bit mode ---- */
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
