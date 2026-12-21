@@ -1378,7 +1378,7 @@ long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64
         uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
         for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)break;if(t==0x80&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"")){needs_promotion=ntfs_ix_childrec[p+8]==0;break;}p+=al;}
     }
-    uint64_t end=offset+length;if((end>size||needs_promotion)&&NtfsSetEndOfFile(path,end>size?end:size))return -1;
+    uint64_t end=offset+length;if((end>size||needs_promotion)&&vfs_set_eof(path,end>size?end:size))return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++){
         if((int)i!=ntfs_mount_index||!volumes[i].valid||!volumes[i].root_valid||volumes[i].dirty)continue;
         ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);
