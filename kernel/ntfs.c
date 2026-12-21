@@ -1228,23 +1228,31 @@ int NtfsDeletePath(const char*path){
     }
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
 }
-int NtfsRenamePath(const char*old_path,const char*new_path){
+int NtfsRenamePath(const char*old_path,const char*new_path,int replace){
     if(!old_path||!new_path||!NtfsIsMounted()||!strcmp(old_path,"/")||!strcmp(new_path,"/"))return -1;
     ntfs_volume_t*v=&volumes[ntfs_mount_index];if(v->dirty)return -1;
     char old_parent_path[96],old_name[96],new_parent_path[96],new_name[96];
     if(ntfs_split_parent(old_path,old_parent_path,old_name)||ntfs_split_parent(new_path,new_parent_path,new_name))return -1;
     uint64_t child=0,old_parent=0,new_parent=0,collision=0;
     if(ntfs_find_path(v,old_path,&child)||ntfs_find_path(v,old_parent_path,&old_parent)||ntfs_find_path(v,new_parent_path,&new_parent))return -1;
-    if(!ntfs_find_path(v,new_path,&collision)&&collision!=child)return -1;
+    int have_target=!ntfs_find_path(v,new_path,&collision)&&collision!=child;
+    if(have_target&&!replace)return -1;
     if(old_parent==5){if(read_mft_record(v,5,ntfs_ix_rec))return -1;old_parent=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
     if(new_parent==5){if(read_mft_record(v,5,ntfs_ix_rec))return -1;new_parent=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
     if(read_checked_mft_reference(v,new_parent,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u)||
        read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
-    if((le16(ntfs_ix_childrec+22)&2u)&&strlen(new_parent_path)>strlen(old_path)&&!strncmp(old_path,new_parent_path,strlen(old_path)))return -1;
+    int source_dir=(le16(ntfs_ix_childrec+22)&2u)!=0;
+    if(source_dir&&strlen(new_parent_path)>strlen(old_path)&&!strncmp(old_path,new_parent_path,strlen(old_path)))return -1;
+    if(have_target){
+        if(read_checked_mft_reference(v,collision,ntfs_ix_rec))return -1;
+        int target_dir=(le16(ntfs_ix_rec+22)&2u)!=0;if(target_dir!=source_dir)return -1;
+        if(target_dir){int count=0;if(NtfsGetDirectoryCount(new_path,&count)||count)return -1;}
+    }
     static uint16_t wide[255];uint32_t units=0;if(ntfs_encode_filename(new_name,wide,&units))return -1;
     ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
     int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
-        if(!ix_mutate_body(v,old_parent,child,1)&&!read_checked_mft_reference(v,child,ntfs_ix_childrec)&&
+        int target_okay=!have_target||(!ix_mutate_body(v,new_parent,collision,1)&&!ntfs_free_file_clusters_tx(v,collision)&&!ntfs_free_mft_record_tx(v,collision&0x0000FFFFFFFFFFFFULL));
+        if(target_okay&&!ix_mutate_body(v,old_parent,child,1)&&!read_checked_mft_reference(v,child,ntfs_ix_childrec)&&
            !ntfs_update_file_name(ntfs_ix_childrec,old_parent,wide,units,new_parent)&&
            !ntfs_write_mft_record(v,child&0x0000FFFFFFFFFFFFULL,ntfs_ix_childrec)&&
            !ix_mutate_body(v,new_parent,child,0))result=0;
