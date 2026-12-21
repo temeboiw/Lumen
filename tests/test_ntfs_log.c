@@ -77,11 +77,11 @@ int main(void){
     need(NtfsLogReplayOperations(ops,5,trace_apply,&trace)==0,"redo all history and undo incomplete transactions");
     need(trace.count==5&&trace.lsn[0]==0x4000&&!trace.undo[0]&&trace.lsn[1]==0x4200&&!trace.undo[1]&&trace.lsn[2]==0x4400&&!trace.undo[2]&&trace.lsn[3]==0x4400&&trace.undo[3]&&trace.lsn[4]==0x4200&&trace.undo[4],"redo history forward and undo losers reverse");
     uint8_t comp_data[4]={0};p16(comp_data,NTFS_LOG_OP_COMPENSATION);p16(comp_data+2,NTFS_LOG_OP_NOOP);
-    NTFS_LOG_RECORD_INFO cr={0};cr.record_type=1;cr.transaction_id=20;cr.this_lsn=0x4500;cr.client_undo_next_lsn=0;cr.client_data_length=4;
+    NTFS_LOG_RECORD_INFO cr={0};cr.record_type=1;cr.transaction_id=20;cr.this_lsn=0x4300;cr.client_undo_next_lsn=0;cr.client_data_length=4;
     NTFS_LOG_OPERATION comp;need(NtfsLogDecodeOperation(comp_data,4,&cr,&comp)==0,"decode compensation log record");
-    ops[4]=comp;trace.count=0;
+    ops[3]=comp;trace.count=0;
     need(NtfsLogReplayOperations(ops,5,trace_apply,&trace)==0,"redo compensation and continue undo");
-    need(trace.count==5&&trace.lsn[4]==0x4200&&trace.undo[4],"compensation record redo and undo-next chain");
+    need(trace.count==5&&trace.lsn[2]==0x4300&&!trace.undo[2]&&trace.lsn[4]==0x4400&&trace.undo[4],"compensation record redo and undo-next chain");
     uint8_t invalid_data[40];make_op_data(invalid_data,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);
     p16(invalid_data+4,39);p16(invalid_data+6,4);NTFS_LOG_RECORD_INFO ir={0};ir.record_type=1;ir.transaction_id=1;ir.this_lsn=1;ir.client_data_length=40;
     need(NtfsLogDecodeOperation(invalid_data,40,&ir,&comp)<0,"reject operation data bounds");
