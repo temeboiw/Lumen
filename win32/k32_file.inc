@@ -148,6 +148,20 @@ static int32_t k32_nt_close(HANDLE h){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.op
 static int32_t k32_nt_io(HANDLE h,void*b,DWORD n,DWORD*done,int wr){DWORD total=0;while(total<n){DWORD take=n-total;if(take>1048576u)take=1048576u;NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=wr?NT_IO_WRITE_FILE:NT_IO_READ_FILE;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)((uint8_t*)b+total);r.length=take;r.byte_offset=INT64_MIN;int32_t st=k32_nt_call(&r);total+=r.information;if(st){if(done)*done=total;return st;}if(r.information<take)break;}if(done)*done=total;return 0;}
 static int32_t k32_nt_query(HANDLE h,K32_NT_STANDARD*z){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_QUERY_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)z;r.length=sizeof(*z);r.information_class=5;return k32_nt_call(&r);}
 static int32_t k32_nt_set(HANDLE h,uint32_t cls,void*b,DWORD n){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_SET_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)b;r.length=n;r.information_class=cls;return k32_nt_call(&r);}
+static int32_t k32_nt_set_rename(HANDLE h,void *buffer,DWORD length){
+#if defined(__i386__) || defined(_M_IX86)
+    uint8_t native_info[530];const uint8_t *src=(const uint8_t *)buffer;uint32_t name_bytes;
+    if(!buffer||length<12u)return (int32_t)0xC000000Du;
+    memcpy(&name_bytes,src+8,4);
+    if((name_bytes&1u)||name_bytes>510u||12u+name_bytes>length)return (int32_t)0xC000000Du;
+    memset(native_info,0,sizeof native_info);native_info[0]=src[0];
+    uint32_t root32;memcpy(&root32,src+4,4);uint64_t root=root32;
+    memcpy(native_info+8,&root,8);memcpy(native_info+16,&name_bytes,4);memcpy(native_info+20,src+12,name_bytes);
+    return k32_nt_set(h,10,native_info,20u+name_bytes);
+#else
+    return k32_nt_set(h,10,buffer,length);
+#endif
+}
 static DWORD k32_nt_error(int32_t s){switch((uint32_t)s){case 0xC0000034u:return ERROR_FILE_NOT_FOUND;case 0xC0000035u:return ERROR_FILE_EXISTS;case 0xC0000033u:return ERROR_INVALID_NAME;case 0xC0000022u:return ERROR_ACCESS_DENIED;case 0xC0000043u:return ERROR_SHARING_VIOLATION;case 0xC0000103u:case 0xC00000BAu:return ERROR_DIRECTORY;case 0xC00000BBu:return ERROR_NOT_SUPPORTED;case 0xC000009Au:return ERROR_NOT_ENOUGH_MEMORY;case 0xC000007Fu:return ERROR_DISK_FULL;case 0xC0000008u:return ERROR_INVALID_HANDLE;case 0xC0000023u:return ERROR_INSUFFICIENT_BUFFER;default:return ERROR_ACCESS_DENIED;}}
 
 static int lstat_(const char*lp,dirent_t*d){HANDLE h=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(lp,0x80000080u,7,1,LUMEN_FILE_DIRECTORY_FILE,&h);if(st==(int32_t)0xC0000103u)st=k32_nt_open(lp,0x80000080u,7,1,0,&h);if(st)return -1;st=k32_nt_query(h,&z);k32_nt_close(h);if(st)return -1;memset(d,0,sizeof *d);d->type=z.directory?2:1;d->size=z.eof;return 0;}
@@ -239,7 +253,7 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
 typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
 typedef struct { uint8_t DeleteFile; } K32_SET_FILE_DISPOSITION_INFO;
-EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==3?10u:cls==4?13u:cls==6?20u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==3?10u:cls==4?13u:cls==6?20u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=cls==3?k32_nt_set_rename((HANDLE)f->nt_handle,buffer,size):k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
 EXPORT BOOL FlushFileBuffers(HANDLE h){if(is_console(h))return 1;FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_FLUSH;r.handle=f->nt_handle;int32_t st=k32_nt_call(&r);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
@@ -281,12 +295,11 @@ EXPORT BOOL MoveFileExW(const WCHAR*from,const WCHAR*to,DWORD flags){
     int32_t st=k32_nt_open(oldp,0x00010000u,7,1,opt,&h);if(st){g_last_error=k32_nt_error(st);return 0;}
     WCHAR wide[96];int wn=MultiByteToWideChar(65001,0,newp,-1,wide,96);
     if(wn<=1){k32_nt_close(h);g_last_error=ERROR_INVALID_NAME;return 0;}
-    uint8_t info[512];memset(info,0,sizeof info);info[0]=(flags&1u)?1u:0u;
-    uint32_t root_off=sizeof(uintptr_t)==8?8u:4u,len_off=root_off+(uint32_t)sizeof(uintptr_t),name_off=len_off+4u;
-    uintptr_t root=0;uint32_t bytes=(uint32_t)(wn-1)*2u;
-    if(name_off+bytes>sizeof info){k32_nt_close(h);g_last_error=ERROR_FILENAME_EXCED_RANGE;return 0;}
-    memcpy(info+root_off,&root,sizeof root);memcpy(info+len_off,&bytes,4);memcpy(info+name_off,wide,bytes);
-    st=k32_nt_set(h,10,info,name_off+bytes);int32_t cs=k32_nt_close(h);
+    uint8_t info[530];memset(info,0,sizeof info);info[0]=(flags&1u)?1u:0u;
+    uint64_t root=0;uint32_t bytes=(uint32_t)(wn-1)*2u;
+    if(20u+bytes>sizeof info){k32_nt_close(h);g_last_error=ERROR_FILENAME_EXCED_RANGE;return 0;}
+    memcpy(info+8,&root,8);memcpy(info+16,&bytes,4);memcpy(info+20,wide,bytes);
+    st=k32_nt_set(h,10,info,20u+bytes);int32_t cs=k32_nt_close(h);
     if(st||cs){g_last_error=k32_nt_error(st?st:cs);return 0;}return 1;
 }
 
