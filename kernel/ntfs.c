@@ -1271,7 +1271,7 @@ static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_siz
             ntfs_ix_runs[i].len=retain;keep-=retain;
         }
         uint16_t w=0;for(uint16_t i=0;i<run_count;i++)if(ntfs_ix_runs[i].len)ntfs_ix_runs[w++]=ntfs_ix_runs[i];run_count=w;
-    }else if(new_clusters>old_clusters){
+    }else if(nonresident&&new_clusters>old_clusters){
         uint64_t need=new_clusters-old_clusters,start=16;
         if(run_count)start=ntfs_ix_runs[run_count-1].lcn+ntfs_ix_runs[run_count-1].len;
         uint32_t chosen=0;
@@ -1294,7 +1294,6 @@ static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_siz
     }
     uint8_t mapping[16384];uint32_t mapping_len=0;
     if(new_clusters&&ix_encode_allocation_runs(run_count,mapping,sizeof mapping,&mapping_len))return -1;
-    uint32_t attr_offset=le16(rec+data_attr+20);
     if(!new_clusters){
         if(ix_resize_attr(rec,&used,data_attr,24))return -1;
         rec[data_attr+8]=0;ix_put32(rec+data_attr+16,0);ix_put16(rec+data_attr+20,24);
@@ -1341,17 +1340,17 @@ int NtfsSetEndOfFile(const char*path,uint64_t size){
 }
 
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
-    if(!path||(!buffer&&length))return -1;
+    if(!path||(!buffer&&length)||offset>UINT64_MAX-length)return -1;
     if(!length)return 0;
+    uint64_t size=0;int directory=0;
+    if(NtfsGetFileInfo(path,&size,&directory)||directory)return -1;
+    if(offset+length>size&&NtfsSetEndOfFile(path,offset+length))return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++){
         if((int)i!=ntfs_mount_index||!volumes[i].valid||!volumes[i].root_valid||volumes[i].dirty)continue;
-        ntfs_volume_t*v=&volumes[i];
-        ntfs_volume_lock(v);
+        ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);
         long long result=-1;uint64_t ref=0;
-        if(!v->dirty&&!ntfs_find_path(v,path,&ref))
-            result=ntfs_write_record_data(v,ref,offset,(const uint8_t*)buffer,length);
-        ntfs_volume_unlock(v);
-        if(result>=0)return result;
+        if(!v->dirty&&!ntfs_find_path(v,path,&ref))result=ntfs_write_record_data(v,ref,offset,(const uint8_t*)buffer,length);
+        ntfs_volume_unlock(v);if(result>=0)return result;
     }
     return -1;
 }
