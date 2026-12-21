@@ -40,7 +40,7 @@ ntfscp "$DATA" "$B/phase4-seed.txt" /PHASE4.SEED
 # Stage the complete boot tree on the ESP. The boot manager currently reads its
 # kernel and boot files from this FAT32 volume through UEFI Simple File System.
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/EFI/LUMEN ::/Windows ::/Windows/System32 ::/Windows/System32/drivers ::/Windows/System32/config ::/Windows/SysWOW64
-mc() { mcopy -i "$ESP" "$@" </dev/null; }
+mc() { mcopy -o -i "$ESP" "$@" </dev/null; }
 mc "$B/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mc "$B/BOOTX64.EFI" ::/EFI/LUMEN/bootmgfw.efi
 S=::/Windows/System32
