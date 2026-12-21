@@ -214,6 +214,7 @@ API int FillRect(void*hdc,const RECT*r,void*brush){(void)brush;int i=dc_index(hd
 #define DT_SINGLELINE 0x20
 #define DT_CALCRECT 0x400
 API int DrawTextW(void*hdc,const WCHAR*text,int count,RECT*r,UINT flags){int i=dc_index(hdc);if(i<-2||!text||!r)return 0;int x,y;abspos(i,&x,&y);if(i>=0&&!(wins[i].style&WS_CHILD))y+=28;int width=r->right-r->left,line=0,lines=1;for(int k=0;text[k]&&(count<0||k<count);k++){if(text[k]=='\n'&&(flags&DT_WORDBREAK)){line=0;lines++;continue;}if((flags&DT_WORDBREAK)&&line*8+8>width){line=0;lines++;}line++;}if(flags&DT_CALCRECT){r->bottom=r->top+lines*10;return lines*10;}int px0=x+r->left,py0=y+r->top;if(flags&DT_VCENTER)py0+=(r->bottom-r->top-lines*10)/2;int col=0,row=0;for(int k=0;text[k]&&(count<0||k<count);k++){if(text[k]=='\n'&&(flags&DT_WORDBREAK)){col=0;row++;continue;}if((flags&DT_WORDBREAK)&&col*8+8>width){col=0;row++;}int xx=px0+col*8;if(flags&DT_CENTER)xx=px0+(width-(col+1)*8)/2;else if(flags&DT_RIGHT)xx=px0+width-(col+1)*8;glyph(xx,py0+row*10,text[k],0,0x00f0f0f0);col++;}return lines*10;}
+API char *CharNextA(const char*p){return p&&*p?(char*)p+1:(char*)p;}
 API void *LoadCursorW(void*i,const WCHAR*n){(void)i;return (void*)n;}
 API void *SetCursor(void*c){static void*cur;void*o=cur;cur=c;return o;}
 API int GetSystemMetrics(int n){if(!fb_init())return 0;if(n==SM_CXSCREEN)return fw;if(n==SM_CYSCREEN)return fh;if(n==SM_CYCAPTION)return 27;if(n==SM_CXFRAME||n==SM_CYFRAME)return 4;return 0;}
