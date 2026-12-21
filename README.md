@@ -128,7 +128,9 @@ The HAL source currently exposes hardware-facing routines for the platform servi
 
 ### Memory and processes
 
-The memory manager includes physical-page allocation and virtual address-space operations. The process subsystem includes process records, kernel stacks, context switching, scheduling, blocking/waiting, process startup, and address-space cleanup.
+The memory manager includes bitmap-backed physical-page allocation with allocation ownership tracking, contiguous DMA allocation, four-level page-table walking, per-process address spaces, and supervisor-only shared kernel mappings. Virtual mapping validates canonical addresses, physical page-table references, mapping permissions, and address-space ownership; mapping changes invalidate the relevant TLB entry. Unmapping supports shared high-half kernel mappings without tearing down page-table structures still referenced by process address spaces. Address-space destruction refuses to free the active CR3 and skips unsupported huge-page entries rather than interpreting them as lower-level tables. Contiguous frees validate the complete allocation before releasing any page.
+
+User process and thread stacks have unmapped guard pages. Kernel threads use four-page supervisor-only, NX stacks with unmapped guard pages on both ends, allocated from the kernel's shared high-half address space. The process subsystem includes process records, context switching, scheduling, blocking/waiting, process startup, and address-space cleanup.
 
 The kernel starts `smss.exe` as its initial user-mode system process. The source also contains syscall paths for operations such as writing to the console, reading/polling keyboard input, sleeping, yielding, spawning, waiting, retrieving a process ID, mapping the framebuffer, and retrieving system information.
 
@@ -136,7 +138,7 @@ The kernel starts `smss.exe` as its initial user-mode system process. The source
 
 The VFS combines a writable RAM boot overlay with a mounted persistent NTFS data volume. The kernel discovers GPT partitions, reads NTFS metadata and file data, and routes file creation, writes, growth, truncation, deletion, directory creation/removal, and rename operations to NTFS when the parent directory is on the persistent volume. Files preloaded by the UEFI boot manager remain available through the RAM overlay; overlay-only paths such as `C:\Windows\Temp` continue to use RAMFS.
 
-Completed NTFS mutations update MFT records, allocation bitmaps, and directory indexes. The volume is marked dirty during mutation and returned to the clean state after a successful operation. Phase 5.1 adds bounded parsers and regression fixtures for `$LogFile` restart pages, record pages, LFS record headers, NTFS client metadata, and transaction/LSN tracking. Phase 5.2 adds bounded NTFS redo/undo operation decoding, transaction-state reconstruction, repeat-history redo in LSN order, reverse undo of incomplete transactions, and compensation-record undo-next chain handling through an idempotent apply callback. The callback is not yet connected to volume writes; Phase 5.3 provides durable logging, boot-time replay and write-path integration.
+Completed NTFS mutations update MFT records, allocation bitmaps, and directory indexes. The volume is marked dirty during mutation and returned to the clean state after a successful operation. Phase 5.1 adds bounded parsers and regression fixtures for `$LogFile` restart pages, record pages, LFS record headers, NTFS client metadata, and transaction/LSN tracking. Phase 5.2 adds bounded NTFS redo/undo operation decoding, transaction-state reconstruction, repeat-history redo in LSN order, reverse undo of incomplete transactions, and compensation-record undo-next chain handling through an idempotent apply callback. The callback is not yet connected to volume writes. Phase 5.3 crash recovery (real log scanning, metadata redo/undo, and boot-time integration) remains pending.
 
 ### User-mode environment
 
