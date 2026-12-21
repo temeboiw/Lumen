@@ -7,10 +7,50 @@ thread_t threads[MAX_THREADS];
 proc_t *current;
 thread_t *current_thread;
 uint64_t user_fs_base, user_gs_base;
-static uint8_t kstacks[MAX_THREADS][16384] __attribute__((aligned(16)));
+#define KSTACK_BASE 0xFFFFB00000000000ULL
+#define KSTACK_STRIDE 0x10000ULL
+#define KSTACK_PAGES 4ULL
+static uint64_t kstack_tops[MAX_THREADS];
 static int next_pid = 1;
 static uint32_t thread_generation[MAX_THREADS];
 static uint8_t thread_stack_reap_pending[MAX_THREADS];
+
+static int kernel_stack_reserve_slot(void) {
+    uint32_t index = (uint32_t)((KSTACK_BASE >> 39) & 511);
+    uint64_t *root = (uint64_t *)P2V(kernel_pml4);
+    if (root[index] & PTE_P) return (root[index] & PTE_PAT) ? -1 : 0;
+    uint64_t page = pmm_alloc();
+    if (!page) return -1;
+    root[index] = page | PTE_P | PTE_W;
+    return 0;
+}
+
+/* Each kernel thread gets four mapped stack pages bracketed by unmapped guard pages.
+   The PML4 slot is primed before the first process is created so every process
+   address space shares the same supervisor-only kernel-stack mapping. */
+static uint64_t kernel_stack_allocate(uint32_t slot) {
+    if (slot >= MAX_THREADS) return 0;
+    if (kstack_tops[slot]) return kstack_tops[slot];
+    uint64_t base = KSTACK_BASE + (uint64_t)slot * KSTACK_STRIDE;
+    uint64_t stack = base + 4096;
+    uint64_t top = stack + KSTACK_PAGES * 4096;
+    if (!vmm_range_free(kernel_pml4, base, (KSTACK_PAGES + 2) * 4096)) return 0;
+    uint64_t mapped = 0;
+    for (; mapped < KSTACK_PAGES * 4096; mapped += 4096) {
+        uint64_t frame = pmm_alloc();
+        if (!frame) break;
+        if (vmm_map(kernel_pml4, stack + mapped, frame, PTE_W | PTE_NX)) {
+            pmm_free(frame);
+            break;
+        }
+    }
+    if (mapped != KSTACK_PAGES * 4096) {
+        while (mapped) { mapped -= 4096; vmm_unmap(kernel_pml4, stack + mapped); }
+        return 0;
+    }
+    kstack_tops[slot] = top;
+    return top;
+}
 
 typedef struct {
     uint64_t exception_list, stack_base, stack_limit, subsystem_tib;
@@ -121,7 +161,8 @@ void proc_init(void) {
     memcpy(procs[0].name, "idle", 5);
     thread_t *t = &threads[0];
     t->tid = 0; t->state = T_RUN; t->process = &procs[0];
-    t->kstack_top = (uint64_t)kstacks[0] + sizeof kstacks[0];
+    if (kernel_stack_reserve_slot() || !kernel_stack_allocate(0)) kpanic("Ps: cannot allocate guarded idle kernel stack");
+    t->kstack_top = kstack_tops[0];
     uint64_t *ik = (uint64_t *)t->kstack_top;
     --ik;                                      /* keep the initial C entry stack 8 mod 16 */
     *--ik = (uint64_t)idle_thread_entry;
@@ -242,6 +283,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         if ((threads[i].state == T_FREE || threads[i].state == T_DEAD) &&
             !thread_stack_reap_pending[i]) { slot = i; break; }
     if (slot < 0) return -2;
+    if (!kernel_stack_allocate((uint32_t)slot)) return -2;
     uint64_t stack_top = wow
         ? (uint64_t)WOW64_THREAD_STACK_TOP - (uint64_t)slot * WOW64_THREAD_STACK_STRIDE
         : USER_THREAD_STACK_TOP - (uint64_t)slot * USER_THREAD_STACK_STRIDE;
@@ -306,7 +348,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         memcpy(t->wow_tls_blocks, thread_tls_blocks, sizeof thread_tls_blocks);
         memcpy(t->wow_tls_sizes, thread_tls_sizes, sizeof thread_tls_sizes);
     }
-    t->kstack_top = (uint64_t)kstacks[slot] + sizeof kstacks[slot];
+    t->kstack_top = kstack_tops[slot];
     if (wow) {
         uint32_t ret32 = (uint32_t)return_stub, arg32 = (uint32_t)arg;
         memcpy((void *)(uintptr_t)user_sp, &ret32, 4);
@@ -502,6 +544,8 @@ int proc_spawn(const char *cmdline, int parent) {
         if ((threads[i].state == T_FREE || threads[i].state == T_DEAD) &&
             !thread_stack_reap_pending[i]) { ti = i; break; }
     if (ti < 0) { vmm_destroy(cr3); return -3; }
+    uint64_t kernel_stack_top = kernel_stack_allocate((uint32_t)ti);
+    if (!kernel_stack_top) { vmm_destroy(cr3); return -3; }
     proc_t *p = &procs[slot];
     memset(p, 0, sizeof *p);
     p->pid = next_pid++; p->parent = parent; p->cr3 = cr3; p->brk = 0x10000000ULL; p->wow64 = is_wow64; p->wow64_peb = wow_peb; p->wow64_teb = wow_teb;
@@ -530,7 +574,7 @@ int proc_spawn(const char *cmdline, int parent) {
     memset(t, 0, sizeof *t);
     t->tid = (uint32_t)ti; t->generation = generation;
     t->state = T_RUN; t->process = p;
-    t->kstack_top = (uint64_t)kstacks[ti] + sizeof kstacks[ti];
+    t->kstack_top = kernel_stack_top;
     t->fs_base = is_wow64 ? wow_teb : 0;
     t->native_teb = native_teb; t->gs_base = native_teb;
     if (is_wow64) Wow64SetTebClientId(cr3, (uint32_t)wow_teb, (uint32_t)p->pid,
