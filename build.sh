@@ -90,7 +90,8 @@ $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
 $CLANG $WF -c user/ntapitest.c -o $B/syswow/ntapitest.o
-$LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x00400000 /fixed /out:$B/user/ntapitest32.exe $B/syswow/ntapitest.o $B/syswow/kernel32.lib $B/syswow/ntdll.lib
+ALT_NTAPI=""; for f in GetStdHandle:4 WriteFile:20 ExitProcess:4 NtCreateFile:44 NtOpenFile:24 NtReadFile:36 NtWriteFile:36 NtQueryDirectoryFile:44 NtQueryInformationFile:20 NtSetInformationFile:20 NtFlushBuffersFile:8 NtClose:4; do ALT_NTAPI="$ALT_NTAPI /alternatename:__imp__${f%%:*}@${f##*:}=__imp__${f%%:*}"; done
+$LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x00400000 /fixed $ALT_NTAPI /out:$B/user/ntapitest32.exe $B/syswow/ntapitest.o $B/syswow/kernel32.lib $B/syswow/ntdll.lib
 
 # 3d2. SysWOW64 crypto / trust / device-store family (win32/w32_crypt.c, one source, ten DLLs)
 # Bases must lie in 0x24000000-0x4C000000: that is the only window the run-time loader (kernel/ldr.c ldr_range_ok) allows an x86 DLL outside the boot-time images.
