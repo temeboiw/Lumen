@@ -103,6 +103,7 @@ uint64_t vmm_new_space(void);
 int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags);
 uint64_t vmm_virt_to_phys(uint64_t pml4, uint64_t va);
 int vmm_user_ok(uint64_t pml4, uint64_t va, uint64_t len, int write);
+int vmm_range_free(uint64_t pml4, uint64_t va, uint64_t len);
 int vmm_unmap(uint64_t pml4, uint64_t va);
 uint64_t vmm_unmap_phys(uint64_t pml4, uint64_t va);
 void vmm_destroy(uint64_t pml4);

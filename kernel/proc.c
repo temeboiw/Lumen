@@ -23,6 +23,7 @@ static int native_teb_create(uint64_t cr3, uint64_t teb, uint64_t stack_base,
                              uint64_t stack_top, uint32_t pid, uint32_t tid) {
     if (!teb || teb >= USER_LIMIT || vmm_virt_to_phys(cr3, teb) ||
         vmm_virt_to_phys(cr3, teb + 4096)) return -1;
+    if (!vmm_range_free(cr3, teb, 0x2000)) return -1;
     uint64_t frames[2] = {0, 0};
     for (int i = 0; i < 2; i++) {
         frames[i] = pmm_alloc();
@@ -245,8 +246,7 @@ int proc_thread_create(uint64_t entry, uint64_t arg, uint64_t stack_size, uint64
         ? (uint64_t)WOW64_THREAD_STACK_TOP - (uint64_t)slot * WOW64_THREAD_STACK_STRIDE
         : USER_THREAD_STACK_TOP - (uint64_t)slot * USER_THREAD_STACK_STRIDE;
     uint64_t stack_base = stack_top - stack_size;
-    for (uint64_t off = 0; off < stack_size; off += 4096)
-        if (vmm_virt_to_phys(current->cr3, stack_base + off)) return -3;
+    if (stack_base < 4096 || !vmm_range_free(current->cr3, stack_base - 4096, stack_size + 4096)) return -3;
     uint64_t mapped = 0;
     for (; mapped < stack_size; mapped += 4096) {
         uint64_t page = pmm_alloc();
@@ -466,9 +466,15 @@ int proc_spawn(const char *cmdline, int parent) {
         rc = LdrMapProcessImage(&procs[slot], spawn_buf, (uint64_t)fsz, base_name(path), &entry);
     }
     if (rc) { if (is_wow64 && rc == -5) DbgPrint("SysWOW64: process image or one of its x86 DLL imports could not be loaded\n"); vmm_destroy(cr3); return rc == -4 ? -4 : (rc == -5 ? -6 : -2); }
+    uint64_t user_stack_base = USER_STACK_TOP - USER_STACK_PAGES * 4096ULL;
+    uint64_t user_stack_guard = user_stack_base - 4096ULL;
+    if (!vmm_range_free(cr3, user_stack_guard, (USER_STACK_PAGES + 1ULL) * 4096ULL)) { vmm_destroy(cr3); return -4; }
     for (int i = 1; i <= USER_STACK_PAGES; i++) {
         uint64_t f = pmm_alloc();
-        if (!f || vmm_map(cr3, USER_STACK_TOP - i * 4096ULL, f, PTE_U | PTE_W | PTE_NX)) { vmm_destroy(cr3); return -4; }
+        if (!f) { vmm_destroy(cr3); return -4; }
+        if (vmm_map(cr3, USER_STACK_TOP - (uint64_t)i * 4096ULL, f, PTE_U | PTE_W | PTE_NX)) {
+            pmm_free(f); vmm_destroy(cr3); return -4;
+        }
     }
     /* argv on the user stack: [argc][argv...][NULL], strings above */
     uint64_t sp = USER_STACK_TOP - 16;

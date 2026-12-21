@@ -1,4 +1,10 @@
 #include "kernel.h"
+#ifdef LUMEN_HOST_TEST
+extern void *MmHostPhysToVirt(uint64_t phys);
+#undef P2V
+#define P2V(p) MmHostPhysToVirt((uint64_t)(p))
+static uint64_t host_active_cr3;
+#endif
 
 #define PAGE_SIZE 4096ULL
 #define PAGE_MASK (PAGE_SIZE - 1)
@@ -53,6 +59,7 @@ void pmm_init(const BootInfo *bi) {
         uint64_t end;
         if (m[i].type != MEM_USABLE || !range_end(m[i].base, m[i].length, &end)) continue;
         uint64_t start = m[i].base < 0x100000 ? 0x100000 : m[i].base;
+        if (start > UINT64_MAX - PAGE_MASK) continue;
         uint64_t first = (start + PAGE_MASK) >> 12, last = end >> 12;
         if (last > npages) last = npages;
         for (uint64_t p = first; p < last; p++) {
@@ -124,26 +131,50 @@ static int canonical(uint64_t va) {
     return ((va & (1ULL << 47)) ? top == 0xFFFF : top == 0);
 }
 
+static int phys_page_valid(uint64_t phys) {
+    return !(phys & PAGE_MASK) && (phys >> 12) < npages;
+}
+static uint64_t active_cr3(void) {
+#ifdef LUMEN_HOST_TEST
+    return host_active_cr3;
+#else
+    uint64_t cr3;
+    __asm__ volatile("mov %%cr3,%0" : "=r"(cr3));
+    return cr3 & ~PAGE_MASK;
+#endif
+}
+static void invalidate_page(uint64_t pml4, uint64_t va) {
+    uint64_t active = active_cr3();
+    if (active == pml4 || (pml4 == kernel_pml4 && (((va >> 39) & 511) >= 256))) {
+#ifndef LUMEN_HOST_TEST
+        __asm__ volatile("invlpg (%0)" :: "r"(va) : "memory");
+#endif
+    }
+}
 static uint64_t *walk_leaf(uint64_t pml4, uint64_t va) {
-    if (!pml4 || (pml4 & PAGE_MASK) || !canonical(va)) return 0;
+    if (!phys_page_valid(pml4) || !canonical(va)) return 0;
     uint64_t *t = (uint64_t *)P2V(pml4);
     uint32_t idx[4] = { (uint32_t)((va >> 39) & 511), (uint32_t)((va >> 30) & 511), (uint32_t)((va >> 21) & 511), (uint32_t)((va >> 12) & 511) };
     for (int l = 0; l < 3; l++) {
         uint64_t e = t[idx[l]];
-        if (!(e & PTE_P) || (e & PTE_PAT)) return 0;
+        if (!(e & PTE_P) || (e & PTE_PAT) || !phys_page_valid(PTE_ADDR(e))) return 0;
         t = (uint64_t *)P2V(PTE_ADDR(e));
     }
     return &t[idx[3]];
 }
 
 int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags) {
-    if (!pml4 || (pml4 & PAGE_MASK) || (va & PAGE_MASK) || (pa & PAGE_MASK) ||
+    if (!phys_page_valid(pml4) || (va & PAGE_MASK) || (pa & PAGE_MASK) ||
         !canonical(va) || (pa & ~PHYS_MASK)) return -1;
+    uint32_t pml4_index = (uint32_t)((va >> 39) & 511);
+    int kernel_mapping = pml4 == kernel_pml4 && pml4_index >= 256;
+    if ((pml4 != kernel_pml4 && pml4_index >= 256) || (kernel_mapping && (flags & PTE_U))) return -1;
     const uint64_t allowed = PTE_W | PTE_U | PTE_PWT | PTE_PCD | PTE_NX | PTE_NOFREE | PTE_PAT;
     if (flags & ~allowed) return -1;
     uint64_t *tables[4], created[3] = {0, 0, 0};
     uint32_t idx[4] = { (uint32_t)((va >> 39) & 511), (uint32_t)((va >> 30) & 511), (uint32_t)((va >> 21) & 511), (uint32_t)((va >> 12) & 511) };
     tables[0] = (uint64_t *)P2V(pml4);
+    if (kernel_mapping && !(tables[0][idx[0]] & PTE_P)) return -1;
     for (int l = 0; l < 3; l++) {
         uint64_t e = tables[l][idx[l]];
         if (!(e & PTE_P)) {
@@ -153,22 +184,41 @@ int vmm_map(uint64_t pml4, uint64_t va, uint64_t pa, uint64_t flags) {
                 return -1;
             }
             created[l] = page;
-            tables[l][idx[l]] = page | PTE_P | PTE_W | PTE_U;
+            tables[l][idx[l]] = page | PTE_P | PTE_W | (flags & PTE_U);
             e = tables[l][idx[l]];
         } else {
-            if (e & PTE_PAT) goto fail;
-            if (flags & PTE_U) tables[l][idx[l]] |= PTE_U;
-            if (flags & PTE_W) tables[l][idx[l]] |= PTE_W;
+            if ((e & PTE_PAT) || !phys_page_valid(PTE_ADDR(e))) goto fail;
             e = tables[l][idx[l]];
         }
         tables[l + 1] = (uint64_t *)P2V(PTE_ADDR(e));
     }
     if (tables[3] == 0 || (tables[3][idx[3]] & PTE_P)) goto fail;
     tables[3][idx[3]] = (pa & PHYS_MASK) | (flags & allowed) | PTE_P;
+    for (int l = 0; l < 3; l++) {
+        if (flags & PTE_U) tables[l][idx[l]] |= PTE_U;
+        if (flags & PTE_W) tables[l][idx[l]] |= PTE_W;
+    }
+    invalidate_page(pml4, va);
     return 0;
 fail:
     for (int j = 2; j >= 0; j--) if (created[j]) { tables[j][idx[j]] = 0; pmm_free(created[j]); }
     return -1;
+}
+
+int vmm_range_free(uint64_t pml4, uint64_t va, uint64_t len) {
+    if (!phys_page_valid(pml4) || !len || !canonical(va) || len > UINT64_MAX - va) return 0;
+    uint64_t end = va + len;
+    if (!canonical(end - 1)) return 0;
+    uint64_t page = va & ~PAGE_MASK;
+    uint64_t last = (end - 1) & ~PAGE_MASK;
+    for (;;) {
+        uint64_t *e = walk_leaf(pml4, page);
+        if (e && (*e & PTE_P)) return 0;
+        if (page == last) break;
+        if (page > UINT64_MAX - PAGE_SIZE) return 0;
+        page += PAGE_SIZE;
+    }
+    return 1;
 }
 
 uint64_t vmm_virt_to_phys(uint64_t pml4, uint64_t va) {
@@ -199,24 +249,25 @@ static int table_empty(uint64_t *t) {
 }
 
 static int unmap_common(uint64_t pml4, uint64_t va, uint64_t *physical, int release) {
-    if ((va & PAGE_MASK) || !canonical(va) || ((va >> 39) & 511) >= 256) return -1;
+    if (!phys_page_valid(pml4) || (va & PAGE_MASK) || !canonical(va)) return -1;
+    uint32_t pml4_index = (uint32_t)((va >> 39) & 511);
+    int kernel_mapping = pml4 == kernel_pml4 && pml4_index >= 256;
+    if (pml4 != kernel_pml4 && pml4_index >= 256) return -1;
     uint64_t *tables[4];
     uint32_t idx[4] = { (uint32_t)((va >> 39) & 511), (uint32_t)((va >> 30) & 511), (uint32_t)((va >> 21) & 511), (uint32_t)((va >> 12) & 511) };
     tables[0] = (uint64_t *)P2V(pml4);
     for (int l = 0; l < 3; l++) {
         uint64_t e = tables[l][idx[l]];
-        if (!(e & PTE_P) || (e & PTE_PAT)) return -1;
+        if (!(e & PTE_P) || (e & PTE_PAT) || !phys_page_valid(PTE_ADDR(e))) return -1;
         tables[l + 1] = (uint64_t *)P2V(PTE_ADDR(e));
     }
     uint64_t old = tables[3][idx[3]];
     if (!(old & PTE_P)) return -1;
     tables[3][idx[3]] = 0;
-    uint64_t active;
-    __asm__ volatile("mov %%cr3,%0" : "=r"(active));
-    if ((active & ~PAGE_MASK) == pml4) __asm__ volatile("invlpg (%0)" :: "r"(va) : "memory");
+    invalidate_page(pml4, va);
     if (physical) *physical = PTE_ADDR(old);
     if (release && !(old & PTE_NOFREE)) pmm_free(PTE_ADDR(old));
-    for (int l = 3; l > 0; l--) {
+    for (int l = 3; l > (kernel_mapping ? 1 : 0); l--) {
         if (!table_empty(tables[l])) break;
         uint64_t parent = tables[l - 1][idx[l - 1]];
         tables[l - 1][idx[l - 1]] = 0;
@@ -232,16 +283,16 @@ uint64_t vmm_unmap_phys(uint64_t pml4, uint64_t va) {
 }
 
 void vmm_destroy(uint64_t pml4) {
-    if (!pml4 || (pml4 & PAGE_MASK) || pml4 == kernel_pml4) return;
+    if (!phys_page_valid(pml4) || pml4 == kernel_pml4 || active_cr3() == pml4) return;
     uint64_t *l4 = (uint64_t *)P2V(pml4);
     for (uint32_t a = 0; a < 256; a++) {
-        if (!(l4[a] & PTE_P)) continue;
+        if (!(l4[a] & PTE_P) || (l4[a] & PTE_PAT) || !phys_page_valid(PTE_ADDR(l4[a]))) continue;
         uint64_t *l3 = (uint64_t *)P2V(PTE_ADDR(l4[a]));
         for (uint32_t b = 0; b < 512; b++) {
-            if (!(l3[b] & PTE_P)) continue;
+            if (!(l3[b] & PTE_P) || (l3[b] & PTE_PAT) || !phys_page_valid(PTE_ADDR(l3[b]))) continue;
             uint64_t *l2 = (uint64_t *)P2V(PTE_ADDR(l3[b]));
             for (uint32_t c = 0; c < 512; c++) {
-                if (!(l2[c] & PTE_P)) continue;
+                if (!(l2[c] & PTE_P) || (l2[c] & PTE_PAT) || !phys_page_valid(PTE_ADDR(l2[c]))) continue;
                 uint64_t *l1 = (uint64_t *)P2V(PTE_ADDR(l2[c]));
                 for (uint32_t d = 0; d < 512; d++) {
                     uint64_t e = l1[d];
@@ -260,7 +311,10 @@ void vmm_destroy(uint64_t pml4) {
 uint64_t pmm_alloc_contig(uint64_t n, uint64_t max_phys) {
     if (!bitmap || !n || n > free_pages || n > npages) return 0;
     uint64_t limit = npages;
-    if (max_phys && (max_phys >> 12) < limit) limit = max_phys >> 12;
+    if (max_phys) {
+        uint64_t max_page = (max_phys >> 12) + 1;
+        if (max_page < limit) limit = max_page;
+    }
     uint64_t run = 0;
     for (uint64_t pg = 256; pg < limit; pg++) {
         if (bit_get(bitmap, pg)) { run = 0; continue; }
@@ -277,6 +331,11 @@ uint64_t pmm_alloc_contig(uint64_t n, uint64_t max_phys) {
     return 0;
 }
 void pmm_free_contig(uint64_t phys, uint64_t n) {
-    if (phys & PAGE_MASK) return;
-    for (uint64_t i = 0; i < n && i <= (UINT64_MAX - phys) / PAGE_SIZE; i++) pmm_free(phys + i * PAGE_SIZE);
+    if (!bitmap || !n || (phys & PAGE_MASK)) return;
+    uint64_t first = phys >> 12;
+    if (first >= npages || n > npages - first) return;
+    /* Validate the complete run before releasing any page. */
+    for (uint64_t i = 0; i < n; i++)
+        if (!bit_get(owned, first + i) || !bit_get(bitmap, first + i)) return;
+    for (uint64_t i = 0; i < n; i++) pmm_free((first + i) << 12);
 }
