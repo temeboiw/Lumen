@@ -152,10 +152,15 @@ int vfs_open(proc_t *p, const char *path, int flags) {
     fd_t *f = &p->fds[fd];
     uint64_t disk_size = 0; int disk_dir = 0;
     if (!NtfsGetFileInfo(np, &disk_size, &disk_dir)) {
-        if (disk_dir || (flags & O_TRUNC) || !(flags & (O_READ|O_WRITE))) return -1;
+        if (disk_dir || !(flags & (O_READ|O_WRITE))) return -1;
+        if ((flags & O_TRUNC) && (flags & O_WRITE)) { if (NtfsSetEndOfFile(np, 0)) return -1; disk_size = 0; }
         memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
     }
     int n = find(np);
+    if (n < 0 && (flags & O_CREATE) && (flags & O_WRITE) && NtfsIsMounted()) {
+        if (NtfsCreatePath(np, 0) || NtfsGetFileInfo(np, &disk_size, &disk_dir) || disk_dir) return -1;
+        memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
+    }
     if (n >= 0) {
         if (nodes[n].type == 2) return -1;
         if ((flags & O_TRUNC) && (flags & O_WRITE)) free_pages_of(&nodes[n]);
@@ -193,7 +198,7 @@ long long vfs_seek(proc_t *p, int fd, long long off, int whence) {
     uint64_t endsize = f->kind == 2 ? f->size : nodes[f->node].size;
     long long base = whence == 0 ? 0 : whence == 1 ? (long long)f->pos : (long long)endsize;
     long long np = base + off;
-    if (off > (1LL << 40) || off < -(1LL << 40) || np < 0 || np > (1LL << 32)) return -1;      /* no negative positions; sane upper bound */
+    if (off > (1LL << 40) || off < -(1LL << 40) || np < 0 || np > (1LL << 40)) return -1;      /* no negative positions; sane upper bound */
     f->pos = (uint64_t)np;
     return np;
 }
@@ -201,15 +206,34 @@ int vfs_unlink(const char *path) {
     char np[96];
     if (norm(path, np) || !strcmp(np, "/")) return -1;
     int n = find(np);
-    if (n < 0) return -1;
+    if (n < 0) return NtfsDeletePath(np);
     if (nodes[n].type == 2)
         for (int i = 0; i < RF_MAX; i++) if (nodes[i].type && is_child(nodes[i].path, np)) return -1;
     free_pages_of(&nodes[n]); nodes[n].type = 0;
     return 0;
 }
+int vfs_rename(const char *old_path,const char *new_path,int replace) {
+    char oldp[96],newp[96];if(norm(old_path,oldp)||norm(new_path,newp)||!strcmp(oldp,"/")||!strcmp(newp,"/"))return -1;
+    if(!kstricmp(oldp,newp))return 0;
+    dirent_t src,dst;if(vfs_stat(oldp,&src))return -1;
+    int exists=vfs_stat(newp,&dst)==0;if(exists&&!replace)return -1;
+    if(exists&&vfs_unlink(newp))return -1;
+    int n=find(oldp);
+    if(n<0)return NtfsRenamePath(oldp,newp);
+    if(!parent_ok(newp))return -1;
+    if(src.type==2&&strlen(newp)>strlen(oldp)&&!ci_ncmp(newp,oldp,strlen(oldp))&&newp[strlen(oldp)]=='/')return -1;
+    size_t oldlen=strlen(oldp),newlen=strlen(newp);
+    if(src.type==2){for(int i=0;i<RF_MAX;i++)if(nodes[i].type&&(!ci_ncmp(nodes[i].path,oldp,oldlen))&&(nodes[i].path[oldlen]=='/'||nodes[i].path[oldlen]==0)){size_t tail=strlen(nodes[i].path+oldlen);if(newlen+tail>=sizeof nodes[i].path)return -1;}}
+    if(src.type==2){for(int i=0;i<RF_MAX;i++)if(nodes[i].type&&(!ci_ncmp(nodes[i].path,oldp,oldlen))&&(nodes[i].path[oldlen]=='/'||nodes[i].path[oldlen]==0)){char tmp[96];memcpy(tmp,newp,newlen);memcpy(tmp+newlen,nodes[i].path+oldlen,strlen(nodes[i].path+oldlen)+1);memcpy(nodes[i].path,tmp,strlen(tmp)+1);}}
+    else{if(newlen>=sizeof nodes[n].path)return -1;memcpy(nodes[n].path,newp,newlen+1);}
+    return 0;
+}
 int vfs_mkdir(const char *path) {
     char np[96];
     if (norm(path, np) || !strcmp(np, "/") || find(np) >= 0) return -1;
+    uint64_t size=0;int isdir=0;if(!NtfsGetFileInfo(np,&size,&isdir))return -1;
+    char parent[96];int ls=last_slash(np);if(ls<0)return -1;size_t pn=ls?((size_t)ls):1;memcpy(parent,np,pn);parent[pn]=0;
+    if(NtfsIsMounted()&&!NtfsGetFileInfo(parent,&size,&isdir)&&isdir)return NtfsCreatePath(np,1);
     return new_node(np, 2) < 0 ? -1 : 0;
 }
 static void fill(dirent_t *o, const char *name, uint64_t size, uint32_t type) {
