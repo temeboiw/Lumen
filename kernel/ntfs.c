@@ -1237,7 +1237,7 @@ int NtfsRenamePath(const char*old_path,const char*new_path){
            !ntfs_write_mft_record(v,child&0x0000FFFFFFFFFFFFULL,ntfs_ix_childrec)&&
            !ix_mutate_body(v,new_parent,child,0))result=0;
         int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
-        if(!result)ntfs_set_volume_dirty(v,0);else if(!modified)ntfs_set_volume_dirty(v,0);
+        if(!result){if(ntfs_set_volume_dirty(v,0))result=-1;}else if(!modified)ntfs_set_volume_dirty(v,0);
     }
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
 }
@@ -1349,7 +1349,7 @@ int NtfsSetEndOfFile(const char*path,uint64_t size){
     int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
         if(!ix_mutate_body(v,parent,ref,1)&&!ntfs_set_record_size_tx(v,ref,size)&&!ix_mutate_body(v,parent,ref,0))result=0;
         int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
-        if(!result)ntfs_set_volume_dirty(v,0);else if(!modified)ntfs_set_volume_dirty(v,0);
+        if(!result){if(ntfs_set_volume_dirty(v,0))result=-1;}else if(!modified)ntfs_set_volume_dirty(v,0);
     }
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
 }
