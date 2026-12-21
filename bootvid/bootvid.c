@@ -207,8 +207,8 @@ void VidShowLogin(void) {
     fill_rect(cx - ar, avatar_y, ar * 2, ar * 2, 0x263c60);
     fill_rect(cx - 12, avatar_y + 12, 24, 24, 0x7dcfff);
     fill_rect(cx - 22, avatar_y + 39, 44, 16, 0x7dcfff);
-    login_center(y + 166, "Welcome back", 0xf2f5ff, 2);
-    login_center(y + 207, "Lumen User", 0x9fb3d9, 1);
+    login_center(y + ch / 2 - 25, "Welcome back", 0xf2f5ff, 2);
+    login_center(y + ch / 2 + 12, "Lumen User", 0x9fb3d9, 1);
     int bw = cw - 96, bx = x + 48, by = y + ch - 88;
     fill_rect(bx, by, bw, 42, 0x4b8fd8);
     fill_rect(bx + 1, by + 1, bw - 2, 40, 0x367fc7);
