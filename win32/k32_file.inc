@@ -9,6 +9,7 @@
  *   - MoveFileExW copies then deletes (files only; moving a directory is refused), since the kernel has no rename */
 #include "../include/ntio.h"
 #define ERROR_PATH_NOT_FOUND 3
+#define ERROR_SHARING_VIOLATION 32
 #define ERROR_TOO_MANY_OPEN_FILES 4
 #define ERROR_ACCESS_DENIED 5
 #define ERROR_NO_MORE_FILES 18
@@ -147,7 +148,7 @@ static int32_t k32_nt_close(HANDLE h){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.op
 static int32_t k32_nt_io(HANDLE h,void*b,DWORD n,DWORD*done,int wr){DWORD total=0;while(total<n){DWORD take=n-total;if(take>1048576u)take=1048576u;NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=wr?NT_IO_WRITE_FILE:NT_IO_READ_FILE;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)((uint8_t*)b+total);r.length=take;r.byte_offset=INT64_MIN;int32_t st=k32_nt_call(&r);total+=r.information;if(st){if(done)*done=total;return st;}if(r.information<take)break;}if(done)*done=total;return 0;}
 static int32_t k32_nt_query(HANDLE h,K32_NT_STANDARD*z){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_QUERY_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)z;r.length=sizeof(*z);r.information_class=5;return k32_nt_call(&r);}
 static int32_t k32_nt_set(HANDLE h,uint32_t cls,void*b,DWORD n){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_SET_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)b;r.length=n;r.information_class=cls;return k32_nt_call(&r);}
-static DWORD k32_nt_error(int32_t s){switch((uint32_t)s){case 0xC0000034u:return ERROR_FILE_NOT_FOUND;case 0xC0000035u:return ERROR_FILE_EXISTS;case 0xC0000022u:case 0xC0000043u:return ERROR_ACCESS_DENIED;case 0xC000009Au:return ERROR_NOT_ENOUGH_MEMORY;case 0xC000007Fu:return ERROR_DISK_FULL;case 0xC0000008u:return ERROR_INVALID_HANDLE;case 0xC0000023u:return ERROR_INSUFFICIENT_BUFFER;default:return ERROR_ACCESS_DENIED;}}
+static DWORD k32_nt_error(int32_t s){switch((uint32_t)s){case 0xC0000034u:return ERROR_FILE_NOT_FOUND;case 0xC0000035u:return ERROR_FILE_EXISTS;case 0xC0000033u:return ERROR_INVALID_NAME;case 0xC0000022u:return ERROR_ACCESS_DENIED;case 0xC0000043u:return ERROR_SHARING_VIOLATION;case 0xC0000103u:case 0xC00000BAu:return ERROR_DIRECTORY;case 0xC00000BBu:return ERROR_NOT_SUPPORTED;case 0xC000009Au:return ERROR_NOT_ENOUGH_MEMORY;case 0xC000007Fu:return ERROR_DISK_FULL;case 0xC0000008u:return ERROR_INVALID_HANDLE;case 0xC0000023u:return ERROR_INSUFFICIENT_BUFFER;default:return ERROR_ACCESS_DENIED;}}
 
 static int lstat_(const char*lp,dirent_t*d){HANDLE h=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(lp,0x80000080u,7,1,LUMEN_FILE_DIRECTORY_FILE,&h);if(st==(int32_t)0xC0000103u)st=k32_nt_open(lp,0x80000080u,7,1,0,&h);if(st)return -1;st=k32_nt_query(h,&z);k32_nt_close(h);if(st)return -1;memset(d,0,sizeof *d);d->type=z.directory?2:1;d->size=z.eof;return 0;}
 static int is_dir_path(const char *lp) { dirent_t d; return lstat_(lp, &d) == 0 && d.type == 2; }
