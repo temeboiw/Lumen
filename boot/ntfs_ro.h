@@ -21,3 +21,4 @@ EFI_STATUS NtfsRoReadFile(NTFS_RO_VOLUME *v, const char *path, uint64_t offset, 
 extern uint32_t NtfsRoScanStats[7];
 extern uint32_t NtfsRoParentStats[9];
 extern uint32_t NtfsRoProbeStats[6];
+extern uint32_t NtfsRoMediaBytes[32];
