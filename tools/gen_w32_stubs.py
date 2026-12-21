@@ -393,6 +393,8 @@ USR_STUBS = [
     
 ]
 USR_RAW = r'''
+/* The compatibility MessageBoxIndirectW wrapper calls the real USER32 implementation. */
+EXPORT int MessageBoxW(void *owner, const WCHAR *text, const WCHAR *caption, uint32_t type);
 EXPORT WCHAR *CharNextW(WCHAR *p) { return (p && *p) ? p + 1 : p; }
 EXPORT WCHAR *CharPrevW(const WCHAR *start, const WCHAR *current) {
     if (!start || !current) return 0;
