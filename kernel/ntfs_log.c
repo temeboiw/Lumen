@@ -29,7 +29,7 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
     uint16_t rec_header=log_u16(a+36),data_off=log_u16(a+38);uint32_t revision=log_u32(a+40);
     if(!clients||clients>NTFS_LOG_MAX_CLIENTS||(free_list!=NTFS_LOG_NO_CLIENT&&free_list>=clients)||
        (in_use!=NTFS_LOG_NO_CLIENT&&in_use>=clients)||client_off<0x2Cu||(client_off&7u)||
-       area_len<client_off||clients>(area_len-client_off)/0xA0u||restart>length-area_len||
+       area_len<client_off||area_len>length-restart||clients>(area_len-client_off)/0xA0u||restart>length-area_len||(area_flags&~3u)||
        !file_size||file_size<(uint64_t)system*2u||seqbits<3u||seqbits>63u||
        rec_header<0x30u||rec_header>256u||data_off<rec_header||data_off>=logpage)return -1;
     log_zero(o,(uint32_t)sizeof(*o));o->chkdsk_lsn=log_u64(p+8);o->system_page_size=system;o->log_page_size=logpage;
@@ -40,10 +40,10 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
     o->ntfs_client_index=UINT32_MAX;
     for(uint32_t i=0;i<clients;i++){
         const uint8_t *c=a+client_off+i*0xA0u;uint32_t name_len=log_u32(c+28);
-        if(name_len>128u||(name_len&1u))return -1;
+        if(name_len>128u||(name_len&1u)||((log_u16(c+16)!=NTFS_LOG_NO_CLIENT)&&log_u16(c+16)>=clients)||((log_u16(c+18)!=NTFS_LOG_NO_CLIENT)&&log_u16(c+18)>=clients))return -1;
         if(name_len>=8u&&name_len<=128u){
             static const uint8_t ntfs_name[8]={'N',0,'T',0,'F',0,'S',0};
-            if(!log_equal(c+32,ntfs_name,8)){if(o->ntfs_client_index!=UINT32_MAX)return -1;o->ntfs_client_index=i;o->ntfs_oldest_lsn=log_u64(c);o->ntfs_restart_lsn=log_u64(c+8);}
+            if(log_equal(c+32,ntfs_name,8)){if(o->ntfs_client_index!=UINT32_MAX)return -1;o->ntfs_client_index=i;o->ntfs_oldest_lsn=log_u64(c);o->ntfs_restart_lsn=log_u64(c+8);}
         }
     }
     o->client_count=clients;o->clean=(area_flags&NTFS_LOG_RESTART_CLEAN)!=0;
@@ -52,7 +52,7 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
 }
 int NtfsLogParseRecordPage(const uint8_t *p,uint32_t length,uint32_t sector,NTFS_LOG_RECORD_PAGE_INFO *o){
     if(!p||!o||length<512u||length>65536u||!log_power2(length)||!log_equal(p,(const uint8_t*)"RCRD",4)||!log_usa_valid(p,length,sector,log_u16(p+4),log_u16(p+6)))return -1;
-    uint16_t next=log_u16(p+24),data_off=(uint16_t)(0x28u+log_u16(p+6)*2u);
+    uint16_t next=log_u16(p+24),data_off=(uint16_t)(log_u16(p+4)+log_u16(p+6)*2u);
     if(next<data_off||next>length||(next&7u))return -1;
     o->usa_offset=log_u16(p+4);o->usa_count=log_u16(p+6);o->last_lsn=log_u64(p+8);o->flags=log_u32(p+16);
     o->page_count=log_u16(p+20);o->page_position=log_u16(p+22);o->next_record_offset=next;o->last_end_lsn=log_u64(p+32);
