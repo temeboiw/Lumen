@@ -203,23 +203,26 @@ long long vfs_seek(proc_t *p, int fd, long long off, int whence) {
     return np;
 }
 int vfs_unlink(const char *path) {
-    char np[96];
+    char np[96];uint64_t disk_size=0;int disk_dir=0;
     if (norm(path, np) || !strcmp(np, "/")) return -1;
+    if(!NtfsGetFileInfo(np,&disk_size,&disk_dir))return NtfsDeletePath(np);
     int n = find(np);
-    if (n < 0) return NtfsDeletePath(np);
+    if (n < 0) return -1;
     if (nodes[n].type == 2)
         for (int i = 0; i < RF_MAX; i++) if (nodes[i].type && is_child(nodes[i].path, np)) return -1;
     free_pages_of(&nodes[n]); nodes[n].type = 0;
     return 0;
 }
 int vfs_rename(const char *old_path,const char *new_path,int replace) {
-    char oldp[96],newp[96];if(norm(old_path,oldp)||norm(new_path,newp)||!strcmp(oldp,"/")||!strcmp(newp,"/"))return -1;
+    char oldp[96],newp[96];uint64_t ds=0;int dd=0;
+    if(norm(old_path,oldp)||norm(new_path,newp)||!strcmp(oldp,"/")||!strcmp(newp,"/"))return -1;
     if(!kstricmp(oldp,newp))return 0;
     dirent_t src,dst;if(vfs_stat(oldp,&src))return -1;
+    int source_disk=NtfsGetFileInfo(oldp,&ds,&dd)==0;
     int exists=vfs_stat(newp,&dst)==0;if(exists&&!replace)return -1;
     if(exists&&vfs_unlink(newp))return -1;
-    int n=find(oldp);
-    if(n<0)return NtfsRenamePath(oldp,newp);
+    if(source_disk)return NtfsRenamePath(oldp,newp);
+    int n=find(oldp);if(n<0)return -1;
     if(!parent_ok(newp))return -1;
     if(src.type==2&&strlen(newp)>strlen(oldp)&&!ci_ncmp(newp,oldp,strlen(oldp))&&newp[strlen(oldp)]=='/')return -1;
     size_t oldlen=strlen(oldp),newlen=strlen(newp);
@@ -235,6 +238,14 @@ int vfs_mkdir(const char *path) {
     char parent[96];int ls=last_slash(np);if(ls<0)return -1;size_t pn=ls?((size_t)ls):1;memcpy(parent,np,pn);parent[pn]=0;
     if(NtfsIsMounted()&&!NtfsGetFileInfo(parent,&size,&isdir)&&isdir)return NtfsCreatePath(np,1);
     return new_node(np, 2) < 0 ? -1 : 0;
+}
+int vfs_set_eof(const char *path,uint64_t size) {
+    char np[96];if(norm(path,np))return -1;
+    uint64_t disk_size=0;int disk_dir=0;if(!NtfsGetFileInfo(np,&disk_size,&disk_dir))return disk_dir?-1:NtfsSetEndOfFile(np,size);
+    int n=find(np);if(n<0||nodes[n].type!=1||size>(uint64_t)RF_PAGES*4096)return -1;
+    rnode_t*r=&nodes[n];if(size<r->size){uint64_t first=(size+4095)/4096;for(uint64_t i=first;i<RF_PAGES;i++)if(r->pages[i]){pmm_free(r->pages[i]);r->pages[i]=0;}}
+    if(size<r->size&&(size&4095)&&r->pages[size>>12])memset((uint8_t*)P2V(r->pages[size>>12])+(size&4095),0,4096-(size&4095));
+    r->size=size;return 0;
 }
 static void fill(dirent_t *o, const char *name, uint64_t size, uint32_t type) {
     size_t l = strlen(name); if (l > 47) l = 47;
