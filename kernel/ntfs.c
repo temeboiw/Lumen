@@ -373,13 +373,14 @@ static int ntfs_directory_cache_load(ntfs_volume_t*v,const char*path){
 
 /* Read and validate $I30 root and allocated index blocks, including USA fixups. */
 static int ntfs_index_find(ntfs_volume_t*v,uint64_t dir,const char*name,uint64_t*out){
-    static uint8_t rec[65536];if(dir==5?read_mft_record(v,5,rec):read_checked_mft_reference(v,dir,rec))return -1;
-    return ntfs_index_entries(v,rec,le32(rec+24),name,-1,out,0);
+    static uint8_t rec[65536];DbgPrint("ntfs: index lookup dir=%llu name=%s begin\\n",(unsigned long long)dir,name);
+    if(dir==5?read_mft_record(v,5,rec):read_checked_mft_reference(v,dir,rec)){DbgPrint("ntfs: index lookup MFT read failed\\n");return -1;}
+    int r=ntfs_index_entries(v,rec,le32(rec+24),name,-1,out,0);DbgPrint("ntfs: index lookup dir=%llu result=%d\\n",(unsigned long long)dir,r);return r;
 }
 static int ntfs_find_path(ntfs_volume_t*v,const char*path,uint64_t*out){
-    uint64_t dir=5;const char*p=path;while(*p=='/'||*p=='\\')p++;
+    uint64_t dir=5;const char*p=path;while(*p=='/'||*p=='\\\\')p++;
     if(!*p){*out=5;return 0;}
-    while(*p){char part[96];uint32_t n=0;while(*p&&*p!='/'&&*p!='\\'){if(n+1>=sizeof part)return -1;part[n++]=*p++;}part[n]=0;while(*p=='/'||*p=='\\')p++;
+    while(*p){char part[96];uint32_t n=0;while(*p&&*p!='/'&&*p!='\\\\'){if(n+1>=sizeof part)return -1;part[n++]=*p++;}part[n]=0;while(*p=='/'||*p=='\\\\')p++;
         uint64_t next;if(ntfs_index_find(v,dir,part,&next))return -1;dir=next;
         if(*p){static uint8_t rec[65536];if(read_checked_mft_reference(v,dir,rec)||!(le16(rec+22)&2))return -1;}
     }
