@@ -1194,7 +1194,8 @@ static int ntfs_free_file_clusters_tx(ntfs_volume_t*v,uint64_t ref){
     if(read_checked_mft_reference(v,ref,ntfs_ix_childrec))return -1;
     uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x80&&ntfs_ix_childrec[p+8]&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"")){
+        if((t==0x80&&ntfs_ix_childrec[p+8]&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,""))||
+           (t==0xA0&&ntfs_ix_childrec[p+8]&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"$I30"))){
             if(le16(ntfs_ix_childrec+p+12)&(0x0001u|0x4000u|0x8000u))return -1;
             uint16_t count=0;uint64_t clusters=0;if(ix_parse_allocation_runs(ntfs_ix_childrec+p,al,&count,&clusters))return -1;
             for(uint16_t i=0;i<count;i++)for(uint64_t j=0;j<ntfs_ix_runs[i].len;j++)if(ntfs_bitmap_update(v,ntfs_ix_runs[i].lcn+j,0))return -1;
