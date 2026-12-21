@@ -34,7 +34,7 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
     uint16_t rec_header=log_u16(a+36),data_off=log_u16(a+38);uint32_t revision=log_u32(a+40);
     uint32_t expected_seq=67u;for(uint64_t fs=file_size;fs>1u;fs>>=1)expected_seq--;if(seqbits!=expected_seq)return -1;
     if(!clients||clients>NTFS_LOG_MAX_CLIENTS||(free_list!=NTFS_LOG_NO_CLIENT&&free_list>=clients)||
-       (in_use!=NTFS_LOG_NO_CLIENT&&in_use>=clients)||client_off<0x2Cu||(client_off&7u)||
+       (in_use!=NTFS_LOG_NO_CLIENT&&in_use>=clients)||client_off<0x40u||(client_off&7u)||
        area_len<client_off||area_len>length-restart||clients>(area_len-client_off)/0x60u||restart>length-area_len||(area_flags&~3u)||
        !file_size||file_size<(uint64_t)system*2u||seqbits<3u||seqbits>63u||
        rec_header<0x30u||rec_header>256u||data_off<rec_header||data_off>=logpage)return -1;

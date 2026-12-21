@@ -16,8 +16,8 @@ static void make_restart(uint8_t*p){
     memset(p,0,4096);memcpy(p,"RSTR",4);fixup_page(p,4096,0x30);
     p32(p+16,4096);p32(p+20,4096);p16(p+24,0x50);p16(p+26,1);p16(p+28,1);
     uint8_t*a=p+0x50;p64(a,0x1000);p16(a+8,1);p16(a+10,NTFS_LOG_NO_CLIENT);p16(a+12,0);p16(a+14,NTFS_LOG_RESTART_CLEAN);
-    p32(a+16,47);p16(a+20,0xD0);p16(a+22,0x30);p64(a+24,1024u*1024u);p32(a+32,0);p16(a+36,0x30);p16(a+38,0x80);p32(a+40,7);
-    uint8_t*c=a+0x30;p64(c,0x800);p64(c+8,0x900);p16(c+16,NTFS_LOG_NO_CLIENT);p16(c+18,NTFS_LOG_NO_CLIENT);p16(c+20,1);p32(c+28,8);memcpy(c+32,"N\0T\0F\0S\0",8);
+    p32(a+16,47);p16(a+20,0xD0);p16(a+22,0x40);p64(a+24,1024u*1024u);p32(a+32,0);p16(a+36,0x30);p16(a+38,0x80);p32(a+40,7);
+    uint8_t*c=a+0x40;p64(c,0x800);p64(c+8,0x900);p16(c+16,NTFS_LOG_NO_CLIENT);p16(c+18,NTFS_LOG_NO_CLIENT);p16(c+20,1);p32(c+28,8);memcpy(c+32,"N\0T\0F\0S\0",8);
 }
 typedef struct { uint8_t bytes[64]; } memlog;
 typedef struct { uint8_t bytes[65536]; } bigmemlog;
