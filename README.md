@@ -72,11 +72,11 @@ At startup, Session Manager launches `explorer.exe`; the desktop hosts File Expl
 | `win32/ntdll_x86.c` | Minimal I386 ntdll compatibility runtime. |
 | `win32/kernel32.c` | Native x64 kernel32 source plus I386 stdcall/int 0x80 build path. |
 | `win32/w32_extra.c` | advapi32/user32 source with I386 stdcall/int 0x80 build path. |
-| `kernel/ramfs.c` | Writable RAM-backed filesystem implementation. |
+| `kernel/ramfs.c` | VFS, writable RAM boot overlay, and persistent NTFS routing. |
 | `kernel/kmain.c` | Kernel system initialization and initial system-process startup. |
 | `hal/` | Hardware abstraction layer implementation and exports. |
 | `bootvid/` | Boot/kernel video output and font data. |
-| `drivers/` | Kernel-mode device drivers; currently includes the i8042 PS/2 driver. |
+| `drivers/` | Kernel-mode drivers, including disk class, VirtIO block, AHCI, NVMe, and i8042 PS/2. |
 | `include/` | Shared boot, ABI, and PE format definitions. |
 | `user/` | User-mode runtime/library, shell, desktop, system utilities, and sample programs. |
 | `user/shcore.c` | The command interpreter (parsing, built-in commands, redirection, program start-up) shared by `cmd.exe` and the desktop's Command Prompt. |
@@ -134,9 +134,9 @@ The kernel starts `smss.exe` as its initial user-mode system process. The source
 
 ### Filesystem and boot files
 
-The current filesystem is a **writable RAM filesystem**, populated during boot with files preloaded by the UEFI boot manager. It presents a Windows-style directory layout, including paths under `C:\Windows\System32`.
+The VFS combines a writable RAM boot overlay with a mounted persistent NTFS data volume. The kernel discovers GPT partitions, reads NTFS metadata and file data, and routes file creation, writes, growth, truncation, deletion, directory creation/removal, and rename operations to NTFS when the parent directory is on the persistent volume. Files preloaded by the UEFI boot manager remain available through the RAM overlay; overlay-only paths such as `C:\Windows\Temp` continue to use RAMFS.
 
-The disk image now includes a formatted NTFS data partition, but the kernel does not yet have block-device I/O or an NTFS VFS driver to mount and write it. The active VFS is still RAM-backed, so file changes do not persist across reboot.
+Completed NTFS mutations update MFT records, allocation bitmaps, and directory indexes. The volume is marked dirty during mutation and returned to the clean state after a successful operation. `$LogFile` replay and recovery from an interrupted/unclean mutation are not yet implemented, so this is not crash-consistent storage.
 
 ### User-mode environment
 
@@ -151,6 +151,8 @@ The current build creates these user-mode programs:
 | Hello | `hello.exe` | Small user-mode test program. |
 | Plasma | `plasma.exe` | Graphics/demo program. |
 | Stars | `stars.exe` | Graphics/demo program. |
+| Native NT I/O test | `ntapitest.exe`, `ntapitest32.exe` | Exercise native NT file services in x64 and WOW64. |
+| Win32 file test | `k32filetest.exe`, `k32filetest32.exe` | Exercise kernel32 file APIs, including persistent NTFS mutations. |
 
 The desktop is implemented as a ring 3 program and draws through the framebuffer mapping provided by the kernel.
 
@@ -164,11 +166,9 @@ The build scripts expect these tools to be available:
 - LLVM `lld-link`.
 - Python 3.
 - `dosfstools` (`mkfs.fat`) for FAT32 formatting.
-- `ntfs-3g` (`mkntfs`) for NTFS formatting.
+- `ntfs-3g` (`mkntfs`, `ntfscp`) for NTFS formatting and fixture staging.
 - `gdisk` (`sgdisk`) for GPT partition tables.
 - `mtools` (including `mmd` and `mcopy`).
-- `ntfs-3g` (`mkntfs`) for NTFS formatting.
-- `gdisk` (`sgdisk`) for GPT partition tables.
 
 The exact package names and installation commands depend on the Linux distribution.
 
@@ -247,9 +247,9 @@ Lumen is an early-stage operating system. The repository provides a bootable-sys
 
 Known scope limitations visible in the current source include:
 
-- The disk image has an EFI FAT32 partition and an NTFS data partition, but kernel block I/O and NTFS mounting/writes are not implemented yet; the active VFS remains RAM-backed.
+- NTFS read/write and persistent create, growth, truncation, delete, and rename paths are implemented and covered by x64/WOW64 regression executables. `$LogFile` replay, interrupted-transaction recovery, attribute-list extension records, and full Windows filesystem semantics remain incomplete.
 - SysWOW64 now has a PE32 mapper with HIGHLOW relocation support, recursive static-import DLL loading, export forwarding, I386 `ntdll.dll` / `kernel32.dll` / `advapi32.dll` / `user32.dll` build targets, and minimal PEB/TEB/process-parameter setup. This is a limited compatibility runtime: dynamic `LdrLoadDll`, TLS callbacks, `DllMain`, structured exception handling, broad Windows API coverage, and several common installer DLLs are still missing. Do not assume arbitrary installers such as `setup.exe` will run.
-- The driver set is small; the repository currently contains the i8042 PS/2 driver.
+- The driver set is still experimental; VirtIO block is runtime-tested, while AHCI and NVMe controller paths need broader hardware testing.
 - Hardware support is limited to the devices and platform services implemented in the source.
 - The process model is present, but a full multi-threading and mature synchronization subsystem is not established by the current source.
 - The project does not claim Windows application compatibility.
@@ -261,7 +261,7 @@ These are development areas, not promises that a particular future release will 
 The most valuable next engineering milestones are foundational:
 
 1. Strengthen virtual-memory permission enforcement and process isolation.
-2. Add kernel block-device I/O, mount the NTFS data partition, and connect persistent file operations to the VFS.
+2. Implement NTFS `$LogFile` replay and crash recovery, then broaden attribute-list, large-file, and advanced stream support.
 3. Complete SysWOW64 dynamic DLL loading, TLS and DLL initialization, exception handling, and the wider Win32 API surface; then extend PE32+ loading with safe import resolution and DLL dependency handling.
 4. Expand PCI/ACPI hardware discovery and the driver framework.
 5. Mature process/thread management, synchronization, and lifecycle handling.
