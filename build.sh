@@ -75,6 +75,10 @@ $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180400000 /fixe
 # Native x64 GDI32 software rasterizer.
 $CLANG $UF -c win32/gdi32.c -o $B/win32/gdi32.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180700000 /fixed /dynamicbase:no /def:win32/gdi32.def /out:$B/win32/gdi32.dll /implib:$B/win32/gdi32.lib $B/win32/gdi32.o
+$LLD_LINK /lib /machine:x64 /def:win32/user32.def /out:$B/win32/user32.lib >/dev/null
+$LLD_LINK /lib /machine:x64 /def:win32/gdi32.def /out:$B/win32/gdi32.lib >/dev/null
+$CLANG $UF -c win32/comctl32.c -o $B/win32/comctl32.o
+$LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180800000 /fixed /dynamicbase:no /def:win32/comctl32.def /out:$B/win32/comctl32.dll /implib:$B/win32/comctl32.lib $B/win32/comctl32.o $B/win32/user32.lib $B/win32/gdi32.lib
 # 3d. SysWOW64 x86 DLLs: separate I386 PE32 images.
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / ole32 / oleaut32 / user32"
 mkdir -p $B/syswow
@@ -99,6 +103,11 @@ $CLANG $WF -c win32/user32.c -o $B/syswow/user32.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x62000000 /fixed /dynamicbase:no /kill-at /def:win32/user32.def /out:$B/syswow/user32.dll $B/syswow/user32.o $B/syswow/user32_compat.o $B/syswow/compiler_rt.o
 $CLANG $WF -c win32/gdi32.c -o $B/syswow/gdi32.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x65000000 /fixed /dynamicbase:no /kill-at /def:win32/gdi32.def /out:$B/syswow/gdi32.dll $B/syswow/gdi32.o $B/syswow/compiler_rt.o
+$LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
+$LLD_LINK /lib /machine:x86 /def:win32/gdi32.def /out:$B/syswow/gdi32.lib >/dev/null
+$CLANG $WF -c win32/comctl32.c -o $B/syswow/comctl32.o
+ALT_COMCTL=""; for f in RegisterClassW:4 DefWindowProcW:16 SendMessageW:16 InvalidateRect:12 GetClientRect:8 BeginPaint:8 EndPaint:8 FillRect:12 TextOutW:16 CreateSolidBrush:4 DeleteObject:4 SetPixelV:16 GetObjectW:12 GetBitmapBits:12 CreateBitmap:20 GetIconInfo:8 LoadImageW:24 DestroyIcon:4 DestroyCursor:4 GetSysColor:4 GetWindowLongW:8 GetParent:4; do ALT_COMCTL="$ALT_COMCTL /alternatename:__imp__${f%%:*}@${f##*:}=__imp__${f%%:*}"; done
+$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x2E000000 /fixed /dynamicbase:no /kill-at $ALT_COMCTL /def:win32/comctl32.def /out:$B/syswow/comctl32.dll $B/syswow/comctl32.o $B/syswow/user32.lib $B/syswow/gdi32.lib $B/syswow/compiler_rt.o
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
@@ -148,6 +157,7 @@ pwait
 # 3d3. SysWOW64: DLLs that NVIDIA's installer imports and Lumen did not have at all (win32/w32_stub.c, generated; bases 0x25000000-0x2D000000 stay inside the loader's window)
 echo "== [3d3] SysWOW64: $(cut -d: -f1 win32/stub_dlls.txt | tr '\n' ' ')"
 for d in $(cat win32/stub_dlls.txt); do
+  [ "${d%%:*}" = comctl32 ] && continue
 (
   n=${d%%:*}; base=${d#*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $WF -DBUILD_$up -c win32/w32_stub.c -o $B/syswow/stub_$n.o
@@ -256,7 +266,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\oleaut32.dll
 \Windows\System32\user32.dll
 \Windows\System32\gdi32.dll
-\Windows\System32\gdi32.dll
+\Windows\System32\comctl32.dll
 \Windows\SysWOW64\ntdll.dll
 \Windows\SysWOW64\kernel32.dll
 \Windows\SysWOW64\advapi32.dll

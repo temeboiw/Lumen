@@ -27,6 +27,7 @@ EXPORTS
     GetSysColor
     SetWindowPos
     GetWindowLongW
+    GetParent
     IsWindowEnabled
     SetClassLongW
     GetSystemMenu
