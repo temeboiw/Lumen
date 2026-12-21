@@ -16,7 +16,7 @@ static void make_restart(uint8_t*p){
     memset(p,0,4096);memcpy(p,"RSTR",4);fixup_page(p,4096,0x30);
     p32(p+16,4096);p32(p+20,4096);p16(p+24,0x50);p16(p+26,1);p16(p+28,1);
     uint8_t*a=p+0x50;p64(a,0x1000);p16(a+8,1);p16(a+10,NTFS_LOG_NO_CLIENT);p16(a+12,0);p16(a+14,NTFS_LOG_RESTART_CLEAN);
-    p32(a+16,47);p16(a+20,0xD0);p16(a+22,0x40);p64(a+24,1024u*1024u);p32(a+32,0);p16(a+36,0x30);p16(a+38,0x80);p32(a+40,7);
+    p32(a+16,47);p16(a+20,0x140);p16(a+22,0x40);p64(a+24,1024u*1024u);p32(a+32,0);p16(a+36,0x30);p16(a+38,0x80);p32(a+40,7);
     uint8_t*c=a+0x40;p64(c,0x800);p64(c+8,0x900);p16(c+16,NTFS_LOG_NO_CLIENT);p16(c+18,NTFS_LOG_NO_CLIENT);p16(c+20,1);p32(c+28,8);memcpy(c+32,"N\0T\0F\0S\0",8);
 }
 typedef struct { uint8_t bytes[64]; } memlog;
@@ -48,7 +48,7 @@ int main(void){
     need(NtfsLogParseCheckpoint(checkpoint,sizeof checkpoint,&ck)==0&&ck.checkpoint_lsn==0x1000&&ck.dirty_pages_length==0x28,"parse NTFS checkpoint restart data");
     p64(checkpoint+16,0);need(NtfsLogParseCheckpoint(checkpoint,sizeof checkpoint,&ck)<0,"reject checkpoint dump without LSN");
     uint8_t tablebuf[256]={0};NTFS_LOG_TABLE_INFO ti;uint32_t parsed_count=0;
-    p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,2);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x20,0x1234);p64(tablebuf+0x28,0x2000);p32(tablebuf+0x34,0x80);tablebuf[0x38]=3;
+    p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x20,0x1234);p64(tablebuf+0x28,0x2000);p32(tablebuf+0x34,0x80);tablebuf[0x38]=3;
     NTFS_LOG_OPEN_ATTRIBUTE oa[2];need(NtfsLogParseOpenAttributeTable(tablebuf,0x48,&ti,oa,2,&parsed_count)==0&&parsed_count==1&&oa[0].attribute_type==0x80&&oa[0].open_lsn==0x2000,"parse open attribute checkpoint table");
     memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,1);p64(tablebuf+0x2C,8);p64(tablebuf+0x34,0x3000);
     NTFS_LOG_DIRTY_PAGE dp[2];need(NtfsLogParseDirtyPageTable(tablebuf,0x48,&ti,dp,2,&parsed_count)==0&&parsed_count==1&&dp[0].oldest_lsn==0x3000&&dp[0].vcn==8,"parse dirty page checkpoint table");
@@ -56,6 +56,10 @@ int main(void){
     NTFS_LOG_TRANSACTION_ENTRY te[2];need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)==0&&parsed_count==1&&te[0].state==2&&te[0].undo_next_lsn==0x3E00,"parse transaction checkpoint table");
     p16(tablebuf+2,2);need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject truncated transaction table");
 
+    NTFS_LOG_DIRTY_PAGE redo_dirty[2]={{0}};NTFS_LOG_TRANSACTION_ENTRY redo_tx[2]={{0}};uint64_t redo_lsn=0;
+    redo_dirty[0].oldest_lsn=0x3500;redo_dirty[1].oldest_lsn=0x3300;redo_tx[0].first_lsn=0x3400;
+    need(NtfsLogSelectRedoLsn(0x3600,redo_dirty,2,redo_tx,1,0x5000,&redo_lsn)==0&&redo_lsn==0x3300,"select earliest dirty-page redo LSN");
+    redo_tx[0].first_lsn=0x6000;need(NtfsLogSelectRedoLsn(0x3600,redo_dirty,2,redo_tx,1,0x5000,&redo_lsn)<0,"reject transaction LSN beyond log end");
     uint8_t dump[128]={0},dump_out[128];uint32_t dump_len=0;NTFS_LOG_RECORD_INFO dump_info={0};
     dump_info.record_type=1;dump_info.client_data_length=64;dump_info.this_lsn=0x1800;
     p16(dump,NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP);p16(dump+2,NTFS_LOG_OP_NOOP);p16(dump+4,40);p16(dump+6,24);
@@ -69,6 +73,9 @@ int main(void){
     need(NtfsLogParseRestartPage(restart,sizeof restart,512,&ri)==0,"valid restart page");
     need(ri.current_lsn==0x1000&&ri.ntfs_client_index==0&&ri.ntfs_restart_lsn==0x900,"restart LSN and NTFS client");
     need(ri.clean&&ri.file_size==1024u*1024u&&ri.record_header_length==0x30,"restart parameters");
+    need(NTFS_LOG_CLIENT_RECORD_SIZE==0xA0u,"LFS client record uses 0xA0-byte stride");
+    memcpy(bad,restart,sizeof bad);p16(bad+0x50+20,0xD0);need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject undersized client array");
+
     uint64_t logoff=0;need(NtfsLogLsnToOffset(0x1000,47,1024u*1024u,&logoff)==0&&logoff==0x8000,"LSN to circular log offset");need(NtfsLogLsnToOffset(0xFFFFFFFFFFFFFFFFULL,47,65536u,&logoff)<0,"reject out-of-range LSN offset");
     uint8_t bad[4096];memcpy(bad,restart,sizeof bad);p16(bad+511,0x1234);
     need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject torn restart sector");
