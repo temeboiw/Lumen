@@ -85,7 +85,7 @@ int main(void){
     uint8_t mp1[4096]={0},mp2[4096]={0},assembled[64],split_record[52];NTFS_LOG_RECORD_PAGE_INFO mpi[2];uint32_t assembled_len=0;
     memcpy(mp1,"RCRD",4);memcpy(mp2,"RCRD",4);fixup_page(mp1,4096,0x28);fixup_page(mp2,4096,0x28);
     p16(mp1+20,2);p16(mp1+22,1);p16(mp1+24,0x4A);p16(mp2+20,2);p16(mp2+22,2);p16(mp2+24,0x64);
-    make_record(split_record,91,0x5100,0x5000);memcpy(mp1+0x40,split_record,10);memcpy(mp2+0x3A,split_record+10,42);
+    make_record(split_record,91,0x5100,0x5000);memcpy(mp1+0x40,split_record,10);memcpy(mp2+0x40,split_record+10,42);
     need(NtfsLogParseRecordPage(mp1,sizeof mp1,512,&mpi[0])==0&&NtfsLogParseRecordPage(mp2,sizeof mp2,512,&mpi[1])==0,"parse multipage descriptors");
     const uint8_t *mpages[2]={mp1,mp2};
     need(NtfsLogAssembleRecordPages(mpages,mpi,2,512,0x30,1,0x40,assembled,sizeof assembled,&assembled_len)==0&&assembled_len==52,"assemble multipage record");
@@ -99,6 +99,17 @@ int main(void){
     uint8_t page_scratch[4096],record_out[128];uint32_t record_out_len=0;NTFS_LOG_RECORD_INFO read_info;
     need(NtfsLogReadRecord(test_bigread,&disklog,sizeof disklog.bytes,0x2000,0x1008,51,4096,512,0x30,1,page_scratch,sizeof page_scratch,record_out,sizeof record_out,&record_out_len,&read_info)==0,"read actual LFS record by LSN");
     need(record_out_len==52&&read_info.this_lsn==0x1008&&!memcmp(record_out+0x30,"DATA",4),"record reader returns validated client payload");
+
+
+    memset(&disklog,0,sizeof disklog.bytes);uint8_t *first_page=disklog.bytes+0x8000,*second_page=disklog.bytes+0x9000;
+    memcpy(first_page,"RCRD",4);p64(first_page+8,0x1008);p16(first_page+20,2);p16(first_page+22,1);p16(first_page+24,0x80);
+    p64(first_page+32,0);p64(first_page+0x40,0x1008);p64(first_page+0x48,0);p64(first_page+0x50,0);p32(first_page+0x58,32);p16(first_page+0x5C,1);p16(first_page+0x5E,0);p32(first_page+0x60,1);p32(first_page+0x64,92);p16(first_page+0x68,1);
+    for(uint32_t i=0;i<16;i++)first_page[0x70+i]=(uint8_t)i;
+    memcpy(second_page,"RCRD",4);p64(second_page+8,0x1008);p32(second_page+16,1);p16(second_page+20,2);p16(second_page+22,2);p16(second_page+24,0x50);p64(second_page+32,0x1008);
+    for(uint32_t i=0;i<16;i++)second_page[0x40+i]=(uint8_t)(i+16u);
+    fixup_page(first_page,4096,0x28);fixup_page(second_page,4096,0x28);
+    need(NtfsLogReadRecord(test_bigread,&disklog,sizeof disklog.bytes,0x2000,0x1008,51,4096,512,0x30,1,page_scratch,sizeof page_scratch,record_out,sizeof record_out,&record_out_len,&read_info)==0,"read multipage LFS record across log pages");
+    need(record_out_len==0x50&&record_out[0x30]==0&&record_out[0x3F]==15&&record_out[0x40]==16&&record_out[0x4F]==31,"multipage record payload ordering");
 
     uint8_t raw[64];NTFS_LOG_RECORD_INFO r;make_record(raw,77,0x3000,0x2F00);
     need(NtfsLogParseRecordHeader(raw,sizeof raw,0x30,1,&r)==0,"valid LFS record header");

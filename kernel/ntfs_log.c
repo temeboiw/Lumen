@@ -58,7 +58,7 @@ int NtfsLogParseRestartPage(const uint8_t *p,uint32_t length,uint32_t sector,NTF
 }
 int NtfsLogParseRecordPage(const uint8_t *p,uint32_t length,uint32_t sector,NTFS_LOG_RECORD_PAGE_INFO *o){
     if(!p||!o||length<512u||length>65536u||!log_power2(length)||!log_equal(p,(const uint8_t*)"RCRD",4)||log_u16(p+4)<0x28u||!log_usa_valid(p,length,sector,log_u16(p+4),log_u16(p+6)))return -1;
-    uint16_t next=log_u16(p+24),data_off=(uint16_t)(log_u16(p+4)+log_u16(p+6)*2u);
+    uint16_t next=log_u16(p+24),data_off=(uint16_t)((log_u16(p+4)+log_u16(p+6)*2u+7u)&~7u);
     if(next<data_off||next>length||(next&7u))return -1;
     o->usa_offset=log_u16(p+4);o->usa_count=log_u16(p+6);o->last_lsn=log_u64(p+8);o->flags=log_u32(p+16);
     o->page_count=log_u16(p+20);o->page_position=log_u16(p+22);o->next_record_offset=next;o->last_end_lsn=log_u64(p+32);
@@ -196,7 +196,7 @@ int NtfsLogAssembleRecordPages(const uint8_t *const *pages,const NTFS_LOG_RECORD
         const uint8_t *p=pages[i];const NTFS_LOG_RECORD_PAGE_INFO *in=&infos[i];
         if(!p||in->page_count!=page_count||in->page_position!=i+1u||in->usa_count<2u)return -1;
         uint32_t page_length=(uint32_t)(in->usa_count-1u)*sector;
-        uint32_t data=(uint32_t)in->usa_offset+(uint32_t)in->usa_count*2u;
+        uint32_t data=((uint32_t)in->usa_offset+(uint32_t)in->usa_count*2u+7u)&~7u;
         uint32_t begin=i?data:first_offset,end=in->next_record_offset;
         if(page_length<sector||page_length>65536u||begin<data||begin>end||end>page_length)return -1;
         uint32_t available=end-begin,used=0;
@@ -273,7 +273,7 @@ int NtfsLogReadRecord(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,
     page_vbo=vbo&~((uint64_t)page_size-1u);page_off=(uint32_t)(vbo&(page_size-1u));
     if(page_vbo<data_start||NtfsLogReadCircular(read_at,context,file_size,data_start,page_vbo,page_size,page)||
        NtfsLogApplyUsaFixups(page,page_size,sector_size)||NtfsLogParseRecordPage(page,page_size,sector_size,&pi))return -1;
-    if(pi.page_position!=1u||page_off<pi.usa_offset+(uint32_t)pi.usa_count*2u||page_off>pi.next_record_offset||
+    if(pi.page_position!=1u||page_off<(((uint32_t)pi.usa_offset+(uint32_t)pi.usa_count*2u+7u)&~7u)||page_off>pi.next_record_offset||
        page_off>page_size-header_length)return -1;
     for(uint32_t i=0;i<header_length;i++)header[i]=page[page_off+i];
     uint32_t data_len=log_u32(header+24);
@@ -296,7 +296,7 @@ int NtfsLogReadRecord(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,
         if(NtfsLogReadCircular(read_at,context,file_size,data_start,page_vbo,page_size,page)||
            NtfsLogApplyUsaFixups(page,page_size,sector_size)||NtfsLogParseRecordPage(page,page_size,sector_size,&pi))return -1;
         if(pi.page_count!=expected_pages||pi.page_position!=pos)return -1;
-        start=(uint32_t)pi.usa_offset+(uint32_t)pi.usa_count*2u;
+        start=((uint32_t)pi.usa_offset+(uint32_t)pi.usa_count*2u+7u)&~7u;
         if(start>pi.next_record_offset||pi.next_record_offset>page_size)return -1;
         avail=pi.next_record_offset-start;take=data_len-done;if(take>avail)take=avail;
         if(!take)return -1;
