@@ -85,6 +85,14 @@ int main(void){
     uint8_t invalid_data[40];make_op_data(invalid_data,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);
     p16(invalid_data+4,39);p16(invalid_data+6,4);NTFS_LOG_RECORD_INFO ir={0};ir.record_type=1;ir.transaction_id=1;ir.this_lsn=1;ir.client_data_length=40;
     need(NtfsLogDecodeOperation(invalid_data,40,&ir,&comp)<0,"reject operation data bounds");
+    NTFS_LOG_OPERATION resolved[3];uint8_t resolved_data[3][40];
+    make_operation(&resolved[0],resolved_data[0],40,0x5000,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);
+    make_operation(&resolved[1],resolved_data[1],40,0x5100,NTFS_LOG_OP_COMMIT_TRANSACTION,NTFS_LOG_OP_NOOP);
+    make_operation(&resolved[2],resolved_data[2],40,0x5200,NTFS_LOG_OP_FORGET_TRANSACTION,NTFS_LOG_OP_NOOP);
+    trace.count=0;need(NtfsLogReplayOperations(resolved,3,trace_apply,&trace)==0,"replay forgotten transaction");
+    need(trace.count==1&&trace.lsn[0]==0x5000&&!trace.undo[0],"forgotten transaction is not undone");
+    NTFS_LOG_OPERATION disorder[2]={ops[1],ops[0]};NTFS_LOG_TX_STATE disorder_state[4];uint32_t disorder_count=0;
+    need(NtfsLogBuildTransactionStates(disorder,2,disorder_state,4,&disorder_count)<0,"reject non-monotonic LSN stream");
     puts("NTFS LOG RECOVERY ENGINE TEST PASS");
     return 0;
 }
