@@ -95,10 +95,7 @@ int NtfsLogValidateOperation(const NTFS_LOG_OPERATION *o){
     uint32_t header;
     if(!o||!o->lsn||o->redo_operation>NTFS_LOG_OP_MAX||o->undo_operation>NTFS_LOG_OP_MAX||o->lcns_follow>8u)return -1;
     header=0x20u+((o->lcns_follow?o->lcns_follow:1u)*8u);
-    if(o->redo_operation==NTFS_LOG_OP_COMPENSATION&&o->undo_operation!=NTFS_LOG_OP_NOOP)return -1;
-    if(o->redo_operation==NTFS_LOG_OP_NOOP&&o->undo_operation==NTFS_LOG_OP_NOOP)return 0;
-    if(o->redo_operation==NTFS_LOG_OP_PREPARE_TRANSACTION||o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||o->redo_operation==NTFS_LOG_OP_END_TOP_LEVEL)return o->undo_operation==NTFS_LOG_OP_NOOP?0:-1;
-    if(o->redo_operation==NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE||o->redo_operation==NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_ATTRIBUTE_NAMES_DUMP||o->redo_operation==NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_TRANSACTION_TABLE_DUMP)return o->undo_operation==NTFS_LOG_OP_NOOP?0:-1;
+    if(o->redo_operation==NTFS_LOG_OP_NOOP||o->redo_operation==NTFS_LOG_OP_COMPENSATION||o->redo_operation==NTFS_LOG_OP_PREPARE_TRANSACTION||o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||o->redo_operation==NTFS_LOG_OP_END_TOP_LEVEL||o->redo_operation==NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE||o->redo_operation==NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_ATTRIBUTE_NAMES_DUMP||o->redo_operation==NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP||o->redo_operation==NTFS_LOG_OP_TRANSACTION_TABLE_DUMP)return o->undo_operation==NTFS_LOG_OP_NOOP?0:-1;
     if(o->redo_offset<header||o->undo_offset<header||o->redo_offset>o->client_data_length||o->redo_length>o->client_data_length-o->redo_offset||
        o->undo_offset>o->client_data_length||o->undo_length>o->client_data_length-o->undo_offset)return -1;
     if(o->redo_length&&!o->redo_operation)return -1;
