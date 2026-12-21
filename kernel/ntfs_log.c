@@ -154,7 +154,7 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
         NTFS_LOG_TX_STATE *t=o->transaction_id?log_find_tx(states,NTFS_LOG_MAX_TRANSACTIONS,o->transaction_id):0;
         uint32_t ti=t?(uint32_t)(t-states):NTFS_LOG_MAX_TRANSACTIONS;
         if(o->redo_operation==NTFS_LOG_OP_COMPENSATION){
-            if(t&&!t->committed&&!t->forgotten)skip_lsn[ti]=o->undo_next_lsn;
+            if(t&&!t->committed&&!t->forgotten)skip_lsn[ti]=o->undo_next_lsn?o->undo_next_lsn:UINT64_MAX;
             continue;
         }
         if(!t||t->committed||t->forgotten||o->undo_operation==NTFS_LOG_OP_NOOP||
