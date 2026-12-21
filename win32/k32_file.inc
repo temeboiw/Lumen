@@ -239,7 +239,7 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
 typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
 typedef struct { uint8_t DeleteFile; } K32_SET_FILE_DISPOSITION_INFO;
-EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==4?13u:cls==6?20u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==3?10u:cls==4?13u:cls==6?20u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
 EXPORT BOOL FlushFileBuffers(HANDLE h){if(is_console(h))return 1;FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_FLUSH;r.handle=f->nt_handle;int32_t st=k32_nt_call(&r);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
