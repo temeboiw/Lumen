@@ -1121,7 +1121,7 @@ static int ntfs_build_new_record(ntfs_volume_t*v,uint64_t recno,uint64_t parent,
     if(read_mft_record(v,recno,ntfs_ix_childrec))return -1;
     uint32_t first=le16(ntfs_ix_childrec+20),allocated=le32(ntfs_ix_childrec+28);
     uint32_t fn_value=66u+units*2u,fn_attr=ix_align8(24u+fn_value);
-    uint32_t total=96u+fn_attr+24u+(directory?80u:0u)+4u;
+    uint32_t total=96u+fn_attr+(directory?80u:24u)+4u;
     if(first<48||first>allocated||total>allocated-first)return -1;
     uint8_t*r=ntfs_ix_childrec;ix_put16(r+22,(uint16_t)(1u|(directory?2u:0u)));
     uint32_t p=first;
@@ -1129,7 +1129,7 @@ static int ntfs_build_new_record(ntfs_volume_t*v,uint64_t recno,uint64_t parent,
     memset(r+p,0,fn_attr);ix_put32(r+p,0x30);ix_put32(r+p+4,fn_attr);r[p+8]=0;ix_put32(r+p+16,fn_value);ix_put16(r+p+20,24);
     uint8_t*k=r+p+24;ix_put64(k,parent);ix_put32(k+56,directory?0x10u:0x80u);k[64]=(uint8_t)units;k[65]=1;
     for(uint32_t i=0;i<units;i++)ix_put16(k+66+i*2,wide[i]);p+=fn_attr;
-    memset(r+p,0,24);ix_put32(r+p,0x80);ix_put32(r+p+4,24);r[p+8]=0;ix_put32(r+p+16,0);ix_put16(r+p+20,24);p+=24;
+    if(!directory){memset(r+p,0,24);ix_put32(r+p,0x80);ix_put32(r+p+4,24);r[p+8]=0;ix_put32(r+p+16,0);ix_put16(r+p+20,24);p+=24;}
     if(directory){
         memset(r+p,0,80);ix_put32(r+p,0x90);ix_put32(r+p+4,80);r[p+8]=0;r[p+9]=4;ix_put16(r+p+10,24);ix_put32(r+p+16,48);ix_put16(r+p+20,32);
         ix_put16(r+p+24,0x0024u);ix_put16(r+p+26,0x0049u);ix_put16(r+p+28,0x0033u);ix_put16(r+p+30,0x0030u);
