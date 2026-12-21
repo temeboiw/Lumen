@@ -106,7 +106,7 @@ $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x65
 $LLD_LINK /lib /machine:x86 /def:win32/user32.def /out:$B/syswow/user32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/gdi32.def /out:$B/syswow/gdi32.lib >/dev/null
 $CLANG $WF -c win32/comctl32.c -o $B/syswow/comctl32.o
-ALT_COMCTL=""; for f in RegisterClassW:4 DefWindowProcW:16 SendMessageW:16 InvalidateRect:12 GetClientRect:8 BeginPaint:8 EndPaint:8 FillRect:12 TextOutW:16 CreateSolidBrush:4 DeleteObject:4 SetPixelV:16 GetObjectW:12 GetBitmapBits:12 CreateBitmap:20 GetIconInfo:8 LoadImageW:24 DestroyIcon:4 DestroyCursor:4 GetSysColor:4 GetWindowLongW:8 GetParent:4; do ALT_COMCTL="$ALT_COMCTL /alternatename:__imp__${f%%:*}@${f##*:}=__imp__${f%%:*}"; done
+ALT_COMCTL=""; for f in RegisterClassW:4 DefWindowProcW:16 SendMessageW:16 InvalidateRect:12 GetClientRect:8 BeginPaint:8 EndPaint:8 FillRect:12 TextOutW:20 CreateSolidBrush:4 DeleteObject:4 SetPixelV:16 GetObjectW:12 GetBitmapBits:12 CreateBitmap:20 GetIconInfo:8 LoadImageW:24 DestroyIcon:4 DestroyCursor:4 GetSysColor:4 GetWindowLongW:8 GetParent:4; do ALT_COMCTL="$ALT_COMCTL /alternatename:__imp__${f%%:*}@${f##*:}=__imp__${f%%:*}"; done
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x2E000000 /fixed /dynamicbase:no /kill-at $ALT_COMCTL /def:win32/comctl32.def /out:$B/syswow/comctl32.dll $B/syswow/comctl32.o $B/syswow/user32.lib $B/syswow/gdi32.lib $B/syswow/compiler_rt.o
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/dev/null
