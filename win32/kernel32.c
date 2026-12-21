@@ -1011,9 +1011,22 @@ EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
     if (!p) g_last_error = err;
     return p;
 }
+static int k32_directory_module_name(const char *name) {
+    const char *base = name;
+    for (const char *p = name; *p; ++p) if (*p == '\\\\' || *p == '/') base = p + 1;
+    size_t n = k_strlen(base);
+    while (n && (base[n - 1] == '\\\\' || base[n - 1] == '/')) --n;
+    if (n != 8 && n != 7) return 0;
+    const char *want = n == 8 ? "system32" : "syswow64";
+    for (size_t i = 0; i < n; ++i) { char c = base[i]; if (c >= 'A' && c <= 'Z') c = (char)(c + 32); if (c != want[i]) return 0; }
+    return 1;
+}
 static HANDLE k32_load_a(const char *name, DWORD flags) {
     uint32_t err = 0, lf = 0;
     if (!name || !*name) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
+    /* A directory passed as lpLibFileName is not a DLL. Reject it before the
+       kernel loader can append ".dll" and perform a pointless NTFS search. */
+    if (k32_directory_module_name(name)) { g_last_error = 126u; return 0; }
     if (flags & (0x1u | 0x2u | 0x10u | 0x20u)) lf |= LDR_F_IMAGEONLY;      /* DONT_RESOLVE_DLL_REFERENCES, *_AS_DATAFILE, *_AS_IMAGE_RESOURCE */
     uintptr_t b = ldru_load(name, lf, &err);
     if (!b) g_last_error = err;
