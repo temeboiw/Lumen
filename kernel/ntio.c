@@ -422,7 +422,7 @@ int64_t NtIoSystemService(uint64_t user_request) {
             int64_t eof;memcpy(&eof,(const void *)(uintptr_t)r.buffer,8);
             if(eof<0||o->directory)status=ST_INVALID_PARAMETER;
             else status=vfs_set_eof(o->path,(uint64_t)eof)?ST_NOT_SUPPORTED:ST_SUCCESS;
-        } else if (o->fd>=0&&r.information_class==10u&&r.buffer&&r.length>=16u&&
+        } else if (r.information_class==10u&&r.buffer&&r.length>=12u&&
                    vmm_user_ok(current->cr3,r.buffer,r.length,0)&&(o->granted_access&F_DELETE)) {
             uintptr_t root=0;uint32_t name_bytes=0;uint32_t root_off=sizeof(uintptr_t)==8?8u:4u;
             uint32_t len_off=root_off+(uint32_t)sizeof(uintptr_t),name_off=len_off+4u;
@@ -432,7 +432,7 @@ int64_t NtIoSystemService(uint64_t user_request) {
                 NT_IO_REQUEST nr;memset(&nr,0,sizeof nr);nr.object_name=r.buffer+name_off;nr.name_length=(uint16_t)name_bytes;nr.name_maximum_length=(uint16_t)name_bytes;
                 char target_name[256],target_path[96];status=(name_bytes&1u)||name_bytes>510u||name_off+name_bytes>r.length?ST_INVALID_PARAMETER:copy_name(current,&nr,target_name);
                 if(status==ST_SUCCESS)status=resolve_path(current,root,target_name,target_path);
-                if(status==ST_SUCCESS)status=vfs_rename(o->path,target_path,src[0]?1:0)?ST_ACCESS_DENIED:ST_SUCCESS;
+                if(status==ST_SUCCESS){if(vfs_rename(o->path,target_path,src[0]?1:0))status=ST_ACCESS_DENIED;else{memcpy(o->path,target_path,strlen(target_path)+1);status=ST_SUCCESS;}}
             }
         } else status=ST_NOT_SUPPORTED;
     } else if (r.operation==NT_IO_FLUSH) {
