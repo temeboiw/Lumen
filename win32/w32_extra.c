@@ -1051,22 +1051,7 @@ static int to_utf8(const WCHAR *s, char *out, int cap) {
     return o;
 }
 static void out_str(const char *s) { int n = 0; while (s[n]) n++; if (n) sc(SYS_WRITE, (long long)s, n, 0); }
-EXPORT int MessageBoxW(HANDLE owner, const WCHAR *text, const WCHAR *caption, unsigned type) {
-    (void)owner;
-    char b[1024];
-    out_str("[MessageBox] ");
-    if (caption) { to_utf8(caption, b, sizeof b); out_str(b); }
-    out_str(": ");
-    if (text) { to_utf8(text, b, sizeof b); out_str(b); }
-    out_str("\n");
-    switch (type & 0xF) {                       /* no window system: answer as if the user pressed the default (first) button */
-    case 0: case 1: return 1;                   /* MB_OK, MB_OKCANCEL -> IDOK */
-    case 2: return 3;                           /* MB_ABORTRETRYIGNORE -> IDABORT */
-    case 3: case 4: return 6;                   /* MB_YESNOCANCEL, MB_YESNO -> IDYES */
-    case 5: return 4;                           /* MB_RETRYCANCEL -> IDRETRY */
-    case 6: return 2;                           /* MB_CANCELTRYCONTINUE -> IDCANCEL */
-    default: return 1;
-    }
-}
+int LumenMessageBoxW(void *,const WCHAR *,const WCHAR *,uint32_t);
+EXPORT int MessageBoxW(HANDLE owner,const WCHAR *text,const WCHAR *caption,unsigned type) { return LumenMessageBoxW(owner,text,caption,type); }
 #include "usr_stubs.inc"
 #endif /* BUILD_USER32 */
