@@ -82,7 +82,8 @@ static int init_screen(void){ if(screen)return 1; FBINFO f; g_memset(&f,0,sizeof
 static GOBJ *obj(HGDIOBJ h){UPTR n=(UPTR)h,base=(UPTR)&objs[0];if(n<base||n>=base+sizeof(objs)||((n-base)%sizeof(GOBJ)))return 0;GOBJ*p=(GOBJ*)n;return p->used?p:0;}
 static HGDIOBJ obj_new(uint32_t t,uint32_t c,uint32_t st,int w,int h,BYTE*bits){for(int i=0;i<OBJ_MAX;i++)if(!objs[i].used){GOBJ*p=&objs[i];g_memset(p,0,sizeof(*p));p->used=1;p->type=t;p->color=c;p->style=st;p->width=w;p->height=h;p->bits=bits;return p;}return 0;}
 static HGDIOBJ stock_obj(int i){if(i<0||i>=18)return 0;if(stock_objs[i])return stock_objs[i];switch(i){case WHITE_BRUSH:case LTGRAY_BRUSH:case GRAY_BRUSH:case DKGRAY_BRUSH:case BLACK_BRUSH:stock_objs[i]=obj_new(2,i==WHITE_BRUSH?0xffffff:i==LTGRAY_BRUSH?0xc0c0c0:i==GRAY_BRUSH?0x808080:i==DKGRAY_BRUSH?0x404040:0,0,0,0,0);break;case BLACK_PEN:case WHITE_PEN:stock_objs[i]=obj_new(1,i==BLACK_PEN?0:0xffffff,PS_SOLID,1,0,0);break;case NULL_BRUSH:stock_objs[i]=obj_new(2,0,PS_NULL,0,0,0);break;case NULL_PEN:stock_objs[i]=obj_new(1,0,PS_NULL,0,0,0);break;default:stock_objs[i]=obj_new(3,0,400,8,12,0);break;}return stock_objs[i];}
-static GDC *dc(HDC h){UPTR n=(UPTR)h,base=(UPTR)&dcs[0];if(n>=base&&n<base+sizeof(dcs)&&((n-base)%sizeof(GDC))==0){GDC*p=(GDC*)n;return p->used?p:0;}#if defined(__i386__)
+static GDC *dc(HDC h){UPTR n=(UPTR)h,base=(UPTR)&dcs[0];if(n>=base&&n<base+sizeof(dcs)&&((n-base)%sizeof(GDC))==0){GDC*p=(GDC*)n;return p->used?p:0;}
+#if defined(__i386__)
 if(n>=0x62000000u&&n<0x62100000u){
 #else
 if(n>=0x180400000ULL&&n<0x180500000ULL){
