@@ -1,4 +1,6 @@
 /* Lumen GDI32: framebuffer and software-memory GDI implementation. */
+/* Required marker for MSVC-compatible floating-point object files. */
+int _fltused = 0;
 #include <stdint.h>
 #include "../include/win32_gdi.h"
 #include <stddef.h>
@@ -174,6 +176,7 @@ API BOOL GetBrushOrgEx(HDC h,POINT*p){if(!dc(h)||!p)return 0;p->x=p->y=0;return 
 API BOOL GetViewportOrgEx(HDC h,POINT*p){if(!dc(h)||!p)return 0;p->x=p->y=0;return 1;}
 API BOOL SetViewportOrgEx(HDC h,int x,int y,POINT*p){GDC*d=dc(h);if(!d)return 0;if(p){p->x=d->ox;p->y=d->oy;}d->ox=x;d->oy=y;return 1;}
 API BOOL SetWindowOrgEx(HDC h,int x,int y,POINT*p){return SetViewportOrgEx(h,x,y,p);}
+API BOOL GetWindowOrgEx(HDC h,POINT*p){GDC*d=dc(h);if(!d||!p)return 0;p->x=d->ox;p->y=d->oy;return 1;}
 API int GetObjectA(HGDIOBJ h,int n,void*p){return GetObjectW(h,n,p);}
 API HDC ResetDCA(HDC h,const void*p){(void)p;return dc(h)?h:0;}
 API HDC ResetDCW(HDC h,const void*p){return ResetDCA(h,p);}
@@ -211,7 +214,7 @@ API BOOL SetWindowExtEx(HDC h,int x,int y,SIZE*p){return SetViewportExtEx(h,x,y,
 API int GetGraphicsMode(HDC h){return dc(h)?1:0;}
 API int SetGraphicsMode(HDC h,int m){(void)m;return dc(h)?1:0;}
 API BOOL GetMiterLimit(HDC h,float*p){if(!dc(h)||!p)return 0;*p=10.0f;return 1;}
-API BOOL SetMiterLimit(HDC h,float v,float*p){if(!dc(h)||v<=0)return 0;if(p)*p=10.0f;return 1;}
+API BOOL SetMiterLimit(HDC h,float v,float*p){union{float f;uint32_t u;}value;value.f=v;uint32_t magnitude=value.u&0x7fffffffu;if(!dc(h)||(value.u&0x80000000u)||!magnitude||(magnitude&0x7f800000u)==0x7f800000u)return 0;if(p)*p=10.0f;return 1;}
 API DWORD GetDCPenColor(HDC h){GDC*d=dc(h);return d&&d->pen>=0?objs[d->pen].color:CLR_INVALID;}
 API DWORD SetDCPenColor(HDC h,DWORD c){GDC*d=dc(h);if(!d||d->pen<0)return CLR_INVALID;DWORD o=objs[d->pen].color;objs[d->pen].color=g_rgb(c);return o;}
 API DWORD GetDCBrushColor(HDC h){GDC*d=dc(h);return d&&d->brush>=0?objs[d->brush].color:CLR_INVALID;}
