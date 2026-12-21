@@ -31,7 +31,7 @@ DISK_SECTORS=$((DATA_END + 34))
 mkfs.fat -F 32 -S 512 -n LUMEN_EFI "$ESP" >/dev/null
 mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$DATA_START" --heads 255 --sectors-per-track 63 "$DATA" >/dev/null 2>&1
 # Install a deterministic on-disk fixture so ntfstest.exe can exercise real NTFS reads/writes.
-printf "LUMEN_NTFS_TEST_FIXTURE_V1\\n" > "$B/ntfstest.dat"
+printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/ntfstest.dat"
 ntfscp "$DATA" "$B/ntfstest.dat" /NTFSTEST.BIN
 printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/phase4-seed.txt"
 ntfscp "$DATA" "$B/phase4-seed.txt" /PHASE4.SEED
