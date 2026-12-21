@@ -1013,9 +1013,9 @@ EXPORT void *GetProcAddress(HANDLE mod, const char *name) {
 }
 static int k32_directory_module_name(const char *name) {
     const char *end = name + k_strlen(name);
-    while (end > name && (end[-1] == '\\\\' || end[-1] == '/')) --end;
+    while (end > name && (end[-1] == '\\' || end[-1] == '/')) --end;
     const char *base = end;
-    while (base > name && base[-1] != '\\\\' && base[-1] != '/') --base;
+    while (base > name && base[-1] != '\\' && base[-1] != '/') --base;
     if ((size_t)(end - base) != 8) return 0;
     static const char *const dirs[] = { "system32", "syswow64" };
     for (unsigned d = 0; d < 2; ++d) {
