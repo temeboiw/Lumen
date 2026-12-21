@@ -224,7 +224,11 @@ int vfs_rename(const char *old_path,const char *new_path,int replace) {
     dirent_t src,dst;if(vfs_stat(oldp,&src))return -1;
     int source_disk=NtfsGetFileInfo(oldp,&ds,&dd)==0;
     int exists=vfs_stat(newp,&dst)==0;if(exists&&src.type!=dst.type)return -1;if(exists&&!replace)return -1;
-    if(source_disk)return NtfsRenamePath(oldp,newp,replace);
+    if(source_disk){
+        if(NtfsRenamePath(oldp,newp,replace))return -1;
+        for(uint32_t pi=0;pi<MAX_PROC;pi++)for(uint32_t fi=0;fi<MAX_FD;fi++){fd_t*f=&procs[pi].fds[fi];if(f->kind==2&&!kstricmp(f->path,oldp))memcpy(f->path,newp,strlen(newp)+1);}
+        return 0;
+    }
     if(exists&&vfs_unlink(newp))return -1;
     int n=find(oldp);if(n<0)return -1;
     if(!parent_ok(newp))return -1;
