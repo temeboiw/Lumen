@@ -9,3 +9,6 @@ Try:  dir   cd Windows\System32   systeminfo   explorer   hello crash   plasma  
   ntfstest   run the NTFS/storage regression executable (reports unsupported tests as SKIP)
 
 ntapitest     run the native x64/WOW64 NT I/O API regression executable (ntapitest32 for WOW64)
+
+k32filetest   test Win32 kernel32 file APIs through the native NT I/O service (x64)
+k32filetest32 test the same Win32 file APIs through WOW64 (x86)
