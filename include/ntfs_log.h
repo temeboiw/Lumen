@@ -126,7 +126,7 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *operations, uint32_t count
 typedef struct { uint64_t checkpoint_lsn, open_attr_lsn, attr_names_lsn, dirty_pages_lsn, transaction_lsn; uint32_t open_attr_length, attr_names_length, dirty_pages_length, transaction_length, major_version, minor_version; } NTFS_LOG_CHECKPOINT;
 typedef struct { uint16_t entry_size, used, total; uint32_t free_goal, first_free, last_free; } NTFS_LOG_TABLE_INFO;
 typedef struct { uint32_t slot_index, file_reference_low, file_reference_high, attribute_type, name_length, flags; uint64_t open_lsn; } NTFS_LOG_OPEN_ATTRIBUTE;
-typedef struct { uint32_t slot_index, target_attribute, transfer_length, lcn_count; uint64_t vcn, oldest_lsn; } NTFS_LOG_DIRTY_PAGE;
+typedef struct { uint32_t slot_index, target_attribute, transfer_length, lcn_count; uint64_t vcn, oldest_lsn, page_lcns[8]; } NTFS_LOG_DIRTY_PAGE;
 typedef struct { uint32_t transaction_id, state, undo_records, undo_length; uint64_t first_lsn, previous_lsn, undo_next_lsn; } NTFS_LOG_TRANSACTION_ENTRY;
 int NtfsLogParseCheckpoint(const uint8_t *data,uint32_t length,NTFS_LOG_CHECKPOINT *out);
 int NtfsLogParseTableHeader(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *out);
