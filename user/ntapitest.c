@@ -21,7 +21,7 @@ IMP NTSTATUS NTAPI NtFlushBuffersFile(HANDLE,IO_STATUS_BLOCK*);
 IMP NTSTATUS NTAPI NtClose(HANDLE);
 IMP HANDLE NTAPI GetStdHandle(ULONG); IMP int NTAPI WriteFile(HANDLE,const void*,ULONG,ULONG*,void*); IMP __attribute__((noreturn)) void NTAPI ExitProcess(ULONG);
 #if defined(__i386__)
-__asm__(".text\n.global w32start\nw32start:\n and $-16, %esp\n sub $12, %esp\n call w32main\n ud2\n");
+__asm__(".text\n.globl _w32start\n_w32start:\n andl $-16, %esp\n subl $12, %esp\n call _w32main\n ud2\n");
 #else
 __asm__(".text\n.global w32start\nw32start:\n and $-16, %rsp\n sub $40, %rsp\n call w32main\n ud2\n");
 #endif
