@@ -2,6 +2,7 @@
  * validated GPT Microsoft Basic Data partition and NTFS geometry. Later
  * phases add MFT streams, directory traversal, and loader file reads. */
 #include "efi.h"
+#include "ntfs_ro.h"
 
 #define NTFS_MAX_SECTOR 4096u
 #define GPT_ENTRY_SIZE 128u
@@ -10,14 +11,7 @@
 static EFI_GUID g_block_io = {0x964e5b21,0x6459,0x11d2,{0x8e,0x39,0x00,0xa0,0xc9,0x69,0x72,0x3b}};
 static const uint8_t g_basic_data[16] = {0xA2,0xA0,0xD0,0xEB,0xE5,0xB9,0x33,0x44,0x87,0xC0,0x68,0xB6,0xB7,0x26,0x99,0xC7};
 
-typedef struct {
-    EFI_HANDLE disk_handle;
-    EFI_BLOCK_IO *block_io;
-    uint64_t first_lba, last_lba;
-    uint32_t bytes_per_sector, sectors_per_cluster;
-    uint64_t total_sectors, mft_lcn, mftmirr_lcn;
-    uint32_t cluster_size, file_record_size, index_record_size;
-} NTFS_RO_VOLUME;
+
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
