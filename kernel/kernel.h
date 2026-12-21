@@ -197,6 +197,7 @@ int NtfsDeletePath(const char *path);
 int NtfsRenamePath(const char *old_path,const char *new_path);
 int NtfsSetEndOfFile(const char *path,uint64_t size);
 int vfs_rename(const char *old_path,const char *new_path,int replace);
+int vfs_set_eof(const char *path,uint64_t size);
 long long NtfsReadFile(const char *path, uint64_t offset, void *buffer, uint64_t length);
 long long NtfsWriteFile(const char *path, uint64_t offset, const void *buffer, uint64_t length);
 int NtfsGetFileInfo(const char *path, uint64_t *size, int *is_directory);
