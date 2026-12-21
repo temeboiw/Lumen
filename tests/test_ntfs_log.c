@@ -41,7 +41,7 @@ int main(void){
     need(NtfsLogParseRestartPage(restart,sizeof restart,512,&ri)==0,"valid restart page");
     need(ri.current_lsn==0x1000&&ri.ntfs_client_index==0&&ri.ntfs_restart_lsn==0x900,"restart LSN and NTFS client");
     need(ri.clean&&ri.file_size==1024u*1024u&&ri.record_header_length==0x30,"restart parameters");
-    uint64_t logoff=0;need(NtfsLogLsnToOffset(0x1000,47,1024u*1024u,&logoff)==0&&logoff==0x2000,"LSN to circular log offset");need(NtfsLogLsnToOffset(0xFFFFFFFFFFFFFFFFULL,47,1024u*1024u,&logoff)<0,"reject out-of-range LSN offset");
+    uint64_t logoff=0;need(NtfsLogLsnToOffset(0x1000,47,1024u*1024u,&logoff)==0&&logoff==0x8000,"LSN to circular log offset");need(NtfsLogLsnToOffset(0xFFFFFFFFFFFFFFFFULL,47,65536u,&logoff)<0,"reject out-of-range LSN offset");
     uint8_t bad[4096];memcpy(bad,restart,sizeof bad);p16(bad+511,0x1234);
     need(NtfsLogParseRestartPage(bad,sizeof bad,512,&ri)<0,"reject torn restart sector");
     memcpy(bad,restart,sizeof bad);p32(bad+16,2048);
