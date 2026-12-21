@@ -233,39 +233,8 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
 typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
 typedef struct { uint8_t DeleteFile; } K32_SET_FILE_DISPOSITION_INFO;
-EXPORT BOOL SetFileInformationByHandle(HANDLE h, int cls, void *buffer, DWORD size) {
-    FH *f = fh_get(h, FK_FILE);
-    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (!buffer) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    if (cls == 4) { /* FileDispositionInfo: delete when this handle closes. */
-        if (size < sizeof(K32_SET_FILE_DISPOSITION_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
-        f->root = ((K32_SET_FILE_DISPOSITION_INFO *)buffer)->DeleteFile ? 1 : 0;
-        return 1;
-    }
-    if (cls == 6) { /* FileEndOfFileInfo */
-        if (size < sizeof(K32_SET_FILE_END_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
-        K32_SET_FILE_END_INFO *o = buffer;
-        if (o->EndOfFile != 0) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
-        long long fd = sc(SYS_OPEN, (long long)f->path, O_WRITE | O_TRUNC, 0);
-        if (fd < 0) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
-        sc(SYS_CLOSE, fd, 0, 0);
-        return 1;
-    }
-    if (cls == 0) { /* FileBasicInfo: accept a no-op only; timestamps are not stored. */
-        if (size < sizeof(K32_SET_FILE_BASIC_INFO)) { g_last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
-        K32_SET_FILE_BASIC_INFO *o = buffer;
-        dirent_t d;
-        if (lstat_(f->path, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
-        DWORD current = d.type == 2 ? 0x10u : 0x80u;
-        if (o->CreationTime || o->LastAccessTime || o->LastWriteTime || o->ChangeTime ||
-            (o->FileAttributes && o->FileAttributes != current)) {
-            g_last_error = ERROR_NOT_SUPPORTED; return 0;
-        }
-        return 1;
-    }
-    g_last_error = ERROR_NOT_SUPPORTED;
-    return 0;
-}
+EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==4?13u:cls==6?14u:cls==0?4u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+
 EXPORT BOOL FlushFileBuffers(HANDLE h){if(is_console(h))return 1;FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_FLUSH;r.handle=f->nt_handle;int32_t st=k32_nt_call(&r);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
 EXPORT BOOL AreFileApisANSI(void) { return 1; }
@@ -294,36 +263,8 @@ EXPORT BOOL CreateSymbolicLinkW(const WCHAR *link_name, const WCHAR *target_name
 }
 EXPORT BOOL DeleteFileW(const WCHAR*name){char lp[96];if(wpath_to_lumen(name,lp))return 0;HANDLE nh=0;int32_t st=k32_nt_open(lp,0x00010000u,7,1,LUMEN_FILE_NON_DIRECTORY_FILE,&nh);if(st){g_last_error=k32_nt_error(st);return 0;}uint8_t d=1;st=k32_nt_set(nh,13,&d,1);int32_t cs=k32_nt_close(nh);if(st||cs){g_last_error=k32_nt_error(st?st:cs);return 0;}return 1;}
 
-EXPORT BOOL MoveFileExW(const WCHAR *from, const WCHAR *to, DWORD flags) {
-    char a[96], b[96], par[96]; dirent_t d;
-    if (wpath_to_lumen(from, a) || wpath_to_lumen(to, b)) return 0;
-    if (lstat_(a, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
-    if (d.type == 2) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }        /* moving directories needs a kernel rename */
-    if (!kstr_ieq(a, b)) {
-        dirent_t e;
-        if (lstat_(b, &e) == 0) {
-            if (!(flags & 1u)) { g_last_error = ERROR_ALREADY_EXISTS; return 0; }          /* MOVEFILE_REPLACE_EXISTING */
-            if (e.type == 2) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
-        } else { parent_of(b, par); if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; } }
-        long long in = sc(SYS_OPEN, (long long)a, O_READ, 0);
-        if (in < 0) { g_last_error = ERROR_TOO_MANY_OPEN_FILES; return 0; }
-        long long outf = sc(SYS_OPEN, (long long)b, O_WRITE | O_CREATE | O_TRUNC, 0);
-        if (outf < 0) { sc(SYS_CLOSE, in, 0, 0); g_last_error = ERROR_TOO_MANY_OPEN_FILES; return 0; }
-        char buf[4096]; int ok = 1;
-        for (;;) {
-            long long r = sc(SYS_READ, in, (long long)buf, sizeof buf);
-            if (r < 0) { ok = 0; break; }
-            if (r == 0) break;
-            long long off = 0;
-            while (off < r) { long long w = sc(SYS_FWRITE, outf, (long long)(buf + off), r - off); if (w <= 0) { ok = 0; break; } off += w; }
-            if (!ok) break;
-        }
-        sc(SYS_CLOSE, in, 0, 0); sc(SYS_CLOSE, outf, 0, 0);
-        if (!ok) { sc(SYS_UNLINK, (long long)b, 0, 0); g_last_error = ERROR_DISK_FULL; return 0; }
-        sc(SYS_UNLINK, (long long)a, 0, 0);
-    }
-    return 1;
-}
+EXPORT BOOL MoveFileExW(const WCHAR*from,const WCHAR*to,DWORD flags){char a[96],b[96];if(wpath_to_lumen(from,a)||wpath_to_lumen(to,b))return 0;if(kstr_ieq(a,b))return 1;HANDLE src=0,dst=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(a,0x80000000u|0x00010000u,7,1,LUMEN_FILE_NON_DIRECTORY_FILE,&src);if(st){g_last_error=k32_nt_error(st);return 0;}st=k32_nt_query(src,&z);if(st||z.directory){k32_nt_close(src);g_last_error=ERROR_NOT_SUPPORTED;return 0;}st=k32_nt_open(b,0x40000002u,7,(flags&1u)?5u:2u,LUMEN_FILE_NON_DIRECTORY_FILE,&dst);if(st){k32_nt_close(src);g_last_error=k32_nt_error(st);return 0;}char buf[4096];int ok=1;for(;;){DWORD nr=0;st=k32_nt_io(src,buf,sizeof buf,&nr,0);if(st&&(uint32_t)st!=0xC0000011u){ok=0;break;}if(!nr)break;DWORD off=0;while(off<nr){DWORD nw=0;st=k32_nt_io(dst,buf+off,nr-off,&nw,1);if(st||!nw){ok=0;break;}off+=nw;}if(!ok)break;}k32_nt_close(src);k32_nt_close(dst);if(!ok){g_last_error=ERROR_DISK_FULL;return 0;}return DeleteFileW(from);}
+
 EXPORT BOOL MoveFileW(const WCHAR *from, const WCHAR *to) {
     return MoveFileExW(from, to, 0);
 }
