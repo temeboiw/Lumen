@@ -49,10 +49,12 @@ if [ -d extras ]; then
   find extras -type f -print | sort > "$B/lumen-extras.list"
   while IFS= read -r f; do
     rel=$(printf '%s' "$f" | sed 's#^extras/##'); dest="/Windows/System32/$rel"
+    plen=$(printf '%s' "$dest" | wc -c); [ "$plen" -le 96 ] || die "NTFS path exceeds the kernel 95-byte limit: $dest"
     put_system "$f" "$dest"
   done < "$B/lumen-extras.list"
 fi
 [ -f user/readme.txt ] && put_system user/readme.txt "/readme.txt"
+map_size=$(wc -c < "$B/lumen-map.txt"); [ "$map_size" -lt 65536 ] || die "LUMEN.MAP exceeds the EFI reader limit"
 ntfscp "$DATA" "$B/lumen-map.txt" /LUMEN.MAP
 truncate -s "$((DISK_SECTORS * 512))" "$IMG"
 sgdisk --clear --new="1:$ESP_START:$((DATA_START - 1))" --typecode=1:EF00 --change-name=1:"Lumen EFI" --new="2:$DATA_START:$DATA_END" --typecode=2:0700 --change-name=2:"Lumen NTFS System" "$IMG" >/dev/null

@@ -102,8 +102,8 @@ typedef struct EFI_BLOCK_IO_MEDIA {
     uint8_t RemovableMedia, MediaPresent, LogicalPartition, ReadOnly, WriteCaching;
     uint32_t BlockSize, IoAlign;
     uint64_t LastBlock;
-    uint64_t LowestAlignedLba, LogicalBlocksPerPhysicalBlock;
-    uint32_t OptimalTransferLengthGranularity;
+    uint64_t LowestAlignedLba;
+    uint32_t LogicalBlocksPerPhysicalBlock, OptimalTransferLengthGranularity;
 } EFI_BLOCK_IO_MEDIA;
 typedef struct EFI_BLOCK_IO {
     uint64_t Revision;

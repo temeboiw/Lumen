@@ -17,6 +17,7 @@ static uint16_t rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1]
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static int bytes_equal(const uint8_t *a, const uint8_t *b, uint32_t n) { for (uint32_t i=0;i<n;i++) if (a[i]!=b[i]) return 0; return 1; }
+static uint32_t gpt_crc32(const uint8_t*p,uint32_t n){uint32_t c=0xFFFFFFFFu;while(n--){c^=*p++;for(uint32_t i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}return ~c;}
 
 static int disk_read(EFI_BLOCK_IO *io, uint64_t lba, uint32_t count, void *buffer) {
     if (!io || !io->Media || !io->Media->MediaPresent || !count || io->Media->BlockSize < 512 || io->Media->BlockSize > NTFS_MAX_SECTOR) return -1;
@@ -61,18 +62,19 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out) {
         uint32_t bps = io->Media->BlockSize;
         if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) continue;
         if (!bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) continue;
-        uint32_t header_size = rd32(sector + 12), entry_size = rd32(sector + 84), entry_count = rd32(sector + 80);
-        uint64_t entries_lba = rd64(sector + 72);
-        if (header_size < 92 || header_size > bps || entry_size != GPT_ENTRY_SIZE || !entry_count || entry_count > GPT_MAX_ENTRIES || entries_lba > io->Media->LastBlock) continue;
-        uint32_t per_read = (uint32_t)(sizeof entries / bps); if (!per_read) continue;
-        uint32_t total_bytes = entry_count * GPT_ENTRY_SIZE, sectors = (total_bytes + bps - 1) / bps;
-        if (sectors > sizeof entries / bps || entries_lba > io->Media->LastBlock || sectors - 1 > io->Media->LastBlock - entries_lba) continue;
-        if (disk_read(io, entries_lba, sectors, entries)) continue;
+        uint32_t header_size = rd32(sector + 12), stored_header_crc = rd32(sector + 16), entry_size = rd32(sector + 84), entry_count = rd32(sector + 80);
+        uint64_t current_lba = rd64(sector + 24), first_usable = rd64(sector + 40), last_usable = rd64(sector + 48), entries_lba = rd64(sector + 72);
+        if (header_size < 92 || header_size > bps || current_lba != 1 || first_usable > last_usable || last_usable > io->Media->LastBlock || entry_size != GPT_ENTRY_SIZE || !entry_count || entry_count > GPT_MAX_ENTRIES || entries_lba > io->Media->LastBlock) continue;
+        uint8_t header_copy[NTFS_MAX_SECTOR]; for (uint32_t z=0;z<header_size;z++) header_copy[z]=sector[z]; for (uint32_t z=16;z<20;z++) header_copy[z]=0;
+        if (gpt_crc32(header_copy,header_size) != stored_header_crc) continue;
+        uint32_t total_bytes = entry_count * entry_size, sectors = (total_bytes + bps - 1) / bps;
+        if (total_bytes > sizeof entries || !sectors || entries_lba > io->Media->LastBlock || sectors - 1 > io->Media->LastBlock - entries_lba) continue;
+        if (disk_read(io, entries_lba, sectors, entries) || gpt_crc32(entries,total_bytes) != rd32(sector+88)) continue;
         for (uint32_t i=0;i<entry_count;i++) {
             uint8_t *e = entries + i * GPT_ENTRY_SIZE;
             if (!bytes_equal(e, g_basic_data, 16)) continue;
             uint64_t first = rd64(e + 32), last = rd64(e + 40);
-            if (!first || last < first || last > io->Media->LastBlock) continue;
+            if (!first || last < first || first < first_usable || last > last_usable || last > io->Media->LastBlock) continue;
             if (!ntfs_geometry(io, first, last, out)) {
                 out->disk_handle = handles[h]; found = 1; break;
             }
