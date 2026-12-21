@@ -148,7 +148,7 @@ static int32_t k32_nt_query(HANDLE h,K32_NT_STANDARD*z){NT_IO_REQUEST r;memset(&
 static int32_t k32_nt_set(HANDLE h,uint32_t cls,void*b,DWORD n){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_SET_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)b;r.length=n;r.information_class=cls;return k32_nt_call(&r);}
 static DWORD k32_nt_error(int32_t s){switch((uint32_t)s){case 0xC0000034u:return ERROR_FILE_NOT_FOUND;case 0xC0000035u:return ERROR_FILE_EXISTS;case 0xC0000022u:case 0xC0000043u:return ERROR_ACCESS_DENIED;case 0xC000009Au:return ERROR_NOT_ENOUGH_MEMORY;case 0xC000007Fu:return ERROR_DISK_FULL;case 0xC0000008u:return ERROR_INVALID_HANDLE;case 0xC0000023u:return ERROR_INSUFFICIENT_BUFFER;default:return ERROR_ACCESS_DENIED;}}
 
-static int lstat_(const char*lp,dirent_t*d){HANDLE h=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(lp,0x80000080u,7,1,0,&h);if(st)return -1;st=k32_nt_query(h,&z);k32_nt_close(h);if(st)return -1;memset(d,0,sizeof *d);d->type=z.directory?2:1;d->size=z.eof;return 0;}
+static int lstat_(const char*lp,dirent_t*d){HANDLE h=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(lp,0x80000080u,7,1,LUMEN_FILE_DIRECTORY_FILE,&h);if(st==(int32_t)0xC0000103u)st=k32_nt_open(lp,0x80000080u,7,1,0,&h);if(st)return -1;st=k32_nt_query(h,&z);k32_nt_close(h);if(st)return -1;memset(d,0,sizeof *d);d->type=z.directory?2:1;d->size=z.eof;return 0;}
 static int is_dir_path(const char *lp) { dirent_t d; return lstat_(lp, &d) == 0 && d.type == 2; }
 
 /* ---- files ---- */
@@ -233,7 +233,7 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
 typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
 typedef struct { uint8_t DeleteFile; } K32_SET_FILE_DISPOSITION_INFO;
-EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==4?13u:cls==6?14u:cls==0?4u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==4?13u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
 EXPORT BOOL FlushFileBuffers(HANDLE h){if(is_console(h))return 1;FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_FLUSH;r.handle=f->nt_handle;int32_t st=k32_nt_call(&r);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
