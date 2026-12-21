@@ -29,10 +29,10 @@ if ! mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-sta
   die "mkntfs failed while formatting $DATA; see the mkntfs diagnostics above"
 fi
 echo "Creating NTFS Windows directory tree"
-"$B/ntfs-mkdir" "$DATA" /Windows /Windows/System32 /Windows/System32/config /Windows/System32/drivers /Windows/SysWOW64 /Windows/Temp /Windows/Fonts /Windows/Resources /Windows/Resources/Themes /Windows/Logs /Windows/Prefetch /ProgramData /Users /Users/Default /Program Files /Program Files/Common Files
-printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\n" > "$B/ntfstest.dat"
+"$B/ntfs-mkdir" "$DATA" /Windows /Windows/System32 /Windows/System32/config /Windows/System32/drivers /Windows/SysWOW64 /Windows/Temp /Windows/Fonts /Windows/Resources /Windows/Resources/Themes /Windows/Logs /Windows/Prefetch /ProgramData /Users /Users/Default "/Program Files" "/Program Files/Common Files"
+printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/ntfstest.dat"
 ntfscp "$DATA" "$B/ntfstest.dat" /NTFSTEST.BIN
-printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/phase4-seed.txt"
+printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\\\n" > "$B/phase4-seed.txt"
 ntfscp "$DATA" "$B/phase4-seed.txt" /PHASE4.SEED
 echo "Populating EFI system partition"
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT
