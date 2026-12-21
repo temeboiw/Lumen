@@ -161,6 +161,7 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
            o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||
            (o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE&&o->redo_operation<=NTFS_LOG_OP_TRANSACTION_TABLE_DUMP))continue;
         if(skip_lsn[ti]){
+            if(skip_lsn[ti]==UINT64_MAX)continue;
             if(o->lsn==skip_lsn[ti]){skip_lsn[ti]=o->undo_next_lsn;continue;}
             if(o->lsn<skip_lsn[ti])return -1;
             continue;
