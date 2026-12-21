@@ -51,7 +51,7 @@ typedef struct {
     EFI_STATUS (*Stall)(UINTN);
     EFI_STATUS (*SetWatchdogTimer)(UINTN, uint64_t, UINTN, CHAR16 *);
     void *ConnectController, *DisconnectController, *OpenProtocol, *CloseProtocol, *OpenProtocolInformation;
-    void *ProtocolsPerHandle; EFI_LOCATE_HANDLE_BUFFER LocateHandleBuffer;
+    void *ProtocolsPerHandle; EFI_STATUS (*LocateHandleBuffer)(uint32_t, EFI_GUID *, void *, UINTN *, EFI_HANDLE **);
     EFI_STATUS (*LocateProtocol)(EFI_GUID *, void *, void **);
     void *InstallMultipleProtocolInterfaces, *UninstallMultipleProtocolInterfaces;
     void *CalculateCrc32, *CopyMem, *SetMem, *CreateEventEx;
