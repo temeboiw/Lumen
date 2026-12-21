@@ -234,8 +234,7 @@ int vfs_readdir(const char *path, int idx, dirent_t *out) {
     }
     for(int i=0;i<RF_MAX;i++){
         if(!nodes[i].type||!is_child(nodes[i].path,np))continue;
-        uint64_t disk_size;int disk_dir;
-        if(!NtfsGetFileInfo(nodes[i].path,&disk_size,&disk_dir))continue;
+        if(disk_directory){uint64_t disk_size;int disk_dir;if(!NtfsGetFileInfo(nodes[i].path,&disk_size,&disk_dir))continue;}
         if(idx--==0){fill(out,nodes[i].path+last_slash(nodes[i].path)+1,nodes[i].size,(uint32_t)nodes[i].type);return 0;}
     }
     return -1;
