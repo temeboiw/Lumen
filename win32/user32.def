@@ -78,3 +78,4 @@ EXPORTS
     IsClipboardFormatAvailable
     GetClipboardOwner
     GetClipboardSequenceNumber
+    IsDlgButtonChecked
