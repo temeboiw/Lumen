@@ -57,8 +57,8 @@ int main(void){
     memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,1);p64(tablebuf+0x28,0x20);p64(tablebuf+0x30,0x5200);p64(tablebuf+0x38,0x12345);
     need(NtfsLogParseDirtyPageTableEx(tablebuf,0x48,1,&ti,dp,2,&parsed_count)==0&&parsed_count==1&&dp[0].slot_index==0&&dp[0].vcn==0x20&&dp[0].oldest_lsn==0x5200&&dp[0].lcn_count==1&&dp[0].page_lcns[0]==0x12345,"parse modern dirty page entry offsets and LCN array");p32(tablebuf+0x24,2);need(NtfsLogParseDirtyPageTableEx(tablebuf,0x48,1,&ti,dp,2,&parsed_count)<0,"reject dirty-page LCN array beyond entry");
     memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x28);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);tablebuf[0x1C]=2;p64(tablebuf+0x20,0x4000);p64(tablebuf+0x28,0x3F00);p64(tablebuf+0x30,0x3E00);p32(tablebuf+0x38,2);p32(tablebuf+0x3C,64);
-    NTFS_LOG_TRANSACTION_ENTRY te[2];need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)==0&&parsed_count==1&&te[0].state==2&&te[0].undo_next_lsn==0x3E00,"parse transaction checkpoint table");
-    p16(tablebuf+2,2);need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject truncated transaction table");
+    NTFS_LOG_TRANSACTION_ENTRY te[2];need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)==0&&parsed_count==1&&te[0].state==NTFS_LOG_TX_PREPARED&&te[0].undo_next_lsn==0x3E00,"parse transaction checkpoint table");
+    p16(tablebuf+2,2);need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject truncated transaction table");p16(tablebuf+2,1);tablebuf[0x1C]=4;need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject unknown transaction state");
 
     NTFS_LOG_DIRTY_PAGE redo_dirty[2]={{0}};NTFS_LOG_TRANSACTION_ENTRY redo_tx[2]={{0}};uint64_t redo_lsn=0;
     redo_dirty[0].oldest_lsn=0x3500;redo_dirty[1].oldest_lsn=0x3300;redo_tx[0].first_lsn=0x3400;
@@ -161,6 +161,7 @@ int main(void){
     ops[3]=comp;trace.count=0;
     need(NtfsLogReplayOperations(ops,5,trace_apply,&trace)==0,"redo compensation and continue undo");
     need(trace.count==5&&trace.lsn[2]==0x4300&&!trace.undo[2]&&trace.lsn[4]==0x4400&&trace.undo[4],"compensation record redo and undo-next chain");
+    NTFS_LOG_OPERATION prepared_ops[2];uint8_t prepared_payload[2][48];make_operation(&prepared_ops[0],prepared_payload[0],51,0x6000,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);make_operation(&prepared_ops[1],prepared_payload[1],51,0x6100,NTFS_LOG_OP_PREPARE_TRANSACTION,NTFS_LOG_OP_NOOP);trace.count=0;need(NtfsLogReplayOperations(prepared_ops,2,trace_apply,&trace)==0&&trace.count==1&&trace.lsn[0]==0x6000&&!trace.undo[0],"prepared transaction is not undone");
     uint8_t invalid_data[48];make_op_data(invalid_data,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE,NTFS_LOG_OP_UPDATE_RESIDENT_VALUE);
     p16(invalid_data+4,47);p16(invalid_data+6,4);NTFS_LOG_RECORD_INFO ir={0};ir.record_type=1;ir.transaction_id=1;ir.this_lsn=1;ir.client_data_length=48;
     need(NtfsLogDecodeOperation(invalid_data,48,&ir,&comp)<0,"reject operation data bounds");

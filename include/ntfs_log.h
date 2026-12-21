@@ -123,6 +123,10 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *operations, uint32_t count
 
 #define NTFS_LOG_RESTART_DATA_SIZE 0x40u
 #define NTFS_LOG_RESTART_TABLE_HEADER 0x18u
+#define NTFS_LOG_TX_UNINITIALIZED 0u
+#define NTFS_LOG_TX_ACTIVE 1u
+#define NTFS_LOG_TX_PREPARED 2u
+#define NTFS_LOG_TX_COMMITTED 3u
 typedef struct { uint64_t checkpoint_lsn, open_attr_lsn, attr_names_lsn, dirty_pages_lsn, transaction_lsn; uint32_t open_attr_length, attr_names_length, dirty_pages_length, transaction_length, major_version, minor_version; } NTFS_LOG_CHECKPOINT;
 typedef struct { uint16_t entry_size, used, total; uint32_t free_goal, first_free, last_free; } NTFS_LOG_TABLE_INFO;
 typedef struct { uint32_t slot_index, file_reference_low, file_reference_high, attribute_type, name_length, flags; uint64_t open_lsn; } NTFS_LOG_OPEN_ATTRIBUTE;
