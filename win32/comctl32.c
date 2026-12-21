@@ -16,6 +16,8 @@ typedef uint32_t UINT,DWORD,BOOL,COLORREF; typedef int32_t LONG; typedef intptr_
 #define WM_DESTROY 2
 #define WM_NCDESTROY 0x82
 #define WM_COMMAND 0x111
+#define WM_HSCROLL 0x0114
+#define WM_VSCROLL 0x0115
 #define TTM_FIRST 0x400
 #define TTM_ADDTOOLW (TTM_FIRST+50)
 #define TTM_DELTOOLW (TTM_FIRST+51)
