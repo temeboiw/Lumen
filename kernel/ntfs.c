@@ -15,7 +15,7 @@ typedef struct {
     uint8_t mft_runs[256]; uint16_t mft_runs_len;
     uint8_t bitmap_runs[256]; uint16_t bitmap_runs_len; uint64_t bitmap_size, bitmap_reference;
     uint16_t volume_flags;
-    uint64_t log_stream_size; NTFS_LOG_RESTART_INFO log_restart; NTFS_LOG_CHECKPOINT log_checkpoint; NTFS_LOG_TABLE_INFO log_open_table, log_dirty_table, log_transaction_table; uint32_t log_attribute_name_count; int log_restart_valid, log_checkpoint_valid, log_tables_valid;
+    uint64_t log_stream_size, log_redo_lsn; NTFS_LOG_RESTART_INFO log_restart; NTFS_LOG_CHECKPOINT log_checkpoint; NTFS_LOG_TABLE_INFO log_open_table, log_dirty_table, log_transaction_table; NTFS_LOG_OPEN_ATTRIBUTE log_open_entries[256]; NTFS_LOG_DIRTY_PAGE log_dirty_entries[256]; NTFS_LOG_TRANSACTION_ENTRY log_transaction_entries[256]; uint32_t log_open_count, log_dirty_count, log_transaction_count, log_attribute_name_count; int log_restart_valid, log_checkpoint_valid, log_tables_valid;
     int valid, dirty, mft_valid, root_valid, write_transaction, write_transaction_modified; volatile uint32_t write_lock;
 } ntfs_volume_t;
 static ntfs_volume_t volumes[NTFS_MAX_VOLUMES];
@@ -282,15 +282,15 @@ static int ntfs_load_log_checkpoint(ntfs_volume_t*v){
         uint32_t dump_record_length=0,dump_length=0;NTFS_LOG_RECORD_INFO dump_info;
         if(v->log_checkpoint.open_attr_length){
             if(ntfs_read_checkpoint_dump(v,&stream,v->log_checkpoint.open_attr_lsn,NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP,dump_page,dump_record,&dump_record_length,&dump_info,dump_data,sizeof dump_data,&dump_length)||
-               dump_length!=v->log_checkpoint.open_attr_length||NtfsLogParseTableHeader(dump_data,dump_length,&v->log_open_table))return -1;
+               dump_length!=v->log_checkpoint.open_attr_length||NtfsLogParseOpenAttributeTableEx(dump_data,dump_length,v->log_checkpoint.major_version,&v->log_open_table,v->log_open_entries,256,&v->log_open_count))return -1;
         }
         if(v->log_checkpoint.dirty_pages_length){
             if(ntfs_read_checkpoint_dump(v,&stream,v->log_checkpoint.dirty_pages_lsn,NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP,dump_page,dump_record,&dump_record_length,&dump_info,dump_data,sizeof dump_data,&dump_length)||
-               dump_length!=v->log_checkpoint.dirty_pages_length||NtfsLogParseTableHeader(dump_data,dump_length,&v->log_dirty_table))return -1;
+               dump_length!=v->log_checkpoint.dirty_pages_length||NtfsLogParseDirtyPageTableEx(dump_data,dump_length,v->log_checkpoint.major_version,&v->log_dirty_table,v->log_dirty_entries,256,&v->log_dirty_count))return -1;
         }
         if(v->log_checkpoint.transaction_length){
             if(ntfs_read_checkpoint_dump(v,&stream,v->log_checkpoint.transaction_lsn,NTFS_LOG_OP_TRANSACTION_TABLE_DUMP,dump_page,dump_record,&dump_record_length,&dump_info,dump_data,sizeof dump_data,&dump_length)||
-               dump_length!=v->log_checkpoint.transaction_length||NtfsLogParseTableHeader(dump_data,dump_length,&v->log_transaction_table))return -1;
+               dump_length!=v->log_checkpoint.transaction_length||NtfsLogParseTransactionTable(dump_data,dump_length,&v->log_transaction_table,v->log_transaction_entries,256,&v->log_transaction_count))return -1;
         }
         if(v->log_checkpoint.attr_names_length){
             if(!v->log_checkpoint.open_attr_length||
@@ -299,6 +299,7 @@ static int ntfs_load_log_checkpoint(ntfs_volume_t*v){
                NtfsLogValidateAttributeNamesDump(dump_data,dump_length,v->log_checkpoint.open_attr_length,v->log_open_table.entry_size,&v->log_attribute_name_count))return -1;
         }
     }
+    if(NtfsLogSelectRedoLsn(v->log_checkpoint.checkpoint_lsn,v->log_dirty_entries,v->log_dirty_count,v->log_transaction_entries,v->log_transaction_count,v->log_restart.current_lsn,&v->log_redo_lsn))return -1;
     v->log_tables_valid=1;return 0;
 }
 
