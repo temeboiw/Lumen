@@ -105,10 +105,23 @@ static int vio_io(VIO *v, uint64_t lba, uint32_t count, void *buffer, int write)
     d[1].addr=v->dma_phys+1024; d[1].len=bytes; d[1].flags=VIRTIO_DESC_NEXT|(write?0:VIRTIO_DESC_WRITE); d[1].next=2;
     d[2].addr=v->dma_phys+528; d[2].len=1; d[2].flags=VIRTIO_DESC_WRITE; d[2].next=0;
     VAVAIL *a=avail(v); VUSED *u=used(v);
-    uint16_t old=v->avail_idx; a->ring[old%v->qsize]=0;
+    uint16_t old=v->avail_idx, slot=(uint16_t)(old%v->qsize);
+    a->ring[slot]=0;
     __atomic_thread_fence(__ATOMIC_RELEASE);
     v->avail_idx=(uint16_t)(old+1); a->idx=v->avail_idx;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (a->ring[slot]!=0 || a->idx!=(uint16_t)(old+1) || v->qsize<3 || v->qsize>QUEUE_SIZE) {
+        DbgPrint("viostor: queue memory validation failed q=%u old=%u slot=%u head=%u avail=%u dma=%llx desc=%llx avail=%llx used=%llx\n",
+            v->qsize,old,slot,a->ring[slot],a->idx,(unsigned long long)v->dma_phys,
+            (unsigned long long)v->dma_phys,(unsigned long long)(v->dma_phys+128),
+            (unsigned long long)(v->dma_phys+4096));
+        __atomic_clear(&v->io_lock, __ATOMIC_RELEASE); return -1;
+    }
+    static int queue_trace_once;
+    if (!__atomic_exchange_n(&queue_trace_once,1,__ATOMIC_RELAXED))
+        DbgPrint("viostor: queue q=%u dma=%llx desc=%llx avail=%llx used=%llx first_head=%u\n",
+            v->qsize,(unsigned long long)v->dma_phys,(unsigned long long)v->dma_phys,
+            (unsigned long long)(v->dma_phys+128),(unsigned long long)(v->dma_phys+4096),a->ring[slot]);
     uint16_t no=r16(v->common,0x1E);
     volatile uint16_t *notify=(volatile uint16_t *)(v->notify+(uint32_t)no*v->notify_off_multiplier);
     *notify=0;
