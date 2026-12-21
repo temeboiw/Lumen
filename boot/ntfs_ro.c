@@ -18,14 +18,20 @@ static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | ((uint64_t)r
 static int bytes_equal(const uint8_t *a, const uint8_t *b, uint32_t n) { for (uint32_t i=0;i<n;i++) if (a[i]!=b[i]) return 0; return 1; }
 static uint32_t gpt_crc32(const uint8_t*p,uint32_t n){uint32_t c=0xFFFFFFFFu;while(n--){c^=*p++;for(uint32_t i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}return ~c;}
 uint32_t NtfsRoScanStats[7];
+uint32_t NtfsRoParentStats[9];
 
 static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
     static EFI_GUID loaded_guid = {0x5B1B31A1,0x9562,0x11D2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
     static EFI_GUID path_guid = {0x09576E91,0x6D3F,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
     EFI_LOADED_IMAGE_PROTOCOL *loaded = 0;
     EFI_DEVICE_PATH_NODE *dp = 0;
-    if (bs->HandleProtocol(image, &loaded_guid, (void **)&loaded) != EFI_SUCCESS || !loaded || !loaded->DeviceHandle) return 0;
+    for (uint32_t i=0;i<9;i++) NtfsRoParentStats[i]=0;
+    if (bs->HandleProtocol(image, &loaded_guid, (void **)&loaded) != EFI_SUCCESS || !loaded) return 0;
+    NtfsRoParentStats[0]=1;
+    if (!loaded->DeviceHandle) return 0;
+    NtfsRoParentStats[1]=1;
     if (bs->HandleProtocol(loaded->DeviceHandle, &path_guid, (void **)&dp) != EFI_SUCCESS || !dp) return 0;
+    NtfsRoParentStats[2]=1;
     uint32_t pos = 0, parent_bytes = 0xFFFFFFFFu;
     while (pos + 4 <= 4096) {
         uint8_t *n = (uint8_t *)dp + pos;
@@ -36,9 +42,11 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
         pos += len;
     }
     if (parent_bytes == 0xFFFFFFFFu || !parent_bytes) return 0;
+    NtfsRoParentStats[3]=1;
     EFI_HANDLE *paths = 0;
     UINTN count = 0;
     if (bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &path_guid, 0, &count, &paths) != EFI_SUCCESS || !paths) return 0;
+    NtfsRoParentStats[4]=(uint32_t)count;
     EFI_HANDLE result = 0;
     for (UINTN i = 0; i < count && !result; i++) {
         EFI_DEVICE_PATH_NODE *candidate = 0;
@@ -56,11 +64,16 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
         uint32_t j = 0;
         for (; j < parent_bytes; j++) if (((uint8_t *)candidate)[j] != ((uint8_t *)dp)[j]) break;
         if (j != parent_bytes) continue;
-        if (bs->HandleProtocol(paths[i], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent || io->Media->LogicalPartition) continue;
+        NtfsRoParentStats[5]++;
+        if (bs->HandleProtocol(paths[i], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
+        NtfsRoParentStats[6]++;
+        if (io->Media->LogicalPartition) continue;
+        NtfsRoParentStats[7]++;
         result = paths[i];
     }
     void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
     if (free_pool) free_pool(paths);
+    NtfsRoParentStats[8]=result ? 1u : 0u;
     return result;
 }
 
