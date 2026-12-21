@@ -157,9 +157,13 @@ int vfs_open(proc_t *p, const char *path, int flags) {
         memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
     }
     int n = find(np);
-    if (n < 0 && (flags & O_CREATE) && (flags & O_WRITE) && NtfsIsMounted()) {
-        if (NtfsCreatePath(np, 0) || NtfsGetFileInfo(np, &disk_size, &disk_dir) || disk_dir) return -1;
-        memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
+    if (n < 0 && (flags & O_CREATE) && (flags & O_WRITE)) {
+        char parent[96];int ls=last_slash(np);if(ls<0)return -1;size_t pn=ls?((size_t)ls):1;memcpy(parent,np,pn);parent[pn]=0;
+        uint64_t parent_size=0;int parent_dir=0;
+        if(NtfsIsMounted()&&!NtfsGetFileInfo(parent,&parent_size,&parent_dir)&&parent_dir){
+            if(NtfsCreatePath(np,0)||NtfsGetFileInfo(np,&disk_size,&disk_dir)||disk_dir)return -1;
+            memset(f,0,sizeof *f);f->kind=2;f->size=disk_size;f->flags=flags;f->pos=(flags&O_APPEND)?disk_size:0;memcpy(f->path,np,strlen(np)+1);return fd;
+        }
     }
     if (n >= 0) {
         if (nodes[n].type == 2) return -1;
