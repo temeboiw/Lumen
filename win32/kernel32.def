@@ -130,6 +130,7 @@ EXPORTS
     GlobalLock
     GlobalMemoryStatus
     GlobalUnlock
+    GlobalSize
     HeapAlloc
     HeapCreate
     HeapDestroy

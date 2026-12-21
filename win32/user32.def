@@ -80,3 +80,31 @@ EXPORTS
     GetClipboardOwner
     GetClipboardSequenceNumber
     IsDlgButtonChecked
+    LoadBitmapW
+    LoadIconW
+    DestroyIcon
+    DestroyCursor
+    CopyIcon
+    GetIconInfo
+    DrawIcon
+    DrawIconEx
+    GetCursor
+    CreateDialogIndirectParamW
+    DialogBoxIndirectParamW
+    GetDialogBaseUnits
+    MapDialogRect
+    SendDlgItemMessageW
+    GetDlgItemInt
+    SetDlgItemInt
+    CountClipboardFormats
+    EnumClipboardFormats
+    GetPriorityClipboardFormat
+    RegisterClipboardFormatW
+    GetClipboardFormatNameW
+    GetOpenClipboardWindow
+    SetClipboardViewer
+    ChangeClipboardChain
+    RegisterClipboardFormatA
+    GetClipboardFormatNameA
+    GetNextDlgTabItem
+    GetNextDlgGroupItem

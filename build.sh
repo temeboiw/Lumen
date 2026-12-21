@@ -255,6 +255,8 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\ole32.dll
 \Windows\System32\oleaut32.dll
 \Windows\System32\user32.dll
+\Windows\System32\gdi32.dll
+\Windows\System32\gdi32.dll
 \Windows\SysWOW64\ntdll.dll
 \Windows\SysWOW64\kernel32.dll
 \Windows\SysWOW64\advapi32.dll
