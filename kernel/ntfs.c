@@ -1140,12 +1140,15 @@ static int ntfs_build_new_record(ntfs_volume_t*v,uint64_t recno,uint64_t parent,
     if(ntfs_write_mft_record(v,recno,r))return -1;
     *outref=((uint64_t)le16(r+16)<<48)|recno;return 0;
 }
+static int ntfs_free_mft_record_tx(ntfs_volume_t*v,uint64_t recno);
 int NtfsCreatePath(const char*path,int directory){
     if(!path||!NtfsIsMounted())return -1;char parent[96],name[96];if(ntfs_split_parent(path,parent,name))return -1;
     ntfs_volume_t*v=&volumes[ntfs_mount_index];if(v->dirty)return -1;
     uint64_t parent_ref=0,existing=0;if(ntfs_find_path(v,parent,&parent_ref))return -1;
     if(ntfs_find_path(v,path,&existing)==0)return -1;
-    if(read_checked_mft_reference(v,parent_ref,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u))return -1;
+    if(parent_ref==5){if(read_mft_record(v,5,ntfs_ix_rec))return -1;parent_ref=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
+    else if(read_checked_mft_reference(v,parent_ref,ntfs_ix_rec))return -1;
+    if(!(le16(ntfs_ix_rec+22)&2u))return -1;
     ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
     long long recno=-1;int result=-1,index_attempt=0,rollback_ok=0;
     if(!ntfs_set_volume_dirty(v,1)){
@@ -1162,7 +1165,6 @@ int NtfsCreatePath(const char*path,int directory){
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);
     if(!result)ntfs_dir_cache_valid=0;return result;
 }
-static int ntfs_free_mft_record_tx(ntfs_volume_t*v,uint64_t recno);
 static int ntfs_update_file_name(uint8_t*rec,uint64_t old_parent,const uint16_t*wide,uint32_t units,uint64_t new_parent){
     uint32_t used=le32(rec+24),first=le16(rec+20);
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
@@ -1221,6 +1223,8 @@ int NtfsRenamePath(const char*old_path,const char*new_path){
     uint64_t child=0,old_parent=0,new_parent=0,collision=0;
     if(ntfs_find_path(v,old_path,&child)||ntfs_find_path(v,old_parent_path,&old_parent)||ntfs_find_path(v,new_parent_path,&new_parent))return -1;
     if(!ntfs_find_path(v,new_path,&collision)&&collision!=child)return -1;
+    if(old_parent==5){if(read_mft_record(v,5,ntfs_ix_rec))return -1;old_parent=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
+    if(new_parent==5){if(read_mft_record(v,5,ntfs_ix_rec))return -1;new_parent=((uint64_t)le16(ntfs_ix_rec+16)<<48)|5ULL;}
     if(read_checked_mft_reference(v,new_parent,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u)||
        read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
     if((le16(ntfs_ix_childrec+22)&2u)&&strlen(new_parent_path)>strlen(old_path)&&!strncmp(old_path,new_parent_path,strlen(old_path)))return -1;
