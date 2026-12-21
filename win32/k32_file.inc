@@ -28,7 +28,7 @@
 #define FK_FILE 1
 #define FK_DIR 2
 #define FK_FIND 3
-typedef struct { uint8_t kind; uint8_t root; int fd; int idx; uint32_t owner, recursion; char path[96]; char pat[48]; } FH;
+typedef struct { uint8_t kind; uint8_t root; int fd; int idx; uintptr_t nt_handle; uint32_t owner, recursion; char path[96]; char pat[48]; } FH;
 static FH fh[MAXH];
 static volatile uint32_t fh_table_lock;
 static void fh_table_acquire(void) {
@@ -136,99 +136,32 @@ static int kstr_ieq(const char *a, const char *b) {                             
         if (!x) return 1;
     }
 }
-static int lstat_(const char *lp, dirent_t *d) { return (int)sc(SYS_STAT, (long long)lp, (long long)d, 0); }
+/* Native NT I/O bridge used by the Win32 file layer. */
+typedef struct { uint64_t allocation,eof;uint32_t links;uint8_t delete_pending,directory,pad[2]; } K32_NT_STANDARD;
+typedef struct { int64_t current; } K32_NT_POSITION;
+static int32_t k32_nt_call(NT_IO_REQUEST*r){r->size=sizeof(*r);return (int32_t)sc(SYS_NT_IO,(long long)r,0,0);}
+static int32_t k32_nt_name(const char*lp,WCHAR*w,uint16_t*len){WCHAR t[190];DWORD n=lumen_to_wpath(lp,t,190);if(!n||n+4>=190)return (int32_t)0xC0000033u;w[0]='\\';w[1]='?';w[2]='?';w[3]='\\';memcpy(w+4,t,(SIZE_T)(n+1)*2);*len=(uint16_t)((n+4)*2);return 0;}
+static int32_t k32_nt_open(const char*lp,uint32_t access,uint32_t share,uint32_t disp,uint32_t opts,HANDLE*out){WCHAR w[200];uint16_t len;NT_IO_REQUEST r;int32_t st=k32_nt_name(lp,w,&len);if(st)return st;memset(&r,0,sizeof r);r.operation=NT_IO_CREATE_FILE;r.object_name=(uintptr_t)w;r.name_length=len;r.name_maximum_length=len+2;r.desired_access=access;r.share_access=share;r.disposition=disp;r.options=opts;st=k32_nt_call(&r);if(!st&&out)*out=(HANDLE)(uintptr_t)r.handle;return st;}
+static int32_t k32_nt_close(HANDLE h){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_CLOSE;r.handle=(uintptr_t)h;return k32_nt_call(&r);}
+static int32_t k32_nt_io(HANDLE h,void*b,DWORD n,DWORD*done,int wr){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=wr?NT_IO_WRITE_FILE:NT_IO_READ_FILE;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)b;r.length=n;r.byte_offset=INT64_MIN;int32_t st=k32_nt_call(&r);if(done)*done=r.information;return st;}
+static int32_t k32_nt_query(HANDLE h,K32_NT_STANDARD*z){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_QUERY_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)z;r.length=sizeof(*z);r.information_class=5;return k32_nt_call(&r);}
+static int32_t k32_nt_set(HANDLE h,uint32_t cls,void*b,DWORD n){NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_SET_INFORMATION;r.handle=(uintptr_t)h;r.buffer=(uintptr_t)b;r.length=n;r.information_class=cls;return k32_nt_call(&r);}
+static DWORD k32_nt_error(int32_t s){switch((uint32_t)s){case 0xC0000034u:return ERROR_FILE_NOT_FOUND;case 0xC0000035u:return ERROR_FILE_EXISTS;case 0xC0000022u:case 0xC0000043u:return ERROR_ACCESS_DENIED;case 0xC000009Au:return ERROR_NOT_ENOUGH_MEMORY;case 0xC000007Fu:return ERROR_DISK_FULL;case 0xC0000008u:return ERROR_INVALID_HANDLE;case 0xC0000023u:return ERROR_INSUFFICIENT_BUFFER;default:return ERROR_ACCESS_DENIED;}}
+
+static int lstat_(const char*lp,dirent_t*d){HANDLE h=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(lp,0x80000080u,7,1,0,&h);if(st)return -1;st=k32_nt_query(h,&z);k32_nt_close(h);if(st)return -1;memset(d,0,sizeof *d);d->type=z.directory?2:1;d->size=z.eof;return 0;}
 static int is_dir_path(const char *lp) { dirent_t d; return lstat_(lp, &d) == 0 && d.type == 2; }
 
 /* ---- files ---- */
-EXPORT HANDLE CreateFileW(const WCHAR *name, DWORD access, DWORD share, void *sa, DWORD disp, DWORD flags, HANDLE tmpl) {
-    (void)share; (void)sa; (void)tmpl;
-    char lp[96];
-    if (wpath_to_lumen(name, lp)) return INVALID_HANDLE_VALUE_;
-    if (disp < 1 || disp > 5) { g_last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE_; }
-    dirent_t d; int exists = lstat_(lp, &d) == 0;
-    if (exists && d.type == 2) {                                              /* a directory: only with FILE_FLAG_BACKUP_SEMANTICS */
-        if (disp == 1) { g_last_error = ERROR_FILE_EXISTS; return INVALID_HANDLE_VALUE_; }
-        if (!(flags & 0x02000000u) || disp == 2 || disp == 5) { g_last_error = ERROR_ACCESS_DENIED; return INVALID_HANDLE_VALUE_; }
-        HANDLE h; FH *f = fh_alloc(&h);
-        if (!f) return INVALID_HANDLE_VALUE_;
-        f->kind = FK_DIR; f->fd = -1; memcpy(f->path, lp, k_strlen(lp) + 1);
-        return h;
-    }
-    if (exists && disp == 1) { g_last_error = ERROR_FILE_EXISTS; return INVALID_HANDLE_VALUE_; }
-    if (!exists && (disp == 3 || disp == 5)) {
-        char par[96]; parent_of(lp, par);
-        g_last_error = is_dir_path(par) ? ERROR_FILE_NOT_FOUND : ERROR_PATH_NOT_FOUND;
-        return INVALID_HANDLE_VALUE_;
-    }
-    if (!exists) {                                                            /* about to create: the parent directory must exist */
-        char par[96]; parent_of(lp, par);
-        if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
-    }
-    int want_read  = (access & (0x80000000u | 0x10000000u | 1u)) != 0;
-    int want_write = (access & (0x40000000u | 0x10000000u | 2u | 4u)) != 0;
-    if (!want_read && !want_write) want_read = 1;                             /* access 0: attribute-style open */
-    int of = 0;
-    if (want_read) of |= O_READ;
-    if (want_write || disp == 2 || disp == 5 || (disp == 4 && !exists)) of |= O_WRITE;   /* creating/truncating needs write */
-    if (disp == 2 || disp == 4 || disp == 1) of |= O_CREATE;
-    if (disp == 2 || disp == 5) of |= O_TRUNC;
-    if ((access & 4u) && !(access & (0x40000000u | 0x10000000u | 2u))) of |= O_APPEND;   /* FILE_APPEND_DATA only */
-    HANDLE h; FH *f = fh_alloc(&h);
-    if (!f) return INVALID_HANDLE_VALUE_;
-    long long fd = sc(SYS_OPEN, (long long)lp, of, 0);
-    if (fd < 0) { fh_release(f); g_last_error = ERROR_TOO_MANY_OPEN_FILES; return INVALID_HANDLE_VALUE_; }     /* descriptors exhausted or the filesystem is full */
-    f->kind = FK_FILE; f->fd = (int)fd; memcpy(f->path, lp, k_strlen(lp) + 1);
-    return h;
-}
+EXPORT HANDLE CreateFileW(const WCHAR*name,DWORD access,DWORD share,void*sa,DWORD disp,DWORD flags,HANDLE tmpl){(void)sa;(void)tmpl;char lp[96];if(wpath_to_lumen(name,lp))return INVALID_HANDLE_VALUE_;if(disp<1||disp>5){g_last_error=ERROR_INVALID_PARAMETER;return INVALID_HANDLE_VALUE_;}uint32_t a=0;if(access&(0x80000000u|1u|0x10000000u))a|=0x80000001u;if(access&(0x40000000u|2u|4u|0x10000000u))a|=0x40000002u;if(!a)a=0x80000080u;uint32_t o=(flags&0x02000000u)?LUMEN_FILE_DIRECTORY_FILE:0;HANDLE nh=0;int32_t st=k32_nt_open(lp,a,share,disp==1?1:disp==2?2:disp==3?3:disp==4?5:4,o,&nh);if(st){g_last_error=k32_nt_error(st);return INVALID_HANDLE_VALUE_;}HANDLE h;FH*f=fh_alloc(&h);if(!f){k32_nt_close(nh);return INVALID_HANDLE_VALUE_;}f->kind=o?FK_DIR:FK_FILE;f->nt_handle=(uintptr_t)nh;memcpy(f->path,lp,k_strlen(lp)+1);return h;}
 
-static BOOL file_close(HANDLE h) {
-    FH *f = fh_get(h, 0);
-    if (!f || f->kind == FK_FIND) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (f->kind == FK_FILE) sc(SYS_CLOSE, f->fd, 0, 0);
-    if (f->root && f->kind == FK_FILE) sc(SYS_UNLINK, (long long)f->path, 0, 0);
-    fh_release(f);
-    return 1;
-}
-static BOOL file_write(HANDLE h, const void *buf, DWORD n, DWORD *written, LPVOID overlapped) {
-    FH *f = fh_get(h, FK_FILE);
-    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (overlapped) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
-    if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    DWORD done = 0;
-    while (done < n) {
-        long long r = sc(SYS_FWRITE, f->fd, (long long)((const char *)buf + done), n - done);
-        if (r < 0) { g_last_error = done ? ERROR_DISK_FULL : ERROR_ACCESS_DENIED; if (written) *written = done; return 0; }
-        if (r == 0) { g_last_error = ERROR_DISK_FULL; if (written) *written = done; return 0; }
-        done += (DWORD)r;
-    }
-    if (written) *written = done;
-    return 1;
-}
-EXPORT BOOL ReadFile(HANDLE h, void *buf, DWORD n, DWORD *nread, LPVOID overlapped) {
-    if (nread) *nread = 0;
-    if (overlapped) { g_last_error = ERROR_NOT_SUPPORTED; return 0; }
-    FH *f = fh_get(h, FK_FILE);
-    if (!f) { g_last_error = h == HANDLE_STDIN ? ERROR_NOT_SUPPORTED : (fh_get(h, FK_DIR) ? ERROR_ACCESS_DENIED : ERROR_INVALID_HANDLE); return 0; }
-    if (!buf && n) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    DWORD done = 0;
-    while (done < n) {
-        long long r = sc(SYS_READ, f->fd, (long long)((char *)buf + done), n - done);
-        if (r < 0) { g_last_error = ERROR_ACCESS_DENIED; if (nread) *nread = done; return 0; }
-        if (r == 0) break;                                                    /* end of file */
-        done += (DWORD)r;
-    }
-    if (nread) *nread = done;
-    return 1;
-}
-EXPORT BOOL SetFilePointerEx(HANDLE h, int64_t dist, int64_t *newpos, DWORD method) {
-    FH *f = fh_get(h, FK_FILE);
-    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    if (method > 2) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    long long r = sc(SYS_SEEK, f->fd, dist, method);
-    if (r < 0) { g_last_error = ERROR_NEGATIVE_SEEK; return 0; }
-    if (newpos) *newpos = r;
-    return 1;
-}
+static BOOL file_close(HANDLE h){FH*f=fh_get(h,0);if(!f||f->kind==FK_FIND){g_last_error=ERROR_INVALID_HANDLE;return 0;}int32_t st=k32_nt_close((HANDLE)f->nt_handle);if(st){g_last_error=k32_nt_error(st);return 0;}fh_release(f);return 1;}
+
+static BOOL file_write(HANDLE h,const void*b,DWORD n,DWORD*w,LPVOID ov){FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}if(ov||(!b&&n)){g_last_error=ERROR_INVALID_PARAMETER;return 0;}DWORD done=0;int32_t st=k32_nt_io((HANDLE)f->nt_handle,(void*)b,n,&done,1);if(w)*w=done;if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+
+EXPORT BOOL ReadFile(HANDLE h,void*b,DWORD n,DWORD*rd,LPVOID ov){if(rd)*rd=0;if(ov||(!b&&n)){g_last_error=ERROR_INVALID_PARAMETER;return 0;}FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}DWORD done=0;int32_t st=k32_nt_io((HANDLE)f->nt_handle,b,n,&done,0);if(rd)*rd=done;if(st&&(uint32_t)st!=0xC0000011u){g_last_error=k32_nt_error(st);return 0;}return 1;}
+
+EXPORT BOOL SetFilePointerEx(HANDLE h,int64_t dist,int64_t*pos,DWORD method){FH*f=fh_get(h,FK_FILE);if(!f||method>2){g_last_error=ERROR_INVALID_PARAMETER;return 0;}int64_t base=0;if(method==1){K32_NT_STANDARD z;if(k32_nt_query((HANDLE)f->nt_handle,&z)){g_last_error=ERROR_ACCESS_DENIED;return 0;}base=(int64_t)z.eof;}else if(method==2){NT_IO_REQUEST r;K32_NT_POSITION p;memset(&r,0,sizeof r);r.operation=NT_IO_QUERY_INFORMATION;r.handle=f->nt_handle;r.buffer=(uintptr_t)&p;r.length=sizeof p;r.information_class=14;if(k32_nt_call(&r)){g_last_error=ERROR_ACCESS_DENIED;return 0;}base=p.current;}if((dist<0&&base<INT64_MIN-dist)||(dist>0&&base>INT64_MAX-dist)){g_last_error=ERROR_NEGATIVE_SEEK;return 0;}int64_t v=base+dist;int32_t st=k32_nt_set((HANDLE)f->nt_handle,14,&v,sizeof v);if(st){g_last_error=k32_nt_error(st);return 0;}if(pos)*pos=v;return 1;}
+
 typedef struct {
     DWORD dwFileAttributes;
     FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
@@ -258,14 +191,8 @@ EXPORT BOOL GetFileInformationByHandle(HANDLE h, BY_HANDLE_FILE_INFORMATION *inf
     return 1;
 }
 
-EXPORT BOOL GetFileSizeEx(HANDLE h, int64_t *size) {
-    FH *f = fh_get(h, FK_FILE);
-    dirent_t d;
-    if (!f || !size) { g_last_error = f ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE; return 0; }
-    if (lstat_(f->path, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
-    *size = (int64_t)d.size;
-    return 1;
-}
+EXPORT BOOL GetFileSizeEx(HANDLE h,int64_t*size){FH*f=fh_get(h,FK_FILE);if(!f||!size){g_last_error=ERROR_INVALID_HANDLE;return 0;}K32_NT_STANDARD z;int32_t st=k32_nt_query((HANDLE)f->nt_handle,&z);if(st){g_last_error=k32_nt_error(st);return 0;}*size=(int64_t)z.eof;return 1;}
+
 /* GetFileInformationByHandleEx supports the metadata classes the RAM
    filesystem can represent. Unsupported classes fail explicitly. */
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_FILE_BASIC_INFO;
@@ -339,7 +266,8 @@ EXPORT BOOL SetFileInformationByHandle(HANDLE h, int cls, void *buffer, DWORD si
     g_last_error = ERROR_NOT_SUPPORTED;
     return 0;
 }
-EXPORT BOOL FlushFileBuffers(HANDLE h) { if (is_console(h) || fh_get(h, FK_FILE)) return 1; g_last_error = ERROR_INVALID_HANDLE; return 0; }   /* RAM filesystem: always flushed */
+EXPORT BOOL FlushFileBuffers(HANDLE h){if(is_console(h))return 1;FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_FLUSH;r.handle=f->nt_handle;int32_t st=k32_nt_call(&r);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+
 EXPORT BOOL AreFileApisANSI(void) { return 1; }
 
 /* ---- attributes, directories, deletion ---- */
