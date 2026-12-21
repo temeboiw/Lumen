@@ -48,6 +48,7 @@ S=::/Windows/System32
 [ -s "$B/user/ntapitest32.exe" ] || die "missing build/user/ntapitest32.exe; run build.sh first"
 [ -s "$B/user/k32filetest.exe" ] || die "missing build/user/k32filetest.exe; run build.sh first"
 [ -s "$B/user/k32filetest32.exe" ] || die "missing build/user/k32filetest32.exe; run build.sh first"
+[ -s "$B/syswow/ntdll.dll" ] || die "missing build/syswow/ntdll.dll with WOW64 NT rename marshalling; run build.sh first"
 for f in "$B/user/w32ldr.exe" "$B/user/w32ldr32.exe" "$B/win32/w32ldrdll.dll" "$B/win32/w32ldrdll2.dll" "$B/syswow/w32ldrdll.dll" "$B/syswow/w32ldrdll2.dll"; do
   [ -s "$f" ] || die "missing loader regression fixture: $f; run build.sh first"
 done
@@ -58,6 +59,7 @@ mc_all() { dest=$1; shift; set -- $(for f in "$@"; do [ -f "$f" ] && printf '%s\
 mc "$B/user/ntapitest.exe" "$B/user/ntapitest32.exe" "$B/user/k32filetest.exe" "$B/user/k32filetest32.exe" "$S/"
 mc_all "$S/" "$B"/user/*.exe "$B"/win32/*.dll
 mc_all ::/Windows/SysWOW64/ "$B"/syswow/*.dll
+mc "$B/syswow/ntdll.dll" ::/Windows/SysWOW64/ntdll.dll
 mc user/readme.txt ::/readme.txt
 # Copy only top-level extras files into System32; directories are staged explicitly below.
 for f in extras/*; do
