@@ -338,10 +338,10 @@ EXPORT DWORD GetFullPathNameW(const WCHAR *name, DWORD size, WCHAR *buf, WCHAR *
     }
     return n;
 }
-static const WCHAR w_sysdir[] = u"C:\\Windows\\System32", w_windir[] = u"C:\\Windows", w_temp[] = u"C:\\Temp\\";
+static const WCHAR w_sysdir[] = u"C:\Windows\System32", w_windir[] = u"C:\Windows";
 EXPORT DWORD GetSystemDirectoryW(WCHAR *buf, DWORD size) { return give_wide(w_sysdir, (DWORD)k_wcslen(w_sysdir), buf, size); }
 EXPORT DWORD GetWindowsDirectoryW(WCHAR *buf, DWORD size) { return give_wide(w_windir, (DWORD)k_wcslen(w_windir), buf, size); }
-EXPORT DWORD GetTempPathW(DWORD size, WCHAR *buf) { return give_wide(w_temp, (DWORD)k_wcslen(w_temp), buf, size); }
+EXPORT DWORD GetTempPathW(DWORD size, WCHAR *buf) { WCHAR path[200]; DWORD n=GetWindowsDirectoryW(path,200); if(!n||n+6>=200)return 0; path[n++]='\\'; path[n++]='T'; path[n++]='e'; path[n++]='m'; path[n++]='p'; path[n++]='\\'; path[n]=0; return give_wide(path,n,buf,size); }
 /* Windows 10+ uses GetTempPath2W to select the per-user temp directory. Lumen has
    no per-user profile directory yet, so its process-independent temp root is C:\\Temp. */
 EXPORT DWORD GetTempPath2W(DWORD size, WCHAR *buf) { return GetTempPathW(size, buf); }

@@ -37,6 +37,22 @@ ntfscp "$DATA" "$B/ntfstest.dat" /NTFSTEST.BIN
 printf "LUMEN_NTFS_PHASE4_PERSISTENCE_FIXTURE_V1\\n" > "$B/phase4-seed.txt"
 ntfscp "$DATA" "$B/phase4-seed.txt" /PHASE4.SEED
 
+# The kernel mounts the NTFS data partition as C:. Populate the actual Windows
+# tree there as well as on the EFI staging volume; otherwise Win32 cannot see
+# C:\Windows, its Temp directory, or the executables staged only on the ESP.
+for d in /Windows /Windows/Temp /Windows/System32 /Windows/System32/drivers /Windows/System32/config /Windows/SysWOW64; do ntfsmkdir "$DATA" "$d"; done
+ncopy() { ntfscp "$DATA" "$1" "$2"; }
+ncopy "$B/ntoskrnl.exe" /Windows/System32/ntoskrnl.exe
+ncopy "$B/hal.dll" /Windows/System32/hal.dll
+ncopy "$B/bootvid.dll" /Windows/System32/bootvid.dll
+ncopy "$B/Logo.bmp" /Windows/System32/Logo.bmp
+for f in "$B"/sys/*.sys; do [ -f "$f" ] && ncopy "$f" "/Windows/System32/drivers/$(basename "$f")"; done
+for f in "$B"/config/*; do [ -f "$f" ] && ncopy "$f" "/Windows/System32/config/$(basename "$f")"; done
+for f in "$B"/user/*.exe "$B"/win32/*.dll extras/*; do [ -f "$f" ] && ncopy "$f" "/Windows/System32/$(basename "$f")"; done
+for f in "$B"/syswow/*.dll; do [ -f "$f" ] && ncopy "$f" "/Windows/SysWOW64/$(basename "$f")"; done
+if [ -d extras/NVI2 ]; then ntfsmkdir "$DATA" /Windows/System32/NVI2; for f in extras/NVI2/*; do [ -f "$f" ] && ncopy "$f" "/Windows/System32/NVI2/$(basename "$f")"; done; fi
+
+
 # Stage the complete boot tree on the ESP. The boot manager currently reads its
 # kernel and boot files from this FAT32 volume through UEFI Simple File System.
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/EFI/LUMEN ::/Windows ::/Windows/System32 ::/Windows/System32/drivers ::/Windows/System32/config ::/Windows/SysWOW64

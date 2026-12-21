@@ -69,7 +69,7 @@ check_toolchain() {
 }
 
 check_disk_tools() {
-    for t in mmd mcopy mkfs.fat mkntfs ntfscp sgdisk; do
+    for t in mmd mcopy mkfs.fat mkntfs ntfscp ntfsmkdir sgdisk; do
         command -v "$t" >/dev/null 2>&1 || die "$t not found. Install disk-image tools with:  $(pkg_hint)"
     done
 }
