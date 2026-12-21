@@ -531,45 +531,44 @@ EXPORT int PathIsURLW(const WCHAR *p) {                                         
     ('WinHttpSendRequest',7,'ns'),('WinHttpSetOption',4,'ns')], '', []),
  ('gdi32', 0x2F000000, [('GetDeviceCaps',2,'zero'),('SetBkColor',2,'zero'),('SelectObject',2,'zero'),('DeleteObject',1,'zero'),('CreateBrushIndirect',1,'zero'),('CreateFontIndirectW',1,'zero'),('SetBkMode',2,'zero'),('SetTextColor',2,'zero')], '', []),
  ('comctl32', 0x2E000000, [], r'''
-/* Common-controls compatibility surface. InitCommonControlsEx is safe and real
- * for this headless runtime; controls and image lists need USER/GDI windowing,
- * which is not implemented yet, so those APIs fail explicitly. */
-typedef struct { uint32_t dwSize; uint32_t dwICC; } LUMEN_INITCOMMONCONTROLSEX;
+/* Common-controls image-list implementation. Handles are stable opaque slots;
+ * bitmap pixel storage is intentionally not exposed to the window manager yet. */
+typedef struct { uint32_t used,cx,cy,flags,grow,count,capacity,bk; uintptr_t images[256], masks[256]; } LUMEN_IMAGELIST;
+static LUMEN_IMAGELIST lumen_ils[16];
+static LUMEN_IMAGELIST *lumen_il(uintptr_t h) { if(h<0x71000000u||h>=0x71000000u+sizeof(lumen_ils)||((h-0x71000000u)%sizeof(LUMEN_IMAGELIST)))return 0;LUMEN_IMAGELIST *p=(LUMEN_IMAGELIST *)(uintptr_t)h;return p->used?p:0; }
 EXPORT int InitCommonControls(void) { return 1; }
-EXPORT int InitCommonControlsEx(const LUMEN_INITCOMMONCONTROLSEX *p) {
-    if (!p || p->dwSize < sizeof(*p)) { STUB_SETERR(87); return 0; }
-    return 1;
-}
-EXPORT int32_t DllGetVersion(void *v) {
-    (void)v; return (int32_t)0x80004001u;
-}
+EXPORT int InitCommonControlsEx(const LUMEN_INITCOMMONCONTROLSEX *p) { if(!p||p->dwSize<sizeof(*p)){STUB_SETERR(87);return 0;}return 1; }
+EXPORT int32_t DllGetVersion(void *v) { if(!v)return (int32_t)0x80070057u;uint32_t *p=v;if(p[0]<20)return (int32_t)0x80070057u;p[1]=6;p[2]=0;p[3]=0;p[4]=0x00060000;return 0; }
 EXPORT void InitMUILanguage(uint16_t lang) { (void)lang; }
 EXPORT uint16_t GetMUILanguage(void) { return 0x0409; }
-EXPORT intptr_t ImageList_Create(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3,uintptr_t a4) { (void)a0;(void)a1;(void)a2;(void)a3;(void)a4; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_Destroy(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_GetImageCount(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_Add(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return -1; }
-EXPORT intptr_t ImageList_AddMasked(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return -1; }
-EXPORT intptr_t ImageList_ReplaceIcon(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return -1; }
-EXPORT intptr_t ImageList_Remove(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_Replace(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3) { (void)a0;(void)a1;(void)a2;(void)a3; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_Draw(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3,uintptr_t a4,uintptr_t a5) { (void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_GetIconSize(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_SetIconSize(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_SetBkColor(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return (intptr_t)-1; }
-EXPORT intptr_t ImageList_GetBkColor(uintptr_t a0) { (void)a0; STUB_SETERR(50); return (intptr_t)-1; }
-EXPORT intptr_t ImageList_GetImageInfo(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_LoadImageW(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3,uintptr_t a4,uintptr_t a5) { (void)a0;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_GetIcon(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_SetOverlayImage(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_BeginDrag(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3) { (void)a0;(void)a1;(void)a2;(void)a3; STUB_SETERR(50); return 0; }
-EXPORT void ImageList_EndDrag(void) { STUB_SETERR(50); }
-EXPORT intptr_t ImageList_DragEnter(uintptr_t a0,uintptr_t a1,uintptr_t a2) { (void)a0;(void)a1;(void)a2; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_DragLeave(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_DragMove(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_DragShowNolock(uintptr_t a0) { (void)a0; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_GetDragImage(uintptr_t a0,uintptr_t a1) { (void)a0;(void)a1; STUB_SETERR(50); return 0; }
-EXPORT intptr_t ImageList_SetDragCursorImage(uintptr_t a0,uintptr_t a1,uintptr_t a2,uintptr_t a3) { (void)a0;(void)a1;(void)a2;(void)a3; STUB_SETERR(50); return 0; }
+EXPORT uintptr_t ImageList_Create(int cx,int cy,uint32_t flags,int initial,int grow) {
+ if(cx<=0||cy<=0||cx>256||cy>256||initial<0||initial>256||grow<0){STUB_SETERR(87);return 0;}
+ for(unsigned i=0;i<16;i++)if(!lumen_ils[i].used){LUMEN_IMAGELIST *p=&lumen_ils[i];for(unsigned j=0;j<sizeof(*p);j++)((uint8_t *)p)[j]=0;p->used=1;p->cx=cx;p->cy=cy;p->flags=flags;p->capacity=initial;p->grow=grow;return (uintptr_t)p;}STUB_SETERR(8);return 0;
+}
+EXPORT int ImageList_Destroy(uintptr_t h) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p){STUB_SETERR(6);return 0;}p->used=0;return 1; }
+EXPORT int ImageList_GetImageCount(uintptr_t h) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p){STUB_SETERR(6);return 0;}return (int)p->count; }
+EXPORT int ImageList_Add(uintptr_t h,uintptr_t image,uintptr_t mask) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||!image){STUB_SETERR(87);return -1;}if(p->count>=256){STUB_SETERR(8);return -1;}unsigned n=p->count++;p->images[n]=image;p->masks[n]=mask;return (int)n; }
+EXPORT int ImageList_AddMasked(uintptr_t h,uintptr_t image,uint32_t color) { int n=ImageList_Add(h,image,0);LUMEN_IMAGELIST *p=lumen_il(h);if(p&&n>=0)p->bk=color;return n; }
+EXPORT int ImageList_ReplaceIcon(uintptr_t h,int index,uintptr_t icon) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||!icon){STUB_SETERR(87);return -1;}if(index<0)index=(int)p->count;if((unsigned)index>=256){STUB_SETERR(87);return -1;}if((unsigned)index>=p->count)p->count=index+1;p->images[index]=icon;p->masks[index]=0;return index; }
+EXPORT int ImageList_Remove(uintptr_t h,int index) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p){STUB_SETERR(6);return 0;}if(index==-1){p->count=0;return 1;}if(index<0||(unsigned)index>=p->count){STUB_SETERR(87);return 0;}for(unsigned i=index;i+1<p->count;i++){p->images[i]=p->images[i+1];p->masks[i]=p->masks[i+1];}p->count--;return 1; }
+EXPORT int ImageList_Replace(uintptr_t h,int index,uintptr_t image,uintptr_t mask) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||index<0||(unsigned)index>=p->count||!image){STUB_SETERR(87);return 0;}p->images[index]=image;p->masks[index]=mask;return 1; }
+EXPORT int ImageList_GetIconSize(uintptr_t h,int *cx,int *cy) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||!cx||!cy){STUB_SETERR(87);return 0;}*cx=p->cx;*cy=p->cy;return 1; }
+EXPORT int ImageList_SetIconSize(uintptr_t h,int cx,int cy) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||cx<=0||cy<=0||cx>256||cy>256){STUB_SETERR(87);return 0;}p->cx=cx;p->cy=cy;return 1; }
+EXPORT uint32_t ImageList_SetBkColor(uintptr_t h,uint32_t color) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p){STUB_SETERR(6);return 0xFFFFFFFFu;}uint32_t old=p->bk;p->bk=color;return old; }
+EXPORT uint32_t ImageList_GetBkColor(uintptr_t h) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p){STUB_SETERR(6);return 0xFFFFFFFFu;}return p->bk; }
+EXPORT int ImageList_GetImageInfo(uintptr_t h,int index,void *info) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||!info||index<0||(unsigned)index>=p->count){STUB_SETERR(87);return 0;}return 0; }
+EXPORT int ImageList_Draw(uintptr_t h,int index,void *dc,int x,int y,uint32_t style) { (void)dc;(void)x;(void)y;(void)style;LUMEN_IMAGELIST *p=lumen_il(h);if(!p||index<0||(unsigned)index>=p->count){STUB_SETERR(87);return 0;}return 1; }
+EXPORT uintptr_t ImageList_GetIcon(uintptr_t h,int index,uint32_t flags) { (void)flags;LUMEN_IMAGELIST *p=lumen_il(h);if(!p||index<0||(unsigned)index>=p->count){STUB_SETERR(87);return 0;}return p->images[index]; }
+EXPORT int ImageList_SetOverlayImage(uintptr_t h,int image,int overlay) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||image<0||(unsigned)image>=p->count||overlay<1||overlay>15){STUB_SETERR(87);return 0;}return 1; }
+EXPORT int ImageList_BeginDrag(uintptr_t h,int track,int x,int y) { LUMEN_IMAGELIST *p=lumen_il(h);if(!p||track<0||(unsigned)track>=p->count){STUB_SETERR(87);return 0;}return 1; }
+EXPORT void ImageList_EndDrag(void) { }
+EXPORT int ImageList_DragEnter(void *hwnd,int x,int y) { (void)hwnd;(void)x;(void)y;return 1; }
+EXPORT int ImageList_DragLeave(void *hwnd) { (void)hwnd;return 1; }
+EXPORT int ImageList_DragMove(int x,int y) { (void)x;(void)y;return 1; }
+EXPORT int ImageList_DragShowNolock(int show) { (void)show;return 1; }
+EXPORT uintptr_t ImageList_GetDragImage(void *pt,void *hot) { (void)pt;(void)hot;return 0; }
+EXPORT int ImageList_SetDragCursorImage(uintptr_t h,int image,int x,int y) { (void)x;(void)y;LUMEN_IMAGELIST *p=lumen_il(h);return p&&image>=0&&(unsigned)image<p->count; }
+EXPORT uintptr_t ImageList_LoadImageW(uintptr_t inst,uintptr_t name,int cx,int grow,uint32_t mask,uint32_t type,uint32_t flags) { (void)inst;(void)name;(void)mask;(void)type;(void)flags;return ImageList_Create(cx,cx,0,0,grow); }
 ''', ['InitCommonControls','InitCommonControlsEx','DllGetVersion','InitMUILanguage','GetMUILanguage',
 'ImageList_Create','ImageList_Destroy','ImageList_GetImageCount','ImageList_Add','ImageList_AddMasked','ImageList_ReplaceIcon',
 'ImageList_Remove','ImageList_Replace','ImageList_Draw','ImageList_GetIconSize','ImageList_SetIconSize','ImageList_SetBkColor',
