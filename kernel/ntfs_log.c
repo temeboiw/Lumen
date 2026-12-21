@@ -146,10 +146,14 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
         NTFS_LOG_TX_STATE *t=log_find_tx(states,NTFS_LOG_MAX_TRANSACTIONS,o->transaction_id);
         if(t&&t->committed&&apply(context,o,0))return -1;
     }
+    uint64_t skip_lsn=0;
     for(uint32_t n=count;n>0;n--){
-        const NTFS_LOG_OPERATION *o=&ops[n-1];if(!o->transaction_id||o->undo_operation==NTFS_LOG_OP_NOOP||
-           o->redo_operation==NTFS_LOG_OP_COMPENSATION||o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||
-           o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE)continue;
+        const NTFS_LOG_OPERATION *o=&ops[n-1];
+        if(o->redo_operation==NTFS_LOG_OP_COMPENSATION){skip_lsn=o->undo_next_lsn;continue;}
+        if(skip_lsn&&o->lsn==skip_lsn){skip_lsn=o->undo_next_lsn;continue;}
+        if(!o->transaction_id||o->undo_operation==NTFS_LOG_OP_NOOP||
+           o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||
+           o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE)continue;
         NTFS_LOG_TX_STATE *t=log_find_tx(states,NTFS_LOG_MAX_TRANSACTIONS,o->transaction_id);
         if(t&&!t->committed&&apply(context,o,1))return -1;
     }
