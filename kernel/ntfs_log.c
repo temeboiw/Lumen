@@ -1,4 +1,4 @@
-/* Bounded NTFS $LogFile/LFS structural parser. Recovery and replay are Phase 5.2/5.3. */
+/* Bounded NTFS $LogFile/LFS parser and transaction redo/undo planning engine. */
 #include "../include/ntfs_log.h"
 
 static uint16_t log_u16(const uint8_t *p){return (uint16_t)p[0]|((uint16_t)p[1]<<8);}
@@ -162,7 +162,7 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
            (o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE&&o->redo_operation<=NTFS_LOG_OP_TRANSACTION_TABLE_DUMP))continue;
         if(skip_lsn[ti]){
             if(skip_lsn[ti]==UINT64_MAX)continue;
-            if(o->lsn==skip_lsn[ti]){skip_lsn[ti]=o->undo_next_lsn;continue;}
+            if(o->lsn==skip_lsn[ti]){skip_lsn[ti]=o->undo_next_lsn?o->undo_next_lsn:UINT64_MAX;continue;}
             if(o->lsn<skip_lsn[ti])return -1;
             continue;
         }
