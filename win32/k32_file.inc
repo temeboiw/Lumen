@@ -273,7 +273,22 @@ EXPORT BOOL CreateSymbolicLinkW(const WCHAR *link_name, const WCHAR *target_name
 }
 EXPORT BOOL DeleteFileW(const WCHAR*name){char lp[96];if(wpath_to_lumen(name,lp))return 0;HANDLE nh=0;int32_t st=k32_nt_open(lp,0x00010000u,7,1,LUMEN_FILE_NON_DIRECTORY_FILE,&nh);if(st){g_last_error=k32_nt_error(st);return 0;}uint8_t d=1;st=k32_nt_set(nh,13,&d,1);int32_t cs=k32_nt_close(nh);if(st||cs){g_last_error=k32_nt_error(st?st:cs);return 0;}return 1;}
 
-EXPORT BOOL MoveFileExW(const WCHAR*from,const WCHAR*to,DWORD flags){char a[96],b[96];if(wpath_to_lumen(from,a)||wpath_to_lumen(to,b))return 0;if(kstr_ieq(a,b))return 1;HANDLE src=0,dst=0;K32_NT_STANDARD z;int32_t st=k32_nt_open(a,0x80000000u|0x00010000u,7,1,LUMEN_FILE_NON_DIRECTORY_FILE,&src);if(st){g_last_error=k32_nt_error(st);return 0;}st=k32_nt_query(src,&z);if(st||z.directory){k32_nt_close(src);g_last_error=ERROR_NOT_SUPPORTED;return 0;}st=k32_nt_open(b,0x40000002u,7,(flags&1u)?5u:2u,LUMEN_FILE_NON_DIRECTORY_FILE,&dst);if(st){k32_nt_close(src);g_last_error=k32_nt_error(st);return 0;}char buf[4096];int ok=1;for(;;){DWORD nr=0;st=k32_nt_io(src,buf,sizeof buf,&nr,0);if(st&&(uint32_t)st!=0xC0000011u){ok=0;break;}if(!nr)break;DWORD off=0;while(off<nr){DWORD nw=0;st=k32_nt_io(dst,buf+off,nr-off,&nw,1);if(st||!nw){ok=0;break;}off+=nw;}if(!ok)break;}k32_nt_close(src);k32_nt_close(dst);if(!ok){g_last_error=ERROR_DISK_FULL;return 0;}return DeleteFileW(from);}
+EXPORT BOOL MoveFileExW(const WCHAR*from,const WCHAR*to,DWORD flags){
+    char oldp[96],newp[96];if(wpath_to_lumen(from,oldp)||wpath_to_lumen(to,newp))return 0;
+    if(kstr_ieq(oldp,newp))return 1;
+    DWORD attrs=GetFileAttributesW(from);if(attrs==INVALID_FILE_ATTRIBUTES_)return 0;
+    HANDLE h=0;uint32_t opt=(attrs&0x10u)?LUMEN_FILE_DIRECTORY_FILE:LUMEN_FILE_NON_DIRECTORY_FILE;
+    int32_t st=k32_nt_open(oldp,0x00010000u,7,1,opt,&h);if(st){g_last_error=k32_nt_error(st);return 0;}
+    WCHAR wide[96];int wn=MultiByteToWideChar(65001,0,newp,-1,wide,96);
+    if(wn<=1){k32_nt_close(h);g_last_error=ERROR_INVALID_NAME;return 0;}
+    uint8_t info[512];memset(info,0,sizeof info);info[0]=(flags&1u)?1u:0u;
+    uint32_t root_off=sizeof(uintptr_t)==8?8u:4u,len_off=root_off+(uint32_t)sizeof(uintptr_t),name_off=len_off+4u;
+    uintptr_t root=0;uint32_t bytes=(uint32_t)(wn-1)*2u;
+    if(name_off+bytes>sizeof info){k32_nt_close(h);g_last_error=ERROR_FILENAME_EXCED_RANGE;return 0;}
+    memcpy(info+root_off,&root,sizeof root);memcpy(info+len_off,&bytes,4);memcpy(info+name_off,wide,bytes);
+    st=k32_nt_set(h,10,info,name_off+bytes);int32_t cs=k32_nt_close(h);
+    if(st||cs){g_last_error=k32_nt_error(st?st:cs);return 0;}return 1;
+}
 
 EXPORT BOOL MoveFileW(const WCHAR *from, const WCHAR *to) {
     return MoveFileExW(from, to, 0);
