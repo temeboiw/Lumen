@@ -1125,7 +1125,7 @@ static int ntfs_build_new_record(ntfs_volume_t*v,uint64_t recno,uint64_t parent,
     if(first<48||first>allocated||total>allocated-first)return -1;
     uint8_t*r=ntfs_ix_childrec;ix_put16(r+22,(uint16_t)(1u|(directory?2u:0u)));
     uint32_t p=first;
-    memset(r+p,0,96);ix_put32(r+p,0x10);ix_put32(r+p+4,96);r[p+8]=0;ix_put32(r+p+16,72);ix_put16(r+p+20,24);p+=96;
+    memset(r+p,0,96);ix_put32(r+p,0x10);ix_put32(r+p+4,96);r[p+8]=0;ix_put32(r+p+16,72);ix_put16(r+p+20,24);ix_put32(r+p+24+32,directory?0x10u:0x80u);p+=96;
     memset(r+p,0,fn_attr);ix_put32(r+p,0x30);ix_put32(r+p+4,fn_attr);r[p+8]=0;ix_put32(r+p+16,fn_value);ix_put16(r+p+20,24);
     uint8_t*k=r+p+24;ix_put64(k,parent);ix_put32(k+56,directory?0x10u:0x80u);k[64]=(uint8_t)units;k[65]=1;
     for(uint32_t i=0;i<units;i++)ix_put16(k+66+i*2,wide[i]);p+=fn_attr;
