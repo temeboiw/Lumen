@@ -17,23 +17,16 @@ static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1]
 static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static int bytes_equal(const uint8_t *a, const uint8_t *b, uint32_t n) { for (uint32_t i=0;i<n;i++) if (a[i]!=b[i]) return 0; return 1; }
 static uint32_t gpt_crc32(const uint8_t*p,uint32_t n){uint32_t c=0xFFFFFFFFu;while(n--){c^=*p++;for(uint32_t i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}return ~c;}
-uint32_t NtfsRoScanStats[7];
-uint32_t NtfsRoParentStats[9];
-uint32_t NtfsRoProbeStats[6];
-uint32_t NtfsRoMediaBytes[32];
+
 
 static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
     static EFI_GUID loaded_guid = {0x5B1B31A1,0x9562,0x11D2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
     static EFI_GUID path_guid = {0x09576E91,0x6D3F,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
     EFI_LOADED_IMAGE_PROTOCOL *loaded = 0;
     EFI_DEVICE_PATH_NODE *dp = 0;
-    for (uint32_t i=0;i<9;i++) NtfsRoParentStats[i]=0;
     if (bs->HandleProtocol(image, &loaded_guid, (void **)&loaded) != EFI_SUCCESS || !loaded) return 0;
-    NtfsRoParentStats[0]=1;
     if (!loaded->DeviceHandle) return 0;
-    NtfsRoParentStats[1]=1;
     if (bs->HandleProtocol(loaded->DeviceHandle, &path_guid, (void **)&dp) != EFI_SUCCESS || !dp) return 0;
-    NtfsRoParentStats[2]=1;
     uint32_t pos = 0, parent_bytes = 0xFFFFFFFFu;
     while (pos + 4 <= 4096) {
         uint8_t *n = (uint8_t *)dp + pos;
@@ -44,11 +37,9 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
         pos += len;
     }
     if (parent_bytes == 0xFFFFFFFFu || !parent_bytes) return 0;
-    NtfsRoParentStats[3]=1;
     EFI_HANDLE *paths = 0;
     UINTN count = 0;
     if (bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &path_guid, 0, &count, &paths) != EFI_SUCCESS || !paths) return 0;
-    NtfsRoParentStats[4]=(uint32_t)count;
     EFI_HANDLE result = 0;
     for (UINTN i = 0; i < count && !result; i++) {
         EFI_DEVICE_PATH_NODE *candidate = 0;
@@ -66,17 +57,11 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
         uint32_t j = 0;
         for (; j < parent_bytes; j++) if (((uint8_t *)candidate)[j] != ((uint8_t *)dp)[j]) break;
         if (j != parent_bytes) continue;
-        NtfsRoParentStats[5]++;
         if (bs->HandleProtocol(paths[i], &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
-        NtfsRoParentStats[6]++;
-        /* Device-path ancestry is stronger than LogicalPartition on firmware that
-         * exposes the parent handle with a partition-marked media descriptor. */
-        NtfsRoParentStats[7]++;
         result = paths[i];
     }
     void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
     if (free_pool) free_pool(paths);
-    NtfsRoParentStats[8]=result ? 1u : 0u;
     return result;
 }
 
@@ -120,46 +105,36 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME 
     uint8_t sector[NTFS_MAX_SECTOR];
     uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
     int found = 0;
-    for (uint32_t z=0;z<6;z++) NtfsRoProbeStats[z]=0;
-    uint32_t whole=0,gpt=0,header_ok=0,entries_ok=0,basic=0,ntfs=0;
+
     for (UINTN h=0; h<count + (parent ? 1u : 0u) && !found; h++) {
         EFI_HANDLE candidate = parent && h == 0 ? parent : (parent ? handles[h-1] : handles[h]);
         EFI_BLOCK_IO *io = 0;
         if (bs->HandleProtocol(candidate, &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
         /* Trust the matched device-path parent even if its media flag says partition. */
         if (io->Media->LogicalPartition && candidate != parent) continue;
-        whole++;
         uint32_t bps = io->Media->BlockSize;
-        NtfsRoProbeStats[0]++; for(uint32_t rb=0;rb<32;rb++)NtfsRoMediaBytes[rb]=((const uint8_t*)io->Media)[rb]; NtfsRoProbeStats[1]=bps; NtfsRoProbeStats[2]=(uint32_t)io->Media->LastBlock; NtfsRoProbeStats[3]=(uint32_t)(io->Media->LastBlock>>32);
-        if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) { NtfsRoProbeStats[4]++; continue; }
-        NtfsRoProbeStats[5]=(uint32_t)sector[0]|((uint32_t)sector[1]<<8)|((uint32_t)sector[2]<<16)|((uint32_t)sector[3]<<24);
+        if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) continue;
         if (!bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) continue;
-        gpt++;
         uint32_t header_size = rd32(sector + 12), stored_header_crc = rd32(sector + 16), entry_size = rd32(sector + 84), entry_count = rd32(sector + 80);
         uint64_t current_lba = rd64(sector + 24), first_usable = rd64(sector + 40), last_usable = rd64(sector + 48), entries_lba = rd64(sector + 72);
         if (header_size < 92 || header_size > bps || current_lba != 1 || first_usable > last_usable || last_usable > io->Media->LastBlock || entry_size != GPT_ENTRY_SIZE || !entry_count || entry_count > GPT_MAX_ENTRIES || entries_lba > io->Media->LastBlock) continue;
         uint8_t header_copy[NTFS_MAX_SECTOR]; for (uint32_t z=0;z<header_size;z++) header_copy[z]=sector[z]; for (uint32_t z=16;z<20;z++) header_copy[z]=0;
         if (gpt_crc32(header_copy,header_size) != stored_header_crc) continue;
-        header_ok++;
         uint32_t total_bytes = entry_count * entry_size, sectors = (total_bytes + bps - 1) / bps;
         if (total_bytes > sizeof entries || !sectors || entries_lba > io->Media->LastBlock || sectors - 1 > io->Media->LastBlock - entries_lba) continue;
         if (disk_read(io, entries_lba, sectors, entries) || gpt_crc32(entries,total_bytes) != rd32(sector+88)) continue;
-        entries_ok++;
         for (uint32_t i=0;i<entry_count;i++) {
             uint8_t *e = entries + i * GPT_ENTRY_SIZE;
             if (!bytes_equal(e, g_basic_data, 16)) continue;
-            basic++;
             uint64_t first = rd64(e + 32), last = rd64(e + 40);
             if (!first || last < first || first < first_usable || last > last_usable || last > io->Media->LastBlock) continue;
             if (!ntfs_geometry(io, first, last, out)) {
-                ntfs++;
                 out->disk_handle = candidate; found = 1; break;
             }
         }
     }
     void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
     if (free_pool) free_pool(handles);
-    NtfsRoScanStats[0]=(uint32_t)count; NtfsRoScanStats[1]=whole; NtfsRoScanStats[2]=gpt; NtfsRoScanStats[3]=header_ok; NtfsRoScanStats[4]=entries_ok; NtfsRoScanStats[5]=basic; NtfsRoScanStats[6]=ntfs;
     return found ? EFI_SUCCESS : EFI_ERR(14);
 }
 
