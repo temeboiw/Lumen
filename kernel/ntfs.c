@@ -1252,16 +1252,24 @@ int NtfsRenamePath(const char*old_path,const char*new_path,int replace){
     }
     static uint16_t wide[255];uint32_t units=0;if(ntfs_encode_filename(new_name,wide,&units))return -1;
     ntfs_volume_lock(v);uint32_t expected=0;while(!__atomic_compare_exchange_n(&ntfs_ix_workspace_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))expected=0;
-    int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
-        int target_okay=!have_target||(!ix_mutate_body(v,new_parent,collision,1)&&!ntfs_free_file_clusters_tx(v,collision)&&!ntfs_free_mft_record_tx(v,collision&0x0000FFFFFFFFFFFFULL));
-        if(target_okay&&!ix_mutate_body(v,old_parent,child,1)&&!read_checked_mft_reference(v,child,ntfs_ix_childrec)&&
-           !ntfs_update_file_name(ntfs_ix_childrec,old_parent,wide,units,new_parent)&&
-           !ntfs_write_mft_record(v,child&0x0000FFFFFFFFFFFFULL,ntfs_ix_childrec)&&
-           !ix_mutate_body(v,new_parent,child,0))result=0;
+    int result=-1,stage=1;
+    if(!ntfs_set_volume_dirty(v,1)){
+        v->write_transaction=1;v->write_transaction_modified=0;
+        int target_okay=1;
+        if(have_target){stage=2;target_okay=!ix_mutate_body(v,new_parent,collision,1)&&!ntfs_free_file_clusters_tx(v,collision)&&!ntfs_free_mft_record_tx(v,collision&0x0000FFFFFFFFFFFFULL);}
+        if(target_okay){stage=3;if(!ix_mutate_body(v,old_parent,child,1)){
+            stage=4;if(!read_checked_mft_reference(v,child,ntfs_ix_childrec)&&!ntfs_update_file_name(ntfs_ix_childrec,old_parent,wide,units,new_parent)){
+                stage=5;if(!ntfs_write_mft_record(v,child&0x0000FFFFFFFFFFFFULL,ntfs_ix_childrec)){
+                    stage=6;if(!ix_mutate_body(v,new_parent,child,0))result=0;
+                }
+            }
+        }}
         int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
         if(!result){if(ntfs_set_volume_dirty(v,0))result=-1;}else if(!modified)ntfs_set_volume_dirty(v,0);
-    }
-    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
+    }else stage=0;
+    __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);
+    if(result)DbgPrint("ntfs: rename failed stage=%d replace=%d source=%s target=%s\\n",stage,replace,old_path,new_path);
+    if(!result)ntfs_dir_cache_valid=0;return result;
 }
 
 
