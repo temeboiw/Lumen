@@ -263,6 +263,33 @@ int NtfsLogParseTransactionTable(const uint8_t *p,uint32_t n,NTFS_LOG_TABLE_INFO
     }return 0;
 }
 
+int NtfsLogExtractTableDump(const uint8_t *p,uint32_t length,const NTFS_LOG_RECORD_INFO *r,uint16_t expected,uint8_t *out,uint32_t capacity,uint32_t *out_length){
+    if(!p||!r||!out||!out_length||r->record_type!=1u||r->client_data_length!=length||length<0x28u)return -1;
+    uint16_t redo=log_u16(p),undo=log_u16(p+2),redo_off=log_u16(p+4),redo_len=log_u16(p+6),lcns=log_u16(p+14);
+    uint32_t header=0x20u+((lcns?lcns:1u)*8u);
+    if(redo!=expected||undo!=NTFS_LOG_OP_NOOP||lcns>8u||header>length||redo_off<header||redo_off>length)return -1;
+    uint32_t available=length-redo_off;
+    if(redo_len>available||available>capacity)return -1;
+    if(available<NTFS_LOG_RESTART_TABLE_HEADER)return -1;
+    uint32_t entry_size=log_u16(p+redo_off),used=log_u16(p+redo_off+2);
+    if(entry_size<4u||entry_size>4096u||used>(available-NTFS_LOG_RESTART_TABLE_HEADER)/entry_size)return -1;
+    uint32_t table_bytes=NTFS_LOG_RESTART_TABLE_HEADER+used*entry_size;
+    for(uint32_t i=0;i<table_bytes;i++)out[i]=p[redo_off+i];
+    *out_length=table_bytes;
+    return 0;
+}
+int NtfsLogValidateAttributeNamesDump(const uint8_t *p,uint32_t length,uint32_t open_length,uint16_t entry_size,uint32_t *count){
+    if(!p||!length||!open_length||entry_size<4u||!count)return -1;
+    *count=0;uint32_t off=0;
+    while(off+4u<=length){
+        uint16_t target=log_u16(p+off),bytes=log_u16(p+off+2);
+        if(!target){if(bytes)return -1;for(uint32_t z=off+4u;z<length;z++)if(p[z])return -1;return 0;}
+        if((bytes&1u)||bytes>512u||bytes>length-off-4u||target<NTFS_LOG_RESTART_TABLE_HEADER||
+           target>=open_length||(target-NTFS_LOG_RESTART_TABLE_HEADER)%entry_size)return -1;
+        off+=4u+bytes;if(++(*count)>1024u)return -1;
+    }
+    return -1;
+}
 int NtfsLogReadRecord(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,uint64_t data_start,uint64_t lsn,uint32_t sequence_bits,uint32_t page_size,uint32_t sector_size,uint16_t header_length,uint16_t client_count,uint8_t *page,uint32_t page_capacity,uint8_t *record,uint32_t record_capacity,uint32_t *record_length,NTFS_LOG_RECORD_INFO *record_info){
     uint64_t vbo,page_vbo;uint32_t page_off,done=0,total=0;NTFS_LOG_RECORD_PAGE_INFO pi;NTFS_LOG_RECORD_INFO ri;uint8_t header[256];uint32_t expected_pages=0;
     if(!read_at||!page||!record||!record_length||!record_info||record_capacity<0x30u||!log_power2(page_size)||page_capacity<page_size||

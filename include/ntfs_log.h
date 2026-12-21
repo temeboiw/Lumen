@@ -132,5 +132,7 @@ int NtfsLogParseTableHeader(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_I
 int NtfsLogParseOpenAttributeTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_OPEN_ATTRIBUTE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseDirtyPageTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_DIRTY_PAGE *entries,uint32_t capacity,uint32_t *count);
 int NtfsLogParseTransactionTable(const uint8_t *data,uint32_t length,NTFS_LOG_TABLE_INFO *table,NTFS_LOG_TRANSACTION_ENTRY *entries,uint32_t capacity,uint32_t *count);
+int NtfsLogExtractTableDump(const uint8_t *client_data,uint32_t length,const NTFS_LOG_RECORD_INFO *record,uint16_t expected_operation,uint8_t *output,uint32_t capacity,uint32_t *output_length);
+int NtfsLogValidateAttributeNamesDump(const uint8_t *data,uint32_t length,uint32_t open_table_length,uint16_t open_entry_size,uint32_t *name_count);
 
 int NtfsLogReadRecord(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,uint64_t data_start,uint64_t lsn,uint32_t sequence_bits,uint32_t page_size,uint32_t sector_size,uint16_t record_header_length,uint16_t client_count,uint8_t *page_buffer,uint32_t page_capacity,uint8_t *record_buffer,uint32_t record_capacity,uint32_t *record_length,NTFS_LOG_RECORD_INFO *record_info);

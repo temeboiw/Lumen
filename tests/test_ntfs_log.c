@@ -56,6 +56,15 @@ int main(void){
     NTFS_LOG_TRANSACTION_ENTRY te[2];need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)==0&&parsed_count==1&&te[0].state==2&&te[0].undo_next_lsn==0x3E00,"parse transaction checkpoint table");
     p16(tablebuf+2,2);need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject truncated transaction table");
 
+    uint8_t dump[128]={0},dump_out[128];uint32_t dump_len=0;NTFS_LOG_RECORD_INFO dump_info={0};
+    dump_info.record_type=1;dump_info.client_data_length=64;dump_info.this_lsn=0x1800;
+    p16(dump,NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP);p16(dump+2,NTFS_LOG_OP_NOOP);p16(dump+4,40);p16(dump+6,24);
+    p16(dump+40,0x30);p16(dump+42,0);p16(dump+44,0);
+    need(NtfsLogExtractTableDump(dump,64,&dump_info,NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP,dump_out,sizeof dump_out,&dump_len)==0&&dump_len==24,"extract checkpoint open-attribute dump");
+    need(NtfsLogExtractTableDump(dump,64,&dump_info,NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP,dump_out,sizeof dump_out,&dump_len)<0,"reject wrong checkpoint dump operation");
+    uint8_t names[16]={0};p16(names,0x18);p16(names+2,4);p16(names+4,'T');p16(names+6,'E');p16(names+8,0);p16(names+10,0);
+    uint32_t name_count=0;need(NtfsLogValidateAttributeNamesDump(names,12,0x48,0x30,&name_count)==0&&name_count==1,"validate checkpoint attribute-name list");
+    p16(names,0x19);need(NtfsLogValidateAttributeNamesDump(names,12,0x48,0x30,&name_count)<0,"reject misaligned attribute-name table reference");
     uint8_t restart[4096];NTFS_LOG_RESTART_INFO ri;make_restart(restart);
     need(NtfsLogParseRestartPage(restart,sizeof restart,512,&ri)==0,"valid restart page");
     need(ri.current_lsn==0x1000&&ri.ntfs_client_index==0&&ri.ntfs_restart_lsn==0x900,"restart LSN and NTFS client");
