@@ -399,7 +399,6 @@ int64_t NtIoSystemService(uint64_t user_request) {
             uint8_t remove=*(const uint8_t *)(uintptr_t)r.buffer;
             uint64_t disk_size=0;int disk_directory=0;
             if (!(o->granted_access&F_DELETE)) status=ST_ACCESS_DENIED;
-            else if (!NtfsGetFileInfo(o->path,&disk_size,&disk_directory)) status=ST_NOT_SUPPORTED;
             else {
                 int share_okay=1;
                 if(remove)for(uint32_t pi=0;pi<MAX_PROC;pi++)for(uint32_t hi=0;hi<MAX_NT_HANDLES;hi++){
@@ -422,11 +421,20 @@ int64_t NtIoSystemService(uint64_t user_request) {
                    vmm_user_ok(current->cr3,r.buffer,8,0)&&
                    (o->granted_access&(F_WRITE_DATA|G_WRITE|G_ALL))) {
             int64_t eof;memcpy(&eof,(const void *)(uintptr_t)r.buffer,8);
-            dirent_t current_info;
-            if(eof<0||o->directory||vfs_stat(o->path,&current_info))status=ST_INVALID_PARAMETER;
-            else if((uint64_t)eof==current_info.size)status=ST_SUCCESS;
-            else if(eof!=0)status=ST_NOT_SUPPORTED;
-            else {int fd=vfs_open(o->owner,o->path,O_WRITE|O_TRUNC);if(fd<0)status=ST_NOT_SUPPORTED;else{vfs_close(o->owner,fd);status=ST_SUCCESS;}}
+            if(eof<0||o->directory)status=ST_INVALID_PARAMETER;
+            else status=vfs_set_eof(o->path,(uint64_t)eof)?ST_NOT_SUPPORTED:ST_SUCCESS;
+        } else if (o->fd>=0&&r.information_class==10u&&r.buffer&&r.length>=16u&&
+                   vmm_user_ok(current->cr3,r.buffer,r.length,0)&&(o->granted_access&F_DELETE)) {
+            uintptr_t root=0;uint32_t name_bytes=0;uint32_t root_off=sizeof(uintptr_t)==8?8u:4u;
+            uint32_t len_off=root_off+(uint32_t)sizeof(uintptr_t),name_off=len_off+4u;
+            if(r.length<name_off)status=ST_INVALID_PARAMETER;
+            else {
+                uint8_t *src=(uint8_t *)(uintptr_t)r.buffer;memcpy(&root,src+root_off,sizeof root);memcpy(&name_bytes,src+len_off,4);
+                NT_IO_REQUEST nr;memset(&nr,0,sizeof nr);nr.object_name=r.buffer+name_off;nr.name_length=(uint16_t)name_bytes;nr.name_maximum_length=(uint16_t)name_bytes;
+                char target_name[256],target_path[96];status=(name_bytes&1u)||name_bytes>510u||name_off+name_bytes>r.length?ST_INVALID_PARAMETER:copy_name(current,&nr,target_name);
+                if(status==ST_SUCCESS)status=resolve_path(current,root,target_name,target_path);
+                if(status==ST_SUCCESS)status=vfs_rename(o->path,target_path,src[0]?1:0)?ST_ACCESS_DENIED:ST_SUCCESS;
+            }
         } else status=ST_NOT_SUPPORTED;
     } else if (r.operation==NT_IO_FLUSH) {
         status=lookup(current,r.handle)?ST_SUCCESS:ST_INVALID_HANDLE;
