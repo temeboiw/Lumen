@@ -82,7 +82,7 @@ EXPORT NTSTATUS NtQueryInformationProcess(HANDLE process,ULONG cls,void *out,ULO
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023u)
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022u)
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002u)
-#define NT_FILE_TAG 0x60000000u
+#define NT_FILE_TAG 0x40000000u
 typedef struct { ULONG Length; HANDLE RootDirectory; UNICODE_STRING *ObjectName; ULONG Attributes; uint32_t SecurityDescriptor, SecurityQualityOfService; } OBJECT_ATTRIBUTES_X86;
 typedef struct { union { NTSTATUS Status; uint32_t Pointer; }; uint32_t Information; } IO_STATUS_BLOCK_X86;
 typedef struct { int64_t QuadPart; } LARGE_INTEGER_X86;
