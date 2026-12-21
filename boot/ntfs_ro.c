@@ -17,7 +17,7 @@ static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1]
 static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32); }
 static int bytes_equal(const uint8_t *a, const uint8_t *b, uint32_t n) { for (uint32_t i=0;i<n;i++) if (a[i]!=b[i]) return 0; return 1; }
 static uint32_t gpt_crc32(const uint8_t*p,uint32_t n){uint32_t c=0xFFFFFFFFu;while(n--){c^=*p++;for(uint32_t i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}return ~c;}
-static void scan_num(uint32_t n){char b[11];uint32_t i=10;b[i]=0;do{b[--i]=(char)(48+n%10);n/=10;}while(n&&i);extern void say(const char*);say(&b[i]);}
+uint32_t NtfsRoScanStats[7];
 
 static int disk_read(EFI_BLOCK_IO *io, uint64_t lba, uint32_t count, void *buffer) {
     if (!io || !io->Media || !io->Media->MediaPresent || !count || io->Media->BlockSize < 512 || io->Media->BlockSize > NTFS_MAX_SECTOR) return -1;
@@ -92,10 +92,7 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, NTFS_RO_VOLUME *out) {
     }
     void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
     if (free_pool) free_pool(handles);
-    if (!found) {
-        extern void say(const char*);
-        say("GPT scan: handles="); scan_num((uint32_t)count); say(" whole="); scan_num(whole); say(" signature="); scan_num(gpt); say(" headerCRC="); scan_num(header_ok); say(" entryCRC="); scan_num(entries_ok); say(" basicData="); scan_num(basic); say(" validNTFS="); scan_num(ntfs); say("\n");
-    }
+    NtfsRoScanStats[0]=(uint32_t)count; NtfsRoScanStats[1]=whole; NtfsRoScanStats[2]=gpt; NtfsRoScanStats[3]=header_ok; NtfsRoScanStats[4]=entries_ok; NtfsRoScanStats[5]=basic; NtfsRoScanStats[6]=ntfs;
     return found ? EFI_SUCCESS : EFI_ERR(14);
 }
 
