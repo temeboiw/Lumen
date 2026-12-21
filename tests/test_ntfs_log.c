@@ -19,6 +19,8 @@ static void make_restart(uint8_t*p){
     p32(a+16,47);p16(a+20,0xD0);p16(a+22,0x30);p64(a+24,1024u*1024u);p32(a+32,0);p16(a+36,0x30);p16(a+38,0x80);p32(a+40,7);
     uint8_t*c=a+0x30;p64(c,0x800);p64(c+8,0x900);p16(c+16,NTFS_LOG_NO_CLIENT);p16(c+18,NTFS_LOG_NO_CLIENT);p16(c+20,1);p32(c+28,8);memcpy(c+32,"N\0T\0F\0S\0",8);
 }
+typedef struct { uint8_t bytes[64]; } memlog;
+static int test_memread(void *ctx,uint64_t off,void *dst,uint32_t n){memlog*m=(memlog*)ctx;if(off+n>sizeof m->bytes)return -1;memcpy(dst,m->bytes+off,n);return 0;}
 static void make_record(uint8_t*p,uint32_t tx,uint64_t lsn,uint64_t prev){
     memset(p,0,64);p64(p,lsn);p64(p+8,prev);p64(p+16,0);p32(p+24,4);p16(p+28,1);p16(p+30,0);p32(p+32,1);p32(p+36,tx);p16(p+40,0);memcpy(p+48,"DATA",4);
 }
@@ -53,6 +55,25 @@ int main(void){
     NTFS_LOG_RECORD_PAGE_INFO pi;need(NtfsLogParseRecordPage(page,sizeof page,512,&pi)==0,"valid record page");
     need(pi.page_count==1&&pi.page_position==1&&pi.next_record_offset==0x40,"record page fields");
     p16(page+24,0x20);need(NtfsLogParseRecordPage(page,sizeof page,512,&pi)<0,"reject record offset into USA");
+
+    memlog ml;for(uint32_t i=0;i<64;i++)ml.bytes[i]=(uint8_t)i;
+    uint8_t wrapped[12],too_big[49];
+    need(NtfsLogReadCircular(test_memread,&ml,64,16,60,12,wrapped)==0,"circular log read wraps");
+    need(wrapped[0]==60&&wrapped[3]==63&&wrapped[4]==16&&wrapped[11]==23,"circular read skips restart area");
+    need(NtfsLogReadCircular(test_memread,&ml,64,16,60,49,too_big)<0,"reject oversized circular read");
+    uint8_t fixed[4096]={0};memcpy(fixed,"RCRD",4);fixup_page(fixed,sizeof fixed,0x28);
+    p16(fixed+0x2A,0x1111);p16(fixed+0x2C,0x2222);p16(fixed+0x2E,0x3333);
+    need(NtfsLogApplyUsaFixups(fixed,sizeof fixed,512)==0,"apply USA fixups");
+    need(fixed[510]==0x11&&fixed[511]==0x11&&fixed[1022]==0x22&&fixed[1023]==0x22,"restore sector trailers");
+    uint8_t mp1[4096]={0},mp2[4096]={0},assembled[64],split_record[52];NTFS_LOG_RECORD_PAGE_INFO mpi[2];uint32_t assembled_len=0;
+    memcpy(mp1,"RCRD",4);memcpy(mp2,"RCRD",4);fixup_page(mp1,4096,0x28);fixup_page(mp2,4096,0x28);
+    p16(mp1+20,2);p16(mp1+22,1);p16(mp1+24,0x4A);p16(mp2+20,2);p16(mp2+22,2);p16(mp2+24,0x6A);
+    make_record(split_record,91,0x5100,0x5000);memcpy(mp1+0x40,split_record,10);memcpy(mp2+0x40,split_record+10,42);
+    need(NtfsLogParseRecordPage(mp1,sizeof mp1,512,&mpi[0])==0&&NtfsLogParseRecordPage(mp2,sizeof mp2,512,&mpi[1])==0,"parse multipage descriptors");
+    const uint8_t *mpages[2]={mp1,mp2};
+    need(NtfsLogAssembleRecordPages(mpages,mpi,2,512,0x30,1,0x40,assembled,sizeof assembled,&assembled_len)==0&&assembled_len==52,"assemble multipage record");
+    need(!memcmp(assembled,split_record,52),"multipage bytes match");
+    p16(mp2+22,1);need(NtfsLogParseRecordPage(mp2,sizeof mp2,512,&mpi[1])==0&&NtfsLogAssembleRecordPages(mpages,mpi,2,512,0x30,1,0x40,assembled,sizeof assembled,&assembled_len)<0,"reject bad multipage sequence");
 
     uint8_t raw[64];NTFS_LOG_RECORD_INFO r;make_record(raw,77,0x3000,0x2F00);
     need(NtfsLogParseRecordHeader(raw,sizeof raw,0x30,1,&r)==0,"valid LFS record header");

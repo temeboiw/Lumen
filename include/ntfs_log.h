@@ -44,6 +44,10 @@ typedef struct {
     uint32_t transaction_count, record_count;
 } NTFS_LOG_TRACKER;
 
+typedef int (*NTFS_LOG_READ_AT)(void *context, uint64_t offset, void *buffer, uint32_t length);
+int NtfsLogReadCircular(NTFS_LOG_READ_AT read_at, void *context, uint64_t file_size, uint64_t data_start, uint64_t offset, uint32_t length, void *buffer);
+int NtfsLogApplyUsaFixups(uint8_t *page, uint32_t page_length, uint32_t sector_size);
+int NtfsLogAssembleRecordPages(const uint8_t *const *pages, const NTFS_LOG_RECORD_PAGE_INFO *infos, uint32_t page_count, uint32_t sector_size, uint16_t record_header_length, uint16_t client_count, uint32_t first_offset, uint8_t *output, uint32_t capacity, uint32_t *output_length);
 int NtfsLogLsnToOffset(uint64_t lsn, uint32_t sequence_bits, uint64_t log_file_size, uint64_t *offset);
 int NtfsLogParseRestartPage(const uint8_t *page, uint32_t page_length, uint32_t sector_size, NTFS_LOG_RESTART_INFO *out);
 int NtfsLogParseRecordPage(const uint8_t *page, uint32_t page_length, uint32_t sector_size, NTFS_LOG_RECORD_PAGE_INFO *out);

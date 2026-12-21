@@ -172,3 +172,44 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
     for(uint32_t i=0;i<NTFS_LOG_MAX_TRANSACTIONS;i++)if(skip_lsn[i]&&skip_lsn[i]!=UINT64_MAX)return -1;
     return 0;
 }
+
+
+int NtfsLogReadCircular(NTFS_LOG_READ_AT read_at,void *context,uint64_t file_size,uint64_t data_start,uint64_t offset,uint32_t length,void *buffer){
+    if(!read_at||(!buffer&&length)||data_start>=file_size||file_size-data_start<512u||offset<data_start||offset>=file_size)return -1;
+    uint64_t ring=file_size-data_start;if(length>ring)return -1;
+    uint8_t *out=(uint8_t*)buffer;uint64_t pos=offset;
+    while(length){uint64_t available=file_size-pos;uint32_t take=length;if((uint64_t)take>available)take=(uint32_t)available;
+        if(read_at(context,pos,out,take))return -1;out+=take;length-=take;pos+=take;if(pos==file_size)pos=data_start;}
+    return 0;
+}
+int NtfsLogApplyUsaFixups(uint8_t *page,uint32_t length,uint32_t sector){
+    if(!page||length<512u||length>65536u||!log_power2(length)||!log_power2(sector)||length%sector)return -1;
+    if(!log_usa_valid(page,length,sector,log_u16(page+4),log_u16(page+6)))return -1;
+    uint32_t off=log_u16(page+4),count=log_u16(page+6);
+    for(uint32_t i=1;i<count;i++){uint16_t original=log_u16(page+off+i*2u);page[i*sector-2u]=(uint8_t)original;page[i*sector-1u]=(uint8_t)(original>>8);}
+    return 0;
+}
+int NtfsLogAssembleRecordPages(const uint8_t *const *pages,const NTFS_LOG_RECORD_PAGE_INFO *infos,uint32_t page_count,uint32_t sector,uint16_t header_length,uint16_t clients,uint32_t first_offset,uint8_t *out,uint32_t capacity,uint32_t *out_length){
+    if(!pages||!infos||!page_count||page_count>256u||!log_power2(sector)||header_length<0x30u||header_length>256u||!clients||!out||!out_length)return -1;
+    *out_length=0;uint32_t copied=0,total=0;
+    for(uint32_t i=0;i<page_count;i++){
+        const uint8_t *p=pages[i];const NTFS_LOG_RECORD_PAGE_INFO *in=&infos[i];
+        if(!p||in->page_count!=page_count||in->page_position!=i+1u||in->usa_count<2u)return -1;
+        uint32_t page_length=(uint32_t)(in->usa_count-1u)*sector;
+        uint32_t data=(uint32_t)in->usa_offset+(uint32_t)in->usa_count*2u;
+        uint32_t begin=i?data:first_offset,end=in->next_record_offset;
+        if(page_length<sector||page_length>65536u||begin<data||begin>end||end>page_length)return -1;
+        uint32_t available=end-begin,used=0;
+        while(available&&(!total||copied<total)){
+            uint32_t take=available;
+            if(!total&&take>header_length-copied)take=header_length-copied;
+            if(total&&take>total-copied)take=total-copied;
+            if(take>capacity-copied)return -1;
+            for(uint32_t j=0;j<take;j++)out[copied+j]=p[begin+used+j];
+            copied+=take;used+=take;available-=take;
+            if(!total&&copied==header_length){uint32_t payload=log_u32(out+24);if(payload>65536u-header_length)return -1;total=(uint32_t)header_length+payload;if(total>capacity)return -1;}
+        }
+        if(total&&copied==total){*out_length=total;return 0;}
+    }
+    return -1;
+}
