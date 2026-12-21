@@ -42,6 +42,6 @@ int main(int argc,char **argv) {
     if(argc<3){fprintf(stderr,"usage: ntfs-mkdir NTFS-image /absolute/path [...]\n");return 2;}
     ntfs_volume *vol=ntfs_mount(argv[1],0);
     if(!vol){fprintf(stderr,"ntfs-mkdir: cannot open NTFS image %s: %s\n",argv[1],strerror(errno));return 1;}
-    int rc=0;for(int i=2;i<argc;i++){fprintf(stderr,"ntfs-mkdir: ensuring %s\\n",argv[i]);if(ensure_dir(vol,argv[i])){fprintf(stderr,"ntfs-mkdir: failed on %s: %s (errno %d)\\n",argv[i],strerror(errno),errno);rc=1;break;}}
+    int rc=0;for(int i=2;i<argc;i++){if(ensure_dir(vol,argv[i])){fprintf(stderr,"ntfs-mkdir: failed on %s: %s (errno %d)\\n",argv[i],strerror(errno),errno);rc=1;break;}}
     if(ntfs_umount(vol,FALSE)&&!rc){fprintf(stderr,"ntfs-mkdir: unmount failed: %s (errno %d)\\n",strerror(errno),errno);rc=1;}return rc;
 }

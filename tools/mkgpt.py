@@ -19,7 +19,7 @@ def main():
     esp_start, esp_count, data_start, data_count = map(int, (esp_start, esp_count, data_start, data_count))
     if min(esp_start, esp_count, data_start, data_count) <= 0 or data_start != esp_start + esp_count:
         raise SystemExit("mkgpt: invalid or non-contiguous partition geometry")
-    total = data_start + data_count + 34
+    total = data_start + data_count + 33
     backup_lba = total - 1
     first_usable = 2 + (ENTRY_COUNT * ENTRY_SIZE // SECTOR)
     last_usable = backup_lba - 1 - (ENTRY_COUNT * ENTRY_SIZE // SECTOR)
