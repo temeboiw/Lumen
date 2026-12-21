@@ -11,3 +11,5 @@ $CC -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -
 
 $CC -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -ffunction-sections -fdata-sections -Wl,--gc-sections -DLUMEN_HOST_TEST tests/test_ntfs_index.c -o build/tests/test_ntfs_index
 ./build/tests/test_ntfs_index
+$CC -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -ffunction-sections -fdata-sections -Wl,--gc-sections -DLUMEN_HOST_TEST tests/test_ntfs_log.c -o build/tests/test_ntfs_log
+./build/tests/test_ntfs_log
