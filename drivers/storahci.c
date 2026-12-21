@@ -73,7 +73,7 @@ static int port_start(AHCI*a,uint32_t i){
  /* IDENTIFY DEVICE: one 512-byte DMA transfer. */
  if(command(a,ATA_IDENTIFY,0,1,0))return -1;
  uint16_t*w=(uint16_t*)a->data;a->sectors=(uint64_t)w[100]|((uint64_t)w[101]<<16)|((uint64_t)w[102]<<32)|((uint64_t)w[103]<<48);
- a->flush_opcode=((w[83]&(1u<<10))!=0)?ATA_FLUSH_CACHE_EXT:ATA_FLUSH_CACHE;return a->sectors?0:-1;
+ a->flush_opcode=((w[83]&(1u<<10))!=0)?ATA_FLUSH_CACHE_EXT:((w[82]&(1u<<12))!=0?ATA_FLUSH_CACHE:0);return a->sectors?0:-1;
 }
 int DriverEntry(void){
  const pci_info_t*p=0;for(int i=0;i<PciGetDeviceCount();i++){const pci_info_t*x=PciGetDevice(i);if(x->class_code==AHCI_CLASS&&x->subclass==AHCI_SUBCLASS&&x->prog_if==AHCI_PROGIF){p=x;break;}}
