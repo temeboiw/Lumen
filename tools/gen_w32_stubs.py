@@ -413,7 +413,6 @@ EXPORT WCHAR *CharUpperW(WCHAR *p) {                                            
     return p;
 }
 EXPORT void *GetLastActivePopup(void *h) { return h; }
-EXPORT int GetSystemMetrics(int i) { return i == 0 ? 1024 : i == 1 ? 768 : 0; }  /* SM_CXSCREEN / SM_CYSCREEN placeholders; everything else 0 */
 /* MSGBOXPARAMSW has pointer-sized fields; this layout works for both PE32 and PE32+. */
 typedef struct {
     uint32_t cbSize;
@@ -434,7 +433,7 @@ EXPORT int MessageBoxIndirectW(const LUMEN_MSGBOXPARAMSW *p) {
     return MessageBoxW(p->hwndOwner, p->lpszText, p->lpszCaption, p->dwStyle);
 }
 '''
-USR_RAW_NAMES = ['CharNextW', 'CharPrevW', 'CharUpperW', 'GetLastActivePopup', 'GetSystemMetrics', 'MessageBoxIndirectW']
+USR_RAW_NAMES = ['CharNextW', 'CharPrevW', 'CharUpperW', 'GetLastActivePopup',  'MessageBoxIndirectW']
 # wsprintf is variadic and therefore uses the caller-cleanup convention on x86.
 USR_RAW += r"""
 EXPORT int wsprintfW(WCHAR *out, const WCHAR *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
