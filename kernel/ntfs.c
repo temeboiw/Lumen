@@ -1239,7 +1239,7 @@ int NtfsRenamePath(const char*old_path,const char*new_path,int replace){
     if(read_checked_mft_reference(v,new_parent,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u)||
        read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
     int source_dir=(le16(ntfs_ix_childrec+22)&2u)!=0;
-    if(source_dir&&strlen(new_parent_path)>strlen(old_path)&&!strncmp(old_path,new_parent_path,strlen(old_path)))return -1;
+    if(source_dir){size_t ol=strlen(old_path),nl=strlen(new_parent_path);int prefix=nl>=ol;for(size_t i=0;prefix&&i<ol;i++){char a=old_path[i],b=new_parent_path[i];if(a>='A'&&a<='Z')a=(char)(a+32);if(b>='A'&&b<='Z')b=(char)(b+32);if(a!=b)prefix=0;}if(prefix&&(nl==ol||new_parent_path[ol]=='/'))return -1;}
     if(have_target){
         if(read_checked_mft_reference(v,collision,ntfs_ix_rec))return -1;
         int target_dir=(le16(ntfs_ix_rec+22)&2u)!=0;if(target_dir!=source_dir)return -1;
