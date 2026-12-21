@@ -19,6 +19,7 @@ static int bytes_equal(const uint8_t *a, const uint8_t *b, uint32_t n) { for (ui
 static uint32_t gpt_crc32(const uint8_t*p,uint32_t n){uint32_t c=0xFFFFFFFFu;while(n--){c^=*p++;for(uint32_t i=0;i<8;i++)c=(c>>1)^((0u-(c&1u))&0xEDB88320u);}return ~c;}
 uint32_t NtfsRoScanStats[7];
 uint32_t NtfsRoParentStats[9];
+uint32_t NtfsRoProbeStats[6];
 
 static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
     static EFI_GUID loaded_guid = {0x5B1B31A1,0x9562,0x11D2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
@@ -118,6 +119,7 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME 
     uint8_t sector[NTFS_MAX_SECTOR];
     uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
     int found = 0;
+    for (uint32_t z=0;z<6;z++) NtfsRoProbeStats[z]=0;
     uint32_t whole=0,gpt=0,header_ok=0,entries_ok=0,basic=0,ntfs=0;
     for (UINTN h=0; h<count + (parent ? 1u : 0u) && !found; h++) {
         EFI_HANDLE candidate = parent && h == 0 ? parent : (parent ? handles[h-1] : handles[h]);
@@ -127,7 +129,9 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME 
         if (io->Media->LogicalPartition && candidate != parent) continue;
         whole++;
         uint32_t bps = io->Media->BlockSize;
-        if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) continue;
+        NtfsRoProbeStats[0]++; NtfsRoProbeStats[1]=bps; NtfsRoProbeStats[2]=(uint32_t)io->Media->LastBlock; NtfsRoProbeStats[3]=(uint32_t)(io->Media->LastBlock>>32);
+        if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) { NtfsRoProbeStats[4]++; continue; }
+        NtfsRoProbeStats[5]=(uint32_t)sector[0]|((uint32_t)sector[1]<<8)|((uint32_t)sector[2]<<16)|((uint32_t)sector[3]<<24);
         if (!bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) continue;
         gpt++;
         uint32_t header_size = rd32(sector + 12), stored_header_crc = rd32(sector + 16), entry_size = rd32(sector + 84), entry_count = rd32(sector + 80);
