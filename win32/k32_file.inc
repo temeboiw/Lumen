@@ -1,4 +1,4 @@
-/* win32/k32_file.inc - file, directory and path API for kernel32.dll (milestone 2b). #included at the end of kernel32.c, so it
+/* win32/k32_file.inc - file, directory and path API for kernel32.dll. #included at the end of kernel32.c, so it
  * shares that file's helpers (sc, g_last_error, WideCharToMultiByte, ...). Original code.
  *
  * Built on Lumen's RAM filesystem syscalls. What that means in practice, stated once here:
@@ -7,6 +7,7 @@
  *   - paths: "C:\a\b", "\a\b", "a\b", "\\?\C:\a" are all accepted; every drive letter means the one filesystem root;
  *     a trailing backslash is dropped by normalization; components are limited to 47 bytes of UTF-8, 16 per path
  *   - MoveFileExW copies then deletes (files only; moving a directory is refused), since the kernel has no rename */
+#include "../include/ntio.h"
 #define ERROR_PATH_NOT_FOUND 3
 #define ERROR_TOO_MANY_OPEN_FILES 4
 #define ERROR_ACCESS_DENIED 5
@@ -152,7 +153,7 @@ static int lstat_(const char*lp,dirent_t*d){HANDLE h=0;K32_NT_STANDARD z;int32_t
 static int is_dir_path(const char *lp) { dirent_t d; return lstat_(lp, &d) == 0 && d.type == 2; }
 
 /* ---- files ---- */
-EXPORT HANDLE CreateFileW(const WCHAR*name,DWORD access,DWORD share,void*sa,DWORD disp,DWORD flags,HANDLE tmpl){(void)sa;(void)tmpl;char lp[96];if(wpath_to_lumen(name,lp))return INVALID_HANDLE_VALUE_;if(disp<1||disp>5){g_last_error=ERROR_INVALID_PARAMETER;return INVALID_HANDLE_VALUE_;}uint32_t a=0;if(access&(0x80000000u|1u|0x10000000u))a|=0x80000001u;if(access&(0x40000000u|2u|4u|0x10000000u))a|=0x40000002u;if(!a)a=0x80000080u;uint32_t o=(flags&0x02000000u)?LUMEN_FILE_DIRECTORY_FILE:0;HANDLE nh=0;int32_t st=k32_nt_open(lp,a,share,disp==1?1:disp==2?2:disp==3?3:disp==4?5:4,o,&nh);if(st){g_last_error=k32_nt_error(st);return INVALID_HANDLE_VALUE_;}HANDLE h;FH*f=fh_alloc(&h);if(!f){k32_nt_close(nh);return INVALID_HANDLE_VALUE_;}f->kind=o?FK_DIR:FK_FILE;f->nt_handle=(uintptr_t)nh;memcpy(f->path,lp,k_strlen(lp)+1);return h;}
+EXPORT HANDLE CreateFileW(const WCHAR*name,DWORD access,DWORD share,void*sa,DWORD disp,DWORD flags,HANDLE tmpl){(void)sa;(void)tmpl;char lp[96];if(wpath_to_lumen(name,lp))return INVALID_HANDLE_VALUE_;if(disp<1||disp>5){g_last_error=ERROR_INVALID_PARAMETER;return INVALID_HANDLE_VALUE_;}uint32_t a=0;if(access&(0x80000000u|1u|0x10000000u))a|=0x80000001u;if(access&(0x40000000u|2u|4u|0x10000000u))a|=0x40000002u;if(!a)a=0x80000080u;uint32_t o=(flags&0x02000000u)?LUMEN_FILE_DIRECTORY_FILE:0;HANDLE nh=0;int32_t st=k32_nt_open(lp,a,share,disp==1?2:disp==2?5:disp==3?1:disp==4?3:4,o,&nh);if(st){g_last_error=k32_nt_error(st);return INVALID_HANDLE_VALUE_;}HANDLE h;FH*f=fh_alloc(&h);if(!f){k32_nt_close(nh);return INVALID_HANDLE_VALUE_;}f->kind=o?FK_DIR:FK_FILE;f->nt_handle=(uintptr_t)nh;memcpy(f->path,lp,k_strlen(lp)+1);return h;}
 
 static BOOL file_close(HANDLE h){FH*f=fh_get(h,0);if(!f||f->kind==FK_FIND){g_last_error=ERROR_INVALID_HANDLE;return 0;}int32_t st=k32_nt_close((HANDLE)f->nt_handle);if(st){g_last_error=k32_nt_error(st);return 0;}fh_release(f);return 1;}
 
