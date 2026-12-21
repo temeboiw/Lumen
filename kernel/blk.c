@@ -5,6 +5,7 @@
 typedef struct {
     IO_BLOCK_DEVICE_INFO info;
     IO_BLOCK_TRANSFER read_fn, write_fn;
+    IO_BLOCK_FLUSH flush_fn;
     void *context;
     uint32_t used, generation;
 } BLK_DEVICE;
@@ -26,7 +27,7 @@ int IoInitializeDiskClass(void) {
     return 0;
 }
 
-int IoRegisterBlockDevice(const IO_BLOCK_DEVICE_INFO *info, IO_BLOCK_TRANSFER read_fn, IO_BLOCK_TRANSFER write_fn, void *context) {
+int IoRegisterBlockDevice(const IO_BLOCK_DEVICE_INFO *info, IO_BLOCK_TRANSFER read_fn, IO_BLOCK_TRANSFER write_fn, IO_BLOCK_FLUSH flush_fn, void *context) {
     if (!info || !read_fn || !info->SectorCount) return -1;
     if (info->SectorSize != 512 && info->SectorSize != 4096) return -1;
     if (!(info->Flags & IO_BLOCK_READ_ONLY) && !write_fn) return -1;
@@ -39,6 +40,7 @@ int IoRegisterBlockDevice(const IO_BLOCK_DEVICE_INFO *info, IO_BLOCK_TRANSFER re
         g_blk[i].info.Name[sizeof(g_blk[i].info.Name)-1] = 0;
         g_blk[i].read_fn = read_fn;
         g_blk[i].write_fn = write_fn;
+        g_blk[i].flush_fn = flush_fn;
         g_blk[i].context = context;
         g_blk[i].used = 1;
         g_blk[i].generation++;
@@ -55,7 +57,7 @@ int IoUnregisterBlockDevice(int id) {
     blk_lock();
     BLK_DEVICE *d = &g_blk[id - 1];
     if (!d->used) { blk_unlock(); return -1; }
-    d->used = 0; d->read_fn = 0; d->write_fn = 0; d->context = 0;
+    d->used = 0; d->read_fn = 0; d->write_fn = 0; d->flush_fn = 0; d->context = 0;
     blk_unlock();
     return 0;
 }
@@ -92,4 +94,14 @@ int IoWriteBlocks(int id, uint64_t lba, uint32_t count, const void *buffer) {
     blk_unlock();
     if ((flags & IO_BLOCK_READ_ONLY) || !fn || lba >= sectors || (uint64_t)count > sectors - lba) return -1;
     return fn(ctx, lba, count, (void *)buffer);
+}
+
+int IoFlushBlocks(int id) {
+    if (id < 1 || id > BLK_MAX_DEVICES) return -1;
+    IO_BLOCK_FLUSH fn; void *ctx; uint32_t flags;
+    blk_lock(); BLK_DEVICE *d = &g_blk[id - 1];
+    if (!d->used) { blk_unlock(); return -1; }
+    flags = d->info.Flags; fn = d->flush_fn; ctx = d->context; blk_unlock();
+    if ((flags & IO_BLOCK_READ_ONLY) || !fn) return -1;
+    return fn(ctx);
 }

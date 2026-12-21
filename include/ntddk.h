@@ -48,6 +48,7 @@ int    strcmp(const char *a, const char *b);
 #define IO_BLOCK_READ_ONLY 0x0001u
 #define IO_BLOCK_REMOVABLE 0x0002u
 typedef int (*IO_BLOCK_TRANSFER)(void *context, uint64_t lba, uint32_t count, void *buffer);
+typedef int (*IO_BLOCK_FLUSH)(void *context);
 typedef struct {
     uint64_t SectorCount;
     uint32_t SectorSize;
@@ -55,8 +56,9 @@ typedef struct {
     char     Name[32];
 } IO_BLOCK_DEVICE_INFO;
 int IoInitializeDiskClass(void);
-int IoRegisterBlockDevice(const IO_BLOCK_DEVICE_INFO *info, IO_BLOCK_TRANSFER read_fn, IO_BLOCK_TRANSFER write_fn, void *context);
+int IoRegisterBlockDevice(const IO_BLOCK_DEVICE_INFO *info, IO_BLOCK_TRANSFER read_fn, IO_BLOCK_TRANSFER write_fn, IO_BLOCK_FLUSH flush_fn, void *context);
 int IoUnregisterBlockDevice(int device_id);
 int IoGetBlockDeviceInfo(int device_id, IO_BLOCK_DEVICE_INFO *info);
 int IoReadBlocks(int device_id, uint64_t lba, uint32_t count, void *buffer);
 int IoWriteBlocks(int device_id, uint64_t lba, uint32_t count, const void *buffer);
+int IoFlushBlocks(int device_id);

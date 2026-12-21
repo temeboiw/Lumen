@@ -10,7 +10,7 @@ DATA_MB="${LUMEN_DATA_MB:-4096}"
 . tools/env.sh
 check_disk_tools
 [ -s "$B/BOOTX64.EFI" ] || die "missing build/BOOTX64.EFI; run build.sh first"
-[ -s "$B/ntoskrnl.exe" ] || die "missing build/ntoskrnl.exe with NTFS Phase 5.2 repeat-history redo and loser-transaction undo engine; run build.sh first"
+[ -s "$B/ntoskrnl.exe" ] || die "missing build/ntoskrnl.exe with NTFS Phase 5.3 durable block flush support; run build.sh first"
 [ "$ESP_MB" -ge 128 ] || die "EFI partition must be at least 128 MiB"
 [ "$DATA_MB" -ge 256 ] || die "NTFS data partition must be at least 256 MiB"
 case "$IMG" in /*) ;; *) IMG="$(pwd)/$IMG" ;; esac

@@ -11,6 +11,7 @@
 #define VIRTIO_CAP_NOTIFY 2
 #define VIRTIO_CAP_DEVICE 4
 #define VIRTIO_F_RO       5
+#define VIRTIO_F_FLUSH    9
 #define VIRTIO_F_VERSION1 32
 #define VIRTIO_STATUS_ACK 1
 #define VIRTIO_STATUS_DRV 2
@@ -35,7 +36,7 @@ typedef struct {
     volatile uint32_t io_lock;
     void *dma;
     uint64_t dma_phys, sectors;
-    int device_id, read_only, active;
+    int device_id, read_only, flush_supported, active;
 } VIO;
 
 static VIO g_vio;
@@ -139,6 +140,20 @@ static int vio_io(VIO *v, uint64_t lba, uint32_t count, void *buffer, int write)
 
 static int vio_read(void *ctx,uint64_t lba,uint32_t count,void *buffer) { return vio_io((VIO *)ctx,lba,count,buffer,0); }
 static int vio_write(void *ctx,uint64_t lba,uint32_t count,void *buffer) { return vio_io((VIO *)ctx,lba,count,buffer,1); }
+static int vio_flush(void *ctx) {
+    VIO *v=(VIO *)ctx; if(!v||!v->active||!v->flush_supported)return -1;
+    while(__atomic_test_and_set(&v->io_lock,__ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+    VREQ *h=request(v); h->type=4u; h->reserved=0; h->sector=0;
+    uint8_t *status=(uint8_t *)v->dma+528; *status=0xFF;
+    VDESC *d=descs(v); d[0].addr=v->dma_phys+512; d[0].len=16; d[0].flags=VIRTIO_DESC_NEXT; d[0].next=1;
+    d[1].addr=v->dma_phys+528; d[1].len=1; d[1].flags=VIRTIO_DESC_WRITE; d[1].next=0;
+    VAVAIL *a=avail(v); VUSED *u=used(v); uint16_t old=v->avail_idx,slot=(uint16_t)(old%v->qsize);
+    a->ring[slot]=0; __atomic_thread_fence(__ATOMIC_RELEASE); v->avail_idx=(uint16_t)(old+1); a->idx=v->avail_idx; __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    volatile uint16_t *notify=(volatile uint16_t *)(v->notify+(uint32_t)r16(v->common,0x1E)*v->notify_off_multiplier); *notify=0; __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    uint32_t spin=100000000; while(u->idx==v->last_used&&spin--) __asm__ volatile("pause");
+    int rc=(u->idx==v->last_used||*status!=0)?-1:0; if(!rc)v->last_used++;
+    __atomic_clear(&v->io_lock,__ATOMIC_RELEASE); return rc;
+}
 
 static int vio_start(const pci_info_t *p) {
     VIO *v=&g_vio; memset(v,0,sizeof(*v)); v->pci=p;
@@ -150,7 +165,7 @@ static int vio_start(const pci_info_t *p) {
     w32(v->common,0x00,0); uint32_t f0=r32(v->common,0x04);
     w32(v->common,0x00,1); uint32_t f1=r32(v->common,0x04);
     if (!(f1 & (1u << (VIRTIO_F_VERSION1-32)))) { DbgPrint("viostor: device lacks VERSION_1\n"); return -1; }
-    w32(v->common,0x08,0); w32(v->common,0x0C,(f0 & (1u<<VIRTIO_F_RO)) ? (1u<<VIRTIO_F_RO) : 0);
+    w32(v->common,0x08,0); uint32_t accepted=(f0 & (1u<<VIRTIO_F_RO)) ? (1u<<VIRTIO_F_RO) : 0; v->flush_supported=(f0 & (1u<<VIRTIO_F_FLUSH))!=0; if(v->flush_supported)accepted|=(1u<<VIRTIO_F_FLUSH); w32(v->common,0x0C,accepted);
     w32(v->common,0x08,1); w32(v->common,0x0C,1u << (VIRTIO_F_VERSION1-32));
     w8(v->common,0x14,VIRTIO_STATUS_ACK|VIRTIO_STATUS_DRV|VIRTIO_STATUS_OK);
     if (!(r8(v->common,0x14)&VIRTIO_STATUS_OK)) return -1;
@@ -183,7 +198,7 @@ static int vio_start(const pci_info_t *p) {
     const char name[]="VirtIO Disk"; memcpy(info.Name,name,sizeof(name));
     w8(v->common,0x14,VIRTIO_STATUS_ACK|VIRTIO_STATUS_DRV|VIRTIO_STATUS_OK|4);
     if (!(r8(v->common,0x14)&4)) { v->active=0; return -1; }
-    v->device_id=IoRegisterBlockDevice(&info,vio_read,v->read_only?0:vio_write,v);
+    v->device_id=IoRegisterBlockDevice(&info,vio_read,v->read_only?0:vio_write,v->read_only?0:(v->flush_supported?vio_flush:0),v);
     if (v->device_id<0) { v->active=0; return -1; }
     uint8_t sector[512];
     if (IoReadBlocks(v->device_id,1,1,sector)) DbgPrint("viostor: sector read self-test FAILED\n");

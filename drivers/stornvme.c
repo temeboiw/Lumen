@@ -22,15 +22,16 @@ static int admin(NVME*n,NVME_CMD*c,uint64_t prp1,uint32_t*result){
  uint32_t spins=50000000;while(spins--){__atomic_thread_fence(__ATOMIC_ACQUIRE);NVME_CQE*e=&n->acq[n->ah];uint16_t st=e->status;if((st&1u)==n->aph){if(e->cid!=cid)return -1;if(result)*result=e->result;uint16_t sqh=e->sq_head;n->ah=(uint16_t)((n->ah+1)%NVME_Q);if(!n->ah)n->aph^=1;doorbell(n,0,1,n->ah);(void)sqh;return (st>>1)?-1:0;}__asm__ volatile("pause");}return -1;
 }
 static int io_cmd(NVME*n,uint8_t op,uint64_t lba,uint16_t count,int write){
- if(!n->active||!count||count>8||lba>=n->nsze||count>n->nsze-lba)return -1;
+ if(!n->active||!count||count>8||(op!=0x00&&(lba>=n->nsze||count>n->nsze-lba)))return -1;
  while(__atomic_test_and_set(&n->lock,__ATOMIC_ACQUIRE))__asm__ volatile("pause");
- NVME_CMD*c=&n->iosq[n->it];memset(c,0,sizeof(*c));uint16_t cid=++n->cid;c->cdw[0]=op|((uint32_t)cid<<16);c->cdw[1]=1;c->cdw[6]=(uint32_t)n->datap;c->cdw[7]=(uint32_t)(n->datap>>32);c->cdw[10]=(uint32_t)lba;c->cdw[11]=(uint32_t)(lba>>32);c->cdw[12]=(uint32_t)(count-1);
+ NVME_CMD*c=&n->iosq[n->it];memset(c,0,sizeof(*c));uint16_t cid=++n->cid;c->cdw[0]=op|((uint32_t)cid<<16);c->cdw[1]=1;if(op!=0x00){c->cdw[6]=(uint32_t)n->datap;c->cdw[7]=(uint32_t)(n->datap>>32);c->cdw[10]=(uint32_t)lba;c->cdw[11]=(uint32_t)(lba>>32);c->cdw[12]=(uint32_t)(count-1);}
  __atomic_thread_fence(__ATOMIC_RELEASE);n->it=(uint16_t)((n->it+1)%NVME_Q);doorbell(n,1,0,n->it);
  uint32_t spins=100000000;int rc=-1;while(spins--){__atomic_thread_fence(__ATOMIC_ACQUIRE);NVME_CQE*e=&n->iocq[n->ih];uint16_t st=e->status;if((st&1u)==n->iph){if(e->cid==cid)rc=(st>>1)?-1:0;n->ih=(uint16_t)((n->ih+1)%NVME_Q);if(!n->ih)n->iph^=1;doorbell(n,1,1,n->ih);break;}__asm__ volatile("pause");}
  __atomic_clear(&n->lock,__ATOMIC_RELEASE);return rc;
 }
 static int nvme_read(void*ctx,uint64_t lba,uint32_t count,void*buf){NVME*n=ctx;if(!buf||!count||count>8)return -1;uint32_t done=0;while(done<count){uint16_t k=(uint16_t)((count-done)>8?8:count-done);if(io_cmd(n,0x02,lba+done,k,0))return -1;memcpy((uint8_t*)buf+(uint64_t)done*n->sector_size,n->data,(uint64_t)k*n->sector_size);done+=k;}return 0;}
 static int nvme_write(void*ctx,uint64_t lba,uint32_t count,void*buf){NVME*n=ctx;if(!buf||!count||count>8)return -1;uint32_t done=0;while(done<count){uint16_t k=(uint16_t)((count-done)>8?8:count-done);memcpy(n->data,(uint8_t*)buf+(uint64_t)done*n->sector_size,(uint64_t)k*n->sector_size);if(io_cmd(n,0x01,lba+done,k,1))return -1;done+=k;}return 0;}
+static int nvme_flush(void*ctx){NVME*n=ctx;return io_cmd(n,0x00,0,1,0);}
 static int alloc_dma(void**v,uint64_t*p,uint64_t bytes){*v=MmAllocateContiguousMemory(bytes,0xFFFFFFFFULL,p);if(!*v||(*p&0xFFF))return -1;memset(*v,0,(size_t)bytes);return 0;}
 static int nvme_start(const pci_info_t*p){
  NVME*n=&g_nvme;memset(n,0,sizeof(*n));if(!(p->bar[0].flags&PCI_BAR_VALID)||(p->bar[0].flags&PCI_BAR_IO)||p->bar[0].size<0x2000)return -1;
@@ -47,7 +48,7 @@ static int nvme_start(const pci_info_t*p){
  /* Create I/O completion queue 1, then submission queue 1. */
  memset(&c,0,sizeof(c));c.cdw[0]=0x05;c.cdw[10]=((NVME_Q-1)<<16)|1u;c.cdw[11]=1u;if(admin(n,&c,n->iocqp,0))return -1;
  memset(&c,0,sizeof(c));c.cdw[0]=0x01;c.cdw[10]=((NVME_Q-1)<<16)|1u;c.cdw[11]=(1u<<16)|1u;if(admin(n,&c,n->iosqp,0))return -1;
- n->active=1;IO_BLOCK_DEVICE_INFO info;memset(&info,0,sizeof(info));info.SectorCount=n->nsze;info.SectorSize=n->sector_size;const char name[]="NVMe SSD";memcpy(info.Name,name,sizeof(name));n->id=IoRegisterBlockDevice(&info,nvme_read,nvme_write,n);if(n->id<0){n->active=0;return -1;}
+ n->active=1;IO_BLOCK_DEVICE_INFO info;memset(&info,0,sizeof(info));info.SectorCount=n->nsze;info.SectorSize=n->sector_size;const char name[]="NVMe SSD";memcpy(info.Name,name,sizeof(name));n->id=IoRegisterBlockDevice(&info,nvme_read,nvme_write,nvme_flush,n);if(n->id<0){n->active=0;return -1;}
  uint8_t s[512];if(IoReadBlocks(n->id,1,1,s))DbgPrint("stornvme: sector read self-test FAILED\n");else DbgPrint("stornvme: sector read self-test PASS\n");
  DbgPrint("stornvme: registered NVMe namespace (%llu sectors)\n",(unsigned long long)n->nsze);return 0;
 }
