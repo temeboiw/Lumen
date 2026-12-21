@@ -6,12 +6,14 @@
 #include "efi.h"
 #include "../include/bootinfo.h"
 #include "../include/pe.h"
+#include "ntfs_ro.h"
 
 #define PAGE 4096ULL
 #define MB2  (2ULL * 1024 * 1024)
 
 static EFI_SYSTEM_TABLE *ST;
 static EFI_BOOT_SERVICES *BS;
+static NTFS_RO_VOLUME ntfs_volume;
 
 void *memset(void *d, int c, size_t n) { uint8_t *p = d; while (n--) *p++ = (uint8_t)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { uint8_t *p = d; const uint8_t *q = s; while (n--) *p++ = *q++; return d; }
@@ -58,19 +60,16 @@ static int guid_eq(const EFI_GUID *a, const EFI_GUID *b) {
 static uint8_t infobuf[512];
 
 static int try_read_file(EFI_FILE_PROTOCOL *root, const char *path, uint64_t *phys, uint64_t *size, uint64_t *pages) {
-    CHAR16 wp[160]; int i = 0;
-    for (; path[i] && i < 158; i++) wp[i] = (CHAR16)(uint8_t)(path[i] == '/' ? '\\' : path[i]);
-    wp[i] = 0;
-    EFI_FILE_PROTOCOL *f;
-    if (root->Open(root, &f, wp, 1, 0)) return -1;
-    UINTN isz = sizeof infobuf;
-    if (f->GetInfo(f, &g_finfo, &isz, infobuf)) die("GetInfo failed");
-    uint64_t fsz = ((EFI_FILE_INFO *)infobuf)->FileSize;
+    (void)root;
+    uint64_t record = 0, fsz = 0;
+    if (NtfsRoLookup(&ntfs_volume, path, &record, &fsz) != EFI_SUCCESS) return -1;
+    (void)record;
     uint64_t np = (fsz + PAGE - 1) / PAGE; if (!np) np = 1;
-    uint64_t buf = alloc_pages(np);
-    UINTN rd = fsz;
-    if (f->Read(f, &rd, (void *)buf) || rd != fsz) die("read failed");
-    f->Close(f);
+    uint64_t buf = alloc_pages(np), got = 0;
+    if (NtfsRoReadFile(&ntfs_volume, path, 0, (void *)buf, fsz, &got) != EFI_SUCCESS || got != fsz) {
+        BS->FreePages(buf, np);
+        die("NTFS file read failed");
+    }
     *phys = buf; *size = fsz; *pages = np;
     return 0;
 }
@@ -219,14 +218,10 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
     say("LUMEN OS  //  Boot Manager (bootmgfw.efi)\n");
     ST->ConOut->SetAttribute(ST->ConOut, 0x07);
 
-    EFI_LOADED_IMAGE_PROTOCOL *li;
-    if (BS->HandleProtocol(image, &g_loaded, (void **)&li)) die("LoadedImage protocol missing");
-    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *sfs;
-    if (BS->HandleProtocol(li->DeviceHandle, &g_sfs, (void **)&sfs)) die("boot volume has no filesystem");
-    EFI_FILE_PROTOCOL *root;
-    if (sfs->OpenVolume(sfs, &root)) die("cannot open boot volume");
-
-    say("  boot volume mounted\n");
+    EFI_STATUS ns = NtfsRoLocate(BS, &ntfs_volume);
+    if (ns != EFI_SUCCESS) die("GPT NTFS system partition not found");
+    if (NtfsRoInitializeMft(&ntfs_volume) != EFI_SUCCESS) die("NTFS MFT initialization failed");
+    say("  NTFS system volume mounted read-only by EFI\n");
 
     /* ---- graphics: pick the largest <=1920x1080 32-bit mode ---- */
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;

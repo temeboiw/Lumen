@@ -13,7 +13,8 @@ python3 tools/gen_w32_stubs.py            # kernel32/advapi32/ole32/user32 addit
 # 1. boot manager (bootmgfw.efi / BOOTX64.EFI)
 echo "== [1/5] boot manager"
 $CLANG -target x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector -mno-stack-arg-probe -O2 -Wall -Wno-unused-function -c boot/loader.c -o $B/loader.o
-$LLD_LINK /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$B/BOOTX64.EFI $B/loader.o
+$CLANG -target x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector -mno-stack-arg-probe -O2 -Wall -Wno-unused-function -c boot/ntfs_ro.c -o $B/ntfs_ro.o
+$LLD_LINK /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$B/BOOTX64.EFI $B/loader.o $B/ntfs_ro.o
 
 # 2. kernel-mode images: ntoskrnl.exe, hal.dll, bootvid.dll, drivers\*.sys
 echo "== [2/5] kernel-mode images"
