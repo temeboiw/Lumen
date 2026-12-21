@@ -432,6 +432,14 @@ int64_t NtIoSystemService(uint64_t user_request) {
                 NT_IO_REQUEST nr;memset(&nr,0,sizeof nr);nr.object_name=r.buffer+name_off;nr.name_length=(uint16_t)name_bytes;nr.name_maximum_length=(uint16_t)name_bytes;
                 char target_name[256],target_path[96];status=(name_bytes&1u)||name_bytes>510u||name_off+name_bytes>r.length?ST_INVALID_PARAMETER:copy_name(current,&nr,target_name);
                 if(status==ST_SUCCESS)status=resolve_path(current,root,target_name,target_path);
+                if(status==ST_SUCCESS&&src[0]){
+                    dirent_t target_info;if(!vfs_stat(target_path,&target_info)){
+                        for(uint32_t pi=0;pi<MAX_PROC&&status==ST_SUCCESS;pi++)for(uint32_t hi=0;hi<MAX_NT_HANDLES;hi++){
+                            nt_file_handle_t *entry=&procs[pi].nt_handles[hi];nt_file_object_t *other=entry->used?entry->object:0;
+                            if(other&&other!=o&&other->used&&path_equal(other->path,target_path)){status=ST_SHARING_VIOLATION;break;}
+                        }
+                    }
+                }
                 if(status==ST_SUCCESS){if(vfs_rename(o->path,target_path,src[0]?1:0))status=ST_ACCESS_DENIED;else{memcpy(o->path,target_path,strlen(target_path)+1);status=ST_SUCCESS;}}
             }
         } else status=ST_NOT_SUPPORTED;
