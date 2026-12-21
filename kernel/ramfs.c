@@ -229,12 +229,12 @@ int vfs_rename(const char *old_path,const char *new_path,int replace) {
         for(uint32_t pi=0;pi<MAX_PROC;pi++)for(uint32_t fi=0;fi<MAX_FD;fi++){fd_t*f=&procs[pi].fds[fi];if(f->kind==2&&!kstricmp(f->path,oldp))memcpy(f->path,newp,strlen(newp)+1);}
         return 0;
     }
-    if(exists&&vfs_unlink(newp))return -1;
     int n=find(oldp);if(n<0)return -1;
     if(!parent_ok(newp))return -1;
     if(src.type==2&&strlen(newp)>strlen(oldp)&&!ci_ncmp(newp,oldp,strlen(oldp))&&newp[strlen(oldp)]=='/')return -1;
     size_t oldlen=strlen(oldp),newlen=strlen(newp);
     if(src.type==2){for(int i=0;i<RF_MAX;i++)if(nodes[i].type&&(!ci_ncmp(nodes[i].path,oldp,oldlen))&&(nodes[i].path[oldlen]=='/'||nodes[i].path[oldlen]==0)){size_t tail=strlen(nodes[i].path+oldlen);if(newlen+tail>=sizeof nodes[i].path)return -1;}}
+    if(exists&&vfs_unlink(newp))return -1;
     if(src.type==2){for(int i=0;i<RF_MAX;i++)if(nodes[i].type&&(!ci_ncmp(nodes[i].path,oldp,oldlen))&&(nodes[i].path[oldlen]=='/'||nodes[i].path[oldlen]==0)){char tmp[96];memcpy(tmp,newp,newlen);memcpy(tmp+newlen,nodes[i].path+oldlen,strlen(nodes[i].path+oldlen)+1);memcpy(nodes[i].path,tmp,strlen(tmp)+1);}}
     else{if(newlen>=sizeof nodes[n].path)return -1;memcpy(nodes[n].path,newp,newlen+1);}
     return 0;
