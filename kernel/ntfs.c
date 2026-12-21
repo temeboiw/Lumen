@@ -1198,7 +1198,7 @@ static int ntfs_free_file_clusters_tx(ntfs_volume_t*v,uint64_t ref){
            (t==0xA0&&ntfs_ix_childrec[p+8]&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"$I30"))){
             if(le16(ntfs_ix_childrec+p+12)&(0x0001u|0x4000u|0x8000u))return -1;
             uint16_t count=0;uint64_t clusters=0;if(ix_parse_allocation_runs(ntfs_ix_childrec+p,al,&count,&clusters))return -1;
-            for(uint16_t i=0;i<count;i++)for(uint64_t j=0;j<ntfs_ix_runs[i].len;j++)if(ntfs_bitmap_update(v,ntfs_ix_runs[i].lcn+j,0))return -1;
+            for(uint16_t i=0;i<count;i++)for(uint64_t j=0;j<ntfs_ix_runs[i].len;j++){uint64_t c=ntfs_ix_runs[i].lcn+j;if(ntfs_cluster_is_metadata(v,c)||ntfs_bitmap_update(v,c,0))return -1;}
         }p+=al;
     }return 0;
 }
@@ -1212,7 +1212,7 @@ int NtfsDeletePath(const char*path){
     int result=-1;if(!ntfs_set_volume_dirty(v,1)){v->write_transaction=1;v->write_transaction_modified=0;
         if(!ix_mutate_body(v,parent,child,1)&&!ntfs_free_file_clusters_tx(v,child)&&!ntfs_free_mft_record_tx(v,child&0x0000FFFFFFFFFFFFULL))result=0;
         int modified=v->write_transaction_modified;v->write_transaction=0;v->write_transaction_modified=0;
-        if(!result)ntfs_set_volume_dirty(v,0);else if(!modified)ntfs_set_volume_dirty(v,0);
+        if(!result){if(ntfs_set_volume_dirty(v,0))result=-1;}else if(!modified)ntfs_set_volume_dirty(v,0);
     }
     __atomic_store_n(&ntfs_ix_workspace_lock,0,__ATOMIC_RELEASE);ntfs_volume_unlock(v);if(!result)ntfs_dir_cache_valid=0;return result;
 }
