@@ -51,7 +51,7 @@ typedef struct {
     EFI_STATUS (*Stall)(UINTN);
     EFI_STATUS (*SetWatchdogTimer)(UINTN, uint64_t, UINTN, CHAR16 *);
     void *ConnectController, *DisconnectController, *OpenProtocol, *CloseProtocol, *OpenProtocolInformation;
-    void *ProtocolsPerHandle, *LocateHandleBuffer;
+    void *ProtocolsPerHandle; EFI_LOCATE_HANDLE_BUFFER LocateHandleBuffer;
     EFI_STATUS (*LocateProtocol)(EFI_GUID *, void *, void **);
     void *InstallMultipleProtocolInterfaces, *UninstallMultipleProtocolInterfaces;
     void *CalculateCrc32, *CopyMem, *SetMem, *CreateEventEx;
@@ -94,6 +94,27 @@ typedef struct EFI_SFS {
 } EFI_SIMPLE_FILE_SYSTEM_PROTOCOL;
 
 typedef struct { uint64_t Size, FileSize, PhysicalSize; uint8_t Times[48]; uint64_t Attribute; CHAR16 FileName[1]; } EFI_FILE_INFO;
+
+
+/* UEFI Block I/O and handle discovery used by the read-only NTFS boot path. */
+typedef struct EFI_BLOCK_IO_MEDIA {
+    uint32_t MediaId;
+    uint8_t RemovableMedia, MediaPresent, LogicalPartition, ReadOnly, WriteCaching;
+    uint32_t BlockSize, IoAlign;
+    uint64_t LastBlock;
+    uint64_t LowestAlignedLba, LogicalBlocksPerPhysicalBlock;
+    uint32_t OptimalTransferLengthGranularity;
+} EFI_BLOCK_IO_MEDIA;
+typedef struct EFI_BLOCK_IO {
+    uint64_t Revision;
+    EFI_STATUS (*Reset)(struct EFI_BLOCK_IO *, uint8_t);
+    EFI_STATUS (*ReadBlocks)(struct EFI_BLOCK_IO *, uint32_t, uint64_t, UINTN, void *);
+    EFI_STATUS (*WriteBlocks)(struct EFI_BLOCK_IO *, uint32_t, uint64_t, UINTN, void *);
+    EFI_STATUS (*FlushBlocks)(struct EFI_BLOCK_IO *);
+    EFI_BLOCK_IO_MEDIA *Media;
+} EFI_BLOCK_IO;
+typedef EFI_STATUS (*EFI_LOCATE_HANDLE_BUFFER)(uint32_t, EFI_GUID *, void *, UINTN *, EFI_HANDLE **);
+#define EFI_LOCATE_BY_PROTOCOL 2u
 
 typedef struct { uint32_t Version, HorizontalResolution, VerticalResolution, PixelFormat; uint32_t PixelInfo[4]; uint32_t PixelsPerScanLine; } EFI_GOP_MODE_INFO;
 typedef struct { uint32_t MaxMode, Mode; EFI_GOP_MODE_INFO *Info; UINTN SizeOfInfo; uint64_t FrameBufferBase; UINTN FrameBufferSize; } EFI_GOP_MODE;
