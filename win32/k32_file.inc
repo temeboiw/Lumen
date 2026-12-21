@@ -247,6 +247,7 @@ EXPORT BOOL AreFileApisANSI(void) { return 1; }
 
 /* ---- attributes, directories, deletion ---- */
 typedef struct { DWORD attrs; FILETIME create,access,write; DWORD size_hi,size_lo; } K32_FILE_ATTRIBUTE_DATA;
+EXPORT DWORD GetFileAttributesW(const WCHAR *name);
 EXPORT BOOL GetFileAttributesExW(const WCHAR*name,DWORD level,void*out){if(level!=0||!out){g_last_error=ERROR_INVALID_PARAMETER;return 0;}char lp[96];dirent_t d;if(wpath_to_lumen(name,lp)||lstat_(lp,&d)){g_last_error=ERROR_FILE_NOT_FOUND;return 0;}K32_FILE_ATTRIBUTE_DATA*z=out;memset(z,0,sizeof *z);z->attrs=d.type==2?0x10u:0x80u;z->size_hi=(DWORD)(d.size>>32);z->size_lo=(DWORD)d.size;return 1;}
 EXPORT BOOL SetFileAttributesW(const WCHAR*name,DWORD attrs){DWORD old=GetFileAttributesW(name);if(old==INVALID_FILE_ATTRIBUTES_)return 0;if(attrs==old)return 1;g_last_error=ERROR_NOT_SUPPORTED;return 0;}
 EXPORT DWORD GetFileAttributesW(const WCHAR *name) {
@@ -352,4 +353,3 @@ EXPORT BOOL FindNextFileW(HANDLE h, FINDDATAW *out) {
 }
 EXPORT BOOL FindClose(HANDLE h){FH*f=fh_get(h,FK_FIND);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}int32_t st=k32_nt_close((HANDLE)f->nt_handle);if(st){g_last_error=k32_nt_error(st);return 0;}fh_release(f);return 1;}
 
-}
