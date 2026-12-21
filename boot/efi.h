@@ -44,7 +44,9 @@ typedef struct {
     void *CreateEvent, *SetTimer, *WaitForEvent, *SignalEvent, *CloseEvent, *CheckEvent;
     void *InstallProtocolInterface, *ReinstallProtocolInterface, *UninstallProtocolInterface;
     EFI_STATUS (*HandleProtocol)(EFI_HANDLE, EFI_GUID *, void **);
-    void *Reserved, *RegisterProtocolNotify, *LocateHandle, *LocateDevicePath, *InstallConfigurationTable;
+    void *Reserved, *RegisterProtocolNotify, *LocateHandle;
+    EFI_STATUS (*LocateDevicePath)(EFI_GUID *, void **, EFI_HANDLE *);
+    void *InstallConfigurationTable;
     void *LoadImage, *StartImage, *Exit, *UnloadImage;
     EFI_STATUS (*ExitBootServices)(EFI_HANDLE, UINTN);
     void *GetNextMonotonicCount;
@@ -124,3 +126,5 @@ typedef struct EFI_GOP {
     void *Blt;
     EFI_GOP_MODE *Mode;
 } EFI_GRAPHICS_OUTPUT_PROTOCOL;
+
+typedef struct { uint8_t Type, SubType, Length[2]; } EFI_DEVICE_PATH_NODE;
