@@ -373,24 +373,23 @@ EXPORT int StringFromGUID2(const uint8_t *g, WCHAR *out, int cch) {
 '''
 OLE_RAW_NAMES = ['StringFromGUID2', 'CoRegisterClassObject', 'CoRevokeClassObject']
 USR_STUBS = [
-    ('AllowSetForegroundWindow',1,'one'),('GetDlgItemTextW',4,'ns'),('LoadStringW',4,'zero'),('SendMessageTimeoutW',7,'zero'),
-    # notepadsetup.exe imports: no window manager/clipboard/GDI backend exists yet.
-    # These exports fail explicitly instead of returning fabricated handles or success.
-    ('SetDlgItemTextW',3,'ns'),('CreatePopupMenu',0,'ns'),('AppendMenuW',4,'ns'),('TrackPopupMenu',7,'ns'),
-    ('OpenClipboard',1,'ns'),('EmptyClipboard',0,'ns'),('SetClipboardData',2,'ns'),('CloseClipboard',0,'ns'),
-    ('IsWindowVisible',1,'zero'),('CallWindowProcW',5,'zero'),('GetMessagePos',0,'zero'),('CheckDlgButton',3,'ns'),
-    ('LoadCursorW',2,'ns'),('SetCursor',1,'zero'),('GetSysColor',1,'zero'),('SetWindowPos',7,'ns'),
-    ('GetWindowLongW',2,'zero'),('IsWindowEnabled',1,'zero'),('SetClassLongW',3,'zero'),('GetSystemMenu',2,'zero'),
-    ('EnableMenuItem',3,'zero'),('GetWindowRect',2,'ns'),('ScreenToClient',2,'ns'),('EndDialog',2,'ns'),
-    ('RegisterClassW',1,'zero'),('SystemParametersInfoW',4,'ns'),('GetClassInfoW',3,'ns'),
-    ('DialogBoxParamW',5,'zero'),('CharNextA',1,'zero'),('ExitWindowsEx',2,'ns'),('DestroyWindow',1,'ns'),
-    ('CreateDialogParamW',5,'zero'),('SetTimer',4,'zero'),('SetWindowTextW',2,'ns'),('PostQuitMessage',1,'void'),
-    ('SetForegroundWindow',1,'ns'),('ShowWindow',2,'zero'),('FindWindowExW',5,'zero'),('IsWindow',1,'zero'),
-    ('GetDlgItem',2,'zero'),('SetWindowLongW',3,'zero'),('LoadImageW',6,'zero'),('GetDC',1,'zero'),
-    ('ReleaseDC',2,'zero'),('EnableWindow',2,'ns'),('InvalidateRect',3,'ns'),('SendMessageW',4,'zero'),
-    ('DefWindowProcW',4,'zero'),('BeginPaint',2,'zero'),('GetClientRect',2,'ns'),('FillRect',3,'zero'),
-    ('DrawTextW',5,'zero'),('EndPaint',2,'void'),('DispatchMessageW',1,'zero'),('CreateWindowExW',12,'zero'),
-    ('PeekMessageW',5,'zero'),('GetMessageW',4,'zero')
+    
+    # APIs outside the implemented window/message core remain explicit failures.
+    ('CreatePopupMenu',0,'ns'),
+    
+    
+    
+    ('SetClassLongW',3,'zero'),('GetSystemMenu',2,'zero'),
+    
+    
+    ('DialogBoxParamW',5,'zero'),('CharNextA',1,'zero'),
+    ('CreateDialogParamW',5,'zero'),
+    
+    ('LoadImageW',6,'zero'),
+    
+    
+    
+    
 ]
 USR_RAW = r'''
 EXPORT WCHAR *CharNextW(WCHAR *p) { return (p && *p) ? p + 1 : p; }
@@ -440,7 +439,7 @@ EXPORT int wsprintfW(WCHAR *out, const WCHAR *fmt, ...) { (void)out; (void)fmt; 
 EXPORT int wsprintfA(char *out, const char *fmt, ...) { (void)out; (void)fmt; STUB_SETERR(120); return 0; }
 """
 USR_RAW_NAMES += ['wsprintfW', 'wsprintfA']
-USR_RAW_NAMES += ['SetWindowLongW','GetWindowLongW','IsWindowEnabled','SetWindowPos','SetDlgItemTextW','GetDlgItemTextW','CheckDlgButton','EndDialog','FindWindowExW','DialogBoxParamW','CreateDialogParamW']
+USR_RAW_NAMES += ["DestroyWindow","InvalidateRect","SendMessageW","RegisterClassW","RegisterClassExW","UnregisterClassW","GetClassInfoW","GetClassInfoExW","CreateWindowExW","ShowWindow","IsWindow","IsWindowVisible","IsWindowEnabled","EnableWindow","SetWindowTextW","GetWindowTextW","GetWindowTextLengthW","GetWindowRect","GetClientRect","ClientToScreen","ScreenToClient","SetFocus","GetFocus","SetCapture","ReleaseCapture","GetCapture","SetActiveWindow","GetActiveWindow","SetForegroundWindow","GetForegroundWindow","UpdateWindow","SetWindowPos","SetWindowLongW","GetWindowLongW","GetWindow","GetParent","GetDlgItem","FindWindowExW","IsChild","SetDlgItemTextW","GetDlgItemTextW","CheckDlgButton","EndDialog","DefWindowProcW","PostMessageW","PostQuitMessage","PeekMessageW","GetMessageW","DispatchMessageW","BeginPaint","EndPaint","GetDC","ReleaseDC","FillRect","DrawTextW","LoadCursorW","SetCursor","GetSystemMetrics","GetSysColor","GetMessagePos","CallWindowProcW","SetTimer","KillTimer","SystemParametersInfoW","ExitWindowsEx","AllowSetForegroundWindow","LoadStringW","SendMessageTimeoutW","IsDialogMessageW","GetCursorPos","SetCursorPos","IsWindowUnicode","GetWindowThreadProcessId","GetWindowLongPtrW","SetWindowLongPtrW","GetWindowTextLengthA","IsIconic","IsZoomed","BringWindowToTop","GetDesktopWindow","GetTopWindow","RedrawWindow","ValidateRect","GetUpdateRect","AdjustWindowRect","AdjustWindowRectEx","CheckRadioButton","EnableMenuItem","AppendMenuW","TrackPopupMenu","OpenClipboard","EmptyClipboard","SetClipboardData","CloseClipboard","GetWindowTextA","SetWindowTextA","TranslateMessage","MessageBoxW"]
 
 
 # ------------------------------------------------------------------ oleaut32 (ordinal exports) ------------------------------------------------------------------

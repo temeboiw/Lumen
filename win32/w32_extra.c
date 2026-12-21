@@ -6,7 +6,7 @@
  *   advapi32: the registry (in memory), OpenProcessToken/GetTokenInformation (a fixed administrator token), LsaNtStatusToWinError
  *   ole32:    CoInitializeEx / CoUninitialize / CoInitializeSecurity as counters (there is no COM)
  *   oleaut32: BSTR and VARIANT basics, exported by the ordinals the installer uses (2 4 6 7 8 9 12 15 16 19 20 21 22 27 77)
- *   user32:   MessageBoxW as console text (there is no window system)
+ *   user32:   generated compatibility exports; the real window manager is in win32/user32.c
  *
  * Honest limits:
  *   - the registry lives in this process only: nothing is shared with other programs and nothing survives the process;
@@ -14,7 +14,7 @@
  *     key enumeration is sorted case-insensitively, value enumeration is in creation order
  *   - the token is always "elevated administrator, session 0"; only a handful of information classes are answered
  *   - BSTRs are never freed individually; VariantClear does not destroy SAFEARRAYs; VariantChangeType covers scalar/BSTR conversions only (no dates, currency, decimals, arrays; floats via integer bit maths)
- *   - MessageBoxW cannot ask anything: it prints and returns the id of the default (first) button */
+ *   - user32's unsupported compatibility exports remain explicit failures; the window manager is implemented separately */
 #include <stdint.h>
 #include <stddef.h>
 #include "../include/abi.h"
@@ -1052,6 +1052,5 @@ static int to_utf8(const WCHAR *s, char *out, int cap) {
 }
 static void out_str(const char *s) { int n = 0; while (s[n]) n++; if (n) sc(SYS_WRITE, (long long)s, n, 0); }
 int LumenMessageBoxW(void *,const WCHAR *,const WCHAR *,uint32_t);
-EXPORT int MessageBoxW(HANDLE owner,const WCHAR *text,const WCHAR *caption,unsigned type) { return LumenMessageBoxW(owner,text,caption,type); }
 #include "usr_stubs.inc"
 #endif /* BUILD_USER32 */

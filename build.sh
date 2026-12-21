@@ -58,9 +58,9 @@ $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fi
 $CLANG $UF -c user/k32filetest.c -o $B/win32/k32filetest.o
 $LLD_LINK /subsystem:console /entry:w32start /nodefaultlib /base:0x140000000 /fixed /out:$B/user/k32filetest.exe $B/win32/k32filetest.o $B/win32/kernel32.lib
 
-# 3c. advapi32 / ole32 / oleaut32 / user32 (one source, four DLLs, each at its own fixed base) + the milestone-3 self-test
-echo "== [3c] win32: advapi32 ole32 oleaut32 user32"
-for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x180400000; do
+# 3c. Registry, COM and automation compatibility DLLs.
+echo "== [3c] win32: advapi32 ole32 oleaut32"
+for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000; do
 (
   n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $UF -DBUILD_$up -c win32/w32_extra.c -o $B/win32/$n.o
@@ -68,6 +68,10 @@ for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x18
 ) & pjob $!
 done
 pwait
+# The USER32 window manager is a separate implementation; retain only the remaining compatibility exports.
+$CLANG $UF -DBUILD_USER32 -c win32/w32_extra.c -o $B/win32/user32_compat.o
+$CLANG $UF -c win32/user32.c -o $B/win32/user32.o
+$LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180400000 /fixed /dynamicbase:no /def:win32/user32.def /out:$B/win32/user32.dll /implib:$B/win32/user32.lib $B/win32/user32.o $B/win32/user32_compat.o
 # Native x64 GDI32 software rasterizer.
 $CLANG $UF -c win32/gdi32.c -o $B/win32/gdi32.o
 $LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180700000 /fixed /dynamicbase:no /def:win32/gdi32.def /out:$B/win32/gdi32.dll /implib:$B/win32/gdi32.lib $B/win32/gdi32.o
@@ -80,7 +84,7 @@ $CLANG $WF -c win32/ntdll_x86.c -o $B/syswow/ntdll.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x50000000 /fixed /dynamicbase:no /kill-at /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.dll $B/syswow/ntdll.o
 $CLANG $WF -c win32/kernel32.c -o $B/syswow/kernel32.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x60000000 /fixed /dynamicbase:no /kill-at /def:win32/kernel32.def /out:$B/syswow/kernel32.dll $B/syswow/kernel32.o $B/syswow/compiler_rt.o
-for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000 user32:0x62000000; do
+for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000; do
 (
   n=${d%%:*}; base=${d##*:}; up=$(echo $n | tr a-z A-Z)
   $CLANG $WF -DBUILD_$up -c win32/w32_extra.c -o $B/syswow/$n.o
@@ -90,6 +94,9 @@ for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000 user32:0x62000
 ) & pjob $!
 done
 pwait
+$CLANG $WF -DBUILD_USER32 -c win32/w32_extra.c -o $B/syswow/user32_compat.o
+$CLANG $WF -c win32/user32.c -o $B/syswow/user32.o
+$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x62000000 /fixed /dynamicbase:no /kill-at /def:win32/user32.def /out:$B/syswow/user32.dll $B/syswow/user32.o $B/syswow/user32_compat.o $B/syswow/compiler_rt.o
 $CLANG $WF -c win32/gdi32.c -o $B/syswow/gdi32.o
 $LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x65000000 /fixed /dynamicbase:no /kill-at /def:win32/gdi32.def /out:$B/syswow/gdi32.dll $B/syswow/gdi32.o $B/syswow/compiler_rt.o
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
