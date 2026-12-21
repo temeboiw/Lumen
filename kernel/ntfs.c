@@ -1132,7 +1132,11 @@ static int ntfs_build_new_record(ntfs_volume_t*v,uint64_t recno,uint64_t parent,
     memset(r+p,0,24);ix_put32(r+p,0x80);ix_put32(r+p+4,24);r[p+8]=0;ix_put32(r+p+16,0);ix_put16(r+p+20,24);p+=24;
     if(directory){
         memset(r+p,0,80);ix_put32(r+p,0x90);ix_put32(r+p+4,80);r[p+8]=0;r[p+9]=4;ix_put16(r+p+10,24);ix_put32(r+p+16,48);ix_put16(r+p+20,32);
-        ix_put16(r+p+24,'
+        ix_put16(r+p+24,0x0024u);ix_put16(r+p+26,0x0049u);ix_put16(r+p+28,0x0033u);ix_put16(r+p+30,0x0030u);
+        uint8_t*x=r+p+32;ix_put32(x,0x30);ix_put32(x+4,1);ix_put32(x+8,v->cluster_size);x[12]=1;
+        ix_put32(x+16,16);ix_put32(x+20,32);ix_put32(x+24,32);
+        ix_put16(x+40,16);ix_put16(x+44,2);p+=80;
+    }
     ix_put32(r+p,0xFFFFFFFFu);ix_put32(r+24,p+4);
     if(ntfs_write_mft_record(v,recno,r))return -1;
     *outref=((uint64_t)le16(r+16)<<48)|recno;return 0;
