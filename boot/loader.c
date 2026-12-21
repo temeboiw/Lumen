@@ -59,14 +59,35 @@ static int guid_eq(const EFI_GUID *a, const EFI_GUID *b) {
 
 static uint8_t infobuf[512];
 
+static char ntfs_map_data[65536];
+static int ntfs_map_ready;
+static int ntfs_path_equal(const char *a,const char *b) {
+    for (;;) { char x=*a++,y=*b++; if(x=='/')x='\\\\'; if(y=='/')y='\\\\'; if(x>='A'&&x<='Z')x+=32; if(y>='A'&&y<='Z')y+=32; if(x!=y)return 0; if(!x)return 1; }
+}
+static void ntfs_load_map(void) {
+    uint64_t rec=0,sz=0,got=0;
+    if(NtfsRoLookup(&ntfs_volume,"LUMEN.MAP",&rec,&sz)!=EFI_SUCCESS||sz>=sizeof ntfs_map_data)die("NTFS LUMEN.MAP missing or too large");
+    if(NtfsRoReadFile(&ntfs_volume,"LUMEN.MAP",0,ntfs_map_data,sz,&got)!=EFI_SUCCESS||got!=sz)die("cannot read NTFS LUMEN.MAP");
+    ntfs_map_data[sz]=0;ntfs_map_ready=1;
+}
+static int ntfs_map_resolve(const char *path,char *flat,int cap) {
+    if(ntfs_path_equal(path,"\\\\LUMEN.MAP")) { const char*n="LUMEN.MAP";int i=0;while(n[i]&&i<cap-1){flat[i]=n[i];i++;}flat[i]=0;return 0; }
+    if(!ntfs_map_ready)return -1;
+    const char*p=ntfs_map_data;
+    while(*p){char id[64],dest[160];int ni=0,nd=0;while(*p&&*p!='|'&&*p!='\\n'&&*p!='\\r'){if(ni<63)id[ni++]=*p;p++;}if(*p!='|'){while(*p&&*p!='\\n')p++;if(*p)p++;continue;}p++;while(*p&&*p!='\\n'&&*p!='\\r'){if(nd<159)dest[nd++]=*p;p++;}while(*p=='\\r'||*p=='\\n')p++;id[ni]=0;dest[nd]=0;if(ntfs_path_equal(path,dest)){if(ni>=cap)return -1;for(int i=0;i<=ni;i++)flat[i]=id[i];return 0;}}
+    return -1;
+}
+
 static int try_read_file(EFI_FILE_PROTOCOL *root, const char *path, uint64_t *phys, uint64_t *size, uint64_t *pages) {
     (void)root;
+    char flat[64];
+    if (ntfs_map_resolve(path, flat, sizeof flat)) return -1;
     uint64_t record = 0, fsz = 0;
-    if (NtfsRoLookup(&ntfs_volume, path, &record, &fsz) != EFI_SUCCESS) return -1;
+    if (NtfsRoLookup(&ntfs_volume, flat, &record, &fsz) != EFI_SUCCESS) return -1;
     (void)record;
     uint64_t np = (fsz + PAGE - 1) / PAGE; if (!np) np = 1;
     uint64_t buf = alloc_pages(np), got = 0;
-    if (NtfsRoReadFile(&ntfs_volume, path, 0, (void *)buf, fsz, &got) != EFI_SUCCESS || got != fsz) {
+    if (NtfsRoReadFile(&ntfs_volume, flat, 0, (void *)buf, fsz, &got) != EFI_SUCCESS || got != fsz) {
         BS->FreePages(buf, np);
         die("NTFS file read failed");
     }
@@ -222,6 +243,8 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
     if (ns != EFI_SUCCESS) die("GPT NTFS system partition not found");
     if (NtfsRoInitializeMft(&ntfs_volume) != EFI_SUCCESS) die("NTFS MFT initialization failed");
     say("  NTFS system volume mounted read-only by EFI\n");
+    ntfs_load_map();
+    say("  NTFS system file map loaded\n");
 
     /* ---- graphics: pick the largest <=1920x1080 32-bit mode ---- */
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
