@@ -28,6 +28,13 @@ typedef LRESULT (CALLBACK *WNDPROC)(void*,UINT,WPARAM,LPARAM);
 #define WM_ENABLE 10
 #define WM_PAINT 15
 #define WM_COMMAND 0x0111
+#define WM_NCHITTEST 0x0084
+#define WM_TIMER 0x0113
+#define BM_GETCHECK 0x00F0
+#define BM_SETCHECK 0x00F1
+#define BM_CLICK 0x00F5
+#define VK_UP 38
+#define VK_DOWN 40
 #define WS_TABSTOP 0x00010000u
 #define MB_OK 0
 #define MB_OKCANCEL 1
@@ -97,16 +104,16 @@ typedef struct { LONG x,y; } POINT;
 typedef struct { void *hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; } MSG;
 typedef struct { void *hwnd; void *hdc; RECT rcPaint; BOOL erase; } PAINTSTRUCT;
 typedef struct { UINT style; WNDPROC lpfnWndProc; int cbClsExtra,cbWndExtra; void *hInstance,*hIcon,*hCursor,*hbrBackground; const WCHAR *lpszMenuName,*lpszClassName; } WNDCLASSW;
-typedef struct { DWORD style; LRESULT (*lpfnWndProc)(void*,UINT,WPARAM,LPARAM); int cbClsExtra,cbWndExtra; void *hInstance,*hIcon,*hCursor,*hbrBackground; const WCHAR *lpszMenuName,*lpszClassName; } WNDCLASSEXW;
+typedef struct { UINT cbSize,style; WNDPROC lpfnWndProc; int cbClsExtra,cbWndExtra; void *hInstance,*hIcon,*hCursor,*hbrBackground; const WCHAR *lpszMenuName,*lpszClassName; } WNDCLASSEXW;
 typedef struct { uint64_t addr; uint32_t width,height,pitch,format; } FBINFO;
 typedef struct { int32_t x,y,buttons; } MOUSEINFO;
 typedef struct { uint32_t cbSize; void *hwndOwner,*hInstance; const WCHAR *lpszText,*lpszCaption; DWORD dwStyle; const WCHAR *lpszIcon; uintptr_t dwContextHelpId,dwCallback,dwLanguageId; } MSGBOXPARAMSW;
 typedef struct { void *lpCreateParams,*hInstance,*hMenu,*hwndParent; int cy,cx,y,x; LONG style; const WCHAR *lpszName,*lpszClass; DWORD dwExStyle; } CREATESTRUCTW;
-static long sc(long n,long a,long b,long c){
+static intptr_t sc(intptr_t n,intptr_t a,intptr_t b,intptr_t c){
 #if defined(__i386__)
 uint32_t r;__asm__ volatile("int $0x80":"=a"(r):"a"((uint32_t)n),"b"((uint32_t)a),"c"((uint32_t)b),"d"((uint32_t)c):"memory","cc");return (int32_t)r;
 #else
-long r;__asm__ volatile("syscall":"=a"(r):"a"(n),"D"(a),"S"(b),"d"(c):"rcx","r11","memory");return r;
+intptr_t r;__asm__ volatile("syscall":"=a"(r):"a"(n),"D"(a),"S"(b),"d"(c):"rcx","r11","memory");return r;
 #endif
 }
 static void *mset(void*d,int v,size_t n){uint8_t*p=d;while(n--)*p++=(uint8_t)v;return d;}
@@ -114,7 +121,7 @@ static void *mcpy(void*d,const void*s,size_t n){uint8_t*a=d;const uint8_t*b=s;wh
 static int wcmp(const WCHAR*a,const WCHAR*b){if(!a||!b)return a?1:b?-1:0;while(*a&&*a==*b){a++;b++;}return (int)*a-(int)*b;}
 static size_t wlen(const WCHAR*s){size_t n=0;if(s)while(s[n])n++;return n;}
 static uint32_t *fb;static uint32_t fw,fh,fp,ff;
-static int fb_init(void){if(fb)return 1;FBINFO f;mset(&f,0,sizeof f);if(sc(SYS_MAPFB,(long)&f,0,0))return 0;fb=(uint32_t*)(uintptr_t)f.addr;fw=f.width;fh=f.height;fp=f.pitch;ff=f.format;return fb&&fw&&fh&&fp>=fw*4;}
+static int fb_init(void){if(fb)return 1;FBINFO f;mset(&f,0,sizeof f);if(sc(SYS_MAPFB,(intptr_t)&f,0,0))return 0;fb=(uint32_t*)(uintptr_t)f.addr;fw=f.width;fh=f.height;fp=f.pitch;ff=f.format;return fb&&fw&&fh&&fp>=fw*4;}
 static uint32_t color(uint32_t c){uint32_t r=c&255,g=(c>>8)&255,b=(c>>16)&255;return ff==1?(r<<16)|(g<<8)|b:(b<<16)|(g<<8)|r;}
 static void px(int x,int y,uint32_t c){if(fb&&x>=0&&y>=0&&x<(int)fw&&y<(int)fh)*(uint32_t*)((uint8_t*)fb+(size_t)y*fp+x*4)=color(c);}
 static void rectfill(int l,int t,int r,int b,uint32_t c){if(!fb_init())return;if(l<0)l=0;if(t<0)t=0;if(r>(int)fw)r=fw;if(b>(int)fh)b=fh;for(int y=t;y<b;y++){uint32_t*p=(uint32_t*)((uint8_t*)fb+(size_t)y*fp);for(int x=l;x<r;x++)p[x]=color(c);}}
@@ -137,7 +144,11 @@ static void zfront(int i){for(int k=0;k<zcount;k++)if(zorder[k]==i){for(;k<zcoun
 static void abspos(int i,int*x,int*y){if(i==-2){*x=*y=0;return;}*x=wins[i].x;*y=wins[i].y;if(wins[i].style&WS_CHILD){int p=wi(wins[i].parent);if(p>=0){*x+=wins[p].x;*y+=wins[p].y+28;}}}
 static void draw_window(int i){WINDOW*w=&wins[i];if(!w->used||!w->visible||!fb_init())return;int x,y;abspos(i,&x,&y);int ww=w->w,hh=w->h;if(w->style&WS_CHILD){rectfill(x,y,x+ww,y+hh,0x00f0f0f0);return;}rectfill(x,y,x+ww,y+hh,0);rectfill(x+1,y+1,x+ww-1,y+hh-1,0x00f0f0f0);rectfill(x+1,y+1,x+ww-1,y+28, i==active?0x003a78d4:0x00606060);textdraw(x+9,y+9,w->title,0xffffff,0);rectfill(x+ww-25,y+4,x+ww-5,y+23,0x00c05050);textdraw(x+ww-20,y+9,(const WCHAR[]){'X',0},0xffffff,0);}
 static void paint_all(void){if(!fb_init())return;for(int k=0;k<zcount;k++){int i=zorder[k];draw_window(i);if(wins[i].used&&wins[i].visible)wins[i].proc(wh(i),WM_PAINT,0,0);}}
-static void timer_poll(void);\nstatic void poll_input(void){int changed=0;for(int n=0;n<32;n++){long k=sc(SYS_POLLKEY,0,0,0);if(k<0)break;if(focus>=0&&wins[focus].used){post(wh(focus),WM_KEYDOWN,(WPARAM)k,0);if(k>=32&&k<127)post(wh(focus),WM_CHAR,(WPARAM)k,0);if((k==13||k==32)&&wins[focus].cls==&builtin[1])post(wh(focus),WM_LBUTTONUP,1,0);changed=1;}}MOUSEINFO m={0};sc(SYS_MOUSE,(long)&m,0,0);if(m.x!=lastmx||m.y!=lastmy){int target=capture>=0&&wins[capture].used?capture:focus;if(target>=0&&wins[target].used){int cx,cy;abspos(target,&cx,&cy);post(wh(target),WM_MOUSEMOVE,0,(LPARAM)(((uint16_t)(m.y-cy)<<16)|(uint16_t)(m.x-cx)));}lastmx=m.x;lastmy=m.y;changed=1;}if(m.buttons!=lastmb){changed=1;int down=(m.buttons&1)&&!(lastmb&1),up=!(m.buttons&1)&&(lastmb&1),target=-1;for(int k=zcount-1;k>=0;k--){int j=zorder[k],x,y;WINDOW*w=&wins[j];abspos(j,&x,&y);if(w->visible&&m.x>=x&&m.y>=y&&m.x<x+w->w&&m.y<y+w->h){target=j;break;}}if(up&&capture>=0&&wins[capture].used)target=capture;if(target>=0){int j=target;zfront(j);if(focus!=j){if(focus>=0)post(wh(focus),WM_KILLFOCUS,0,0);focus=active=j;post(wh(j),WM_SETFOCUS,0,0);}WINDOW*w=&wins[j];int ax,ay;abspos(j,&ax,&ay);if(down){capture=j;if(!(w->style&WS_CHILD)&&m.y<ay+28){if(m.x>ax+w->w-30)post(wh(j),WM_CLOSE,0,0);else{drag=j;drag_dx=m.x-ax;drag_dy=m.y-ay;}}else post(wh(j),WM_LBUTTONDOWN,1,(LPARAM)(((uint16_t)(m.y-ay)<<16)|(uint16_t)(m.x-ax)));}if(up)post(wh(j),WM_LBUTTONUP,0,(LPARAM)(((uint16_t)(m.y-ay)<<16)|(uint16_t)(m.x-ax)));}if(up){drag=-1;capture=-1;}lastmb=m.buttons;}timer_poll();if(changed){paint_all();draw_cursor_now();}}
+static void timer_poll(void);
+static int icon_index(void *h);
+API void *GetDC(void *h);
+API int ReleaseDC(void *h,void *dc);
+static void poll_input(void){int changed=0;for(int n=0;n<32;n++){intptr_t k=sc(SYS_POLLKEY,0,0,0);if(k<0)break;if(focus>=0&&wins[focus].used){post(wh(focus),WM_KEYDOWN,(WPARAM)k,0);if(k>=32&&k<127)post(wh(focus),WM_CHAR,(WPARAM)k,0);if((k==13||k==32)&&wins[focus].cls==&builtin[1])post(wh(focus),WM_LBUTTONUP,1,0);changed=1;}}MOUSEINFO m={0};sc(SYS_MOUSE,(intptr_t)&m,0,0);if(m.x!=lastmx||m.y!=lastmy){int target=capture>=0&&wins[capture].used?capture:focus;if(target>=0&&wins[target].used){int cx,cy;abspos(target,&cx,&cy);post(wh(target),WM_MOUSEMOVE,0,(LPARAM)(((uint16_t)(m.y-cy)<<16)|(uint16_t)(m.x-cx)));}lastmx=m.x;lastmy=m.y;changed=1;}if(m.buttons!=lastmb){changed=1;int down=(m.buttons&1)&&!(lastmb&1),up=!(m.buttons&1)&&(lastmb&1),target=-1;for(int k=zcount-1;k>=0;k--){int j=zorder[k],x,y;WINDOW*w=&wins[j];abspos(j,&x,&y);if(w->visible&&m.x>=x&&m.y>=y&&m.x<x+w->w&&m.y<y+w->h){target=j;break;}}if(up&&capture>=0&&wins[capture].used)target=capture;if(target>=0){int j=target;zfront(j);if(focus!=j){if(focus>=0)post(wh(focus),WM_KILLFOCUS,0,0);focus=active=j;post(wh(j),WM_SETFOCUS,0,0);}WINDOW*w=&wins[j];int ax,ay;abspos(j,&ax,&ay);if(down){capture=j;if(!(w->style&WS_CHILD)&&m.y<ay+28){if(m.x>ax+w->w-30)post(wh(j),WM_CLOSE,0,0);else{drag=j;drag_dx=m.x-ax;drag_dy=m.y-ay;}}else post(wh(j),WM_LBUTTONDOWN,1,(LPARAM)(((uint16_t)(m.y-ay)<<16)|(uint16_t)(m.x-ax)));}if(up)post(wh(j),WM_LBUTTONUP,0,(LPARAM)(((uint16_t)(m.y-ay)<<16)|(uint16_t)(m.x-ax)));}if(up){drag=-1;capture=-1;}lastmb=m.buttons;}timer_poll();if(changed){paint_all();draw_cursor_now();}}
 API BOOL DestroyWindow(void*);
 API BOOL InvalidateRect(void*,const RECT*,BOOL);
 API BOOL IsDialogMessageW(void*,MSG*);
@@ -349,7 +360,7 @@ API int DrawTextW(void*hdc,const WCHAR*text,int count,RECT*r,UINT flags){int i=d
 API char *CharNextA(const char*p){return p&&*p?(char*)p+1:(char*)p;}
 API int GetSystemMetrics(int n){if(!fb_init())return 0;if(n==SM_CXSCREEN)return fw;if(n==SM_CYSCREEN)return fh;if(n==SM_CYCAPTION)return 27;if(n==SM_CXFRAME||n==SM_CYFRAME)return 4;return 0;}
 API uint32_t GetSysColor(int n){switch(n){case COLOR_WINDOW:return 0x00f0f0f0;case COLOR_WINDOWTEXT:return 0;case COLOR_BTNFACE:return 0x00f0f0f0;case COLOR_BTNTEXT:return 0;case COLOR_HIGHLIGHT:return 0x00d77800;default:return 0x00f0f0f0;}}
-API DWORD GetMessagePos(void){MOUSEINFO m={0};sc(SYS_MOUSE,(long)&m,0,0);return ((DWORD)(uint16_t)m.y<<16)|(uint16_t)m.x;}
+API DWORD GetMessagePos(void){MOUSEINFO m={0};sc(SYS_MOUSE,(intptr_t)&m,0,0);return ((DWORD)(uint16_t)m.y<<16)|(uint16_t)m.x;}
 API LRESULT CallWindowProcW(WNDPROC p,void*h,UINT m,WPARAM w,LPARAM l){return p?p(h,m,w,l):0;}
 
 API BOOL SystemParametersInfoW(UINT a,UINT b,void*c,UINT d){(void)a;(void)b;(void)c;(void)d;return 0;}
@@ -358,7 +369,7 @@ API BOOL AllowSetForegroundWindow(DWORD p){(void)p;return 1;}
 
 API BOOL SendMessageTimeoutW(void*h,UINT m,WPARAM w,LPARAM l,UINT f,UINT t,uintptr_t*r){(void)f;(void)t;if(!r||!wi(h))return 0;*r=SendMessageW(h,m,w,l);return 1;}
 
-API BOOL GetCursorPos(POINT*p){if(!p)return 0;MOUSEINFO m={0};sc(SYS_MOUSE,(long)&m,0,0);p->x=m.x;p->y=m.y;return 1;}
+API BOOL GetCursorPos(POINT*p){if(!p)return 0;MOUSEINFO m={0};sc(SYS_MOUSE,(intptr_t)&m,0,0);p->x=m.x;p->y=m.y;return 1;}
 API BOOL SetCursorPos(int x,int y){(void)x;(void)y;return 0;}
 API BOOL IsWindowUnicode(void*h){return wi(h)>=0;}
 API DWORD GetWindowThreadProcessId(void*h,DWORD*p){if(wi(h)<0)return 0;if(p)*p=(DWORD)sc(SYS_GETPID,0,0,0);return (DWORD)sc(SYS_GETTID,0,0,0);}
@@ -402,12 +413,8 @@ API int MessageBoxW(void*owner,const WCHAR*msg,const WCHAR*caption,UINT type){st
 #define MF_CHECKED 8u
 #define MF_STRING 0u
 #define WM_INITDIALOG 0x0110
-#define WM_TIMER 0x0113
 #define WM_NEXTDLGCTL 0x0028
 #define WM_SYSCOMMAND 0x0112
-#define BM_GETCHECK 0x00F0
-#define BM_SETCHECK 0x00F1
-#define BM_CLICK 0x00F5
 #define SC_CLOSE 0xF060
 #define SC_MINIMIZE 0xF020
 #define SC_MAXIMIZE 0xF030
@@ -451,7 +458,7 @@ API BOOL RemoveMenu(void*h,UINT pos,UINT flags){int i=menu_index(h);if(i<0)retur
 API BOOL EnableMenuItem(void*h,UINT id,UINT flags){int i=menu_index(h);if(i<0)return 0;for(int n=0;n<menus[i].n;n++)if((flags&0x400u)?menus[i].item[n].id==id:n==(int)id){int old=menus[i].item[n].enabled;menus[i].item[n].enabled=!(flags&(MF_DISABLED|MF_GRAYED));return old?0:1;}return 0xffffffffu;}
 API void *GetSystemMenu(void*h,BOOL revert){int wi0=wi(h);if(wi0<0)return 0;if(revert&&system_menu_owner[wi0]){DestroyMenu(system_menu_owner[wi0]);system_menu_owner[wi0]=0;}if(!system_menu_owner[wi0]){void*m=CreatePopupMenu();if(!m)return 0;int mi=menu_index(m);if(mi>=0)menus[mi].owner=wi0;system_menu_owner[wi0]=m;AppendMenuW(m,MF_STRING,SC_RESTORE,(const WCHAR[]){'R','e','s','t','o','r','e',0});AppendMenuW(m,MF_STRING,SC_MINIMIZE,(const WCHAR[]){'M','i','n','i','m','i','z','e',0});AppendMenuW(m,MF_STRING,SC_MAXIMIZE,(const WCHAR[]){'M','a','x','i','m','i','z','e',0});AppendMenuW(m,MF_SEPARATOR,0,0);AppendMenuW(m,MF_STRING,SC_CLOSE,(const WCHAR[]){'C','l','o','s','e',0});}return system_menu_owner[wi0];}
 API BOOL GetMenuStringW(void*h,UINT id,WCHAR*out,int cap,UINT flags){int i=menu_index(h);if(i<0||!out||cap<=0)return 0;for(int n=0;n<menus[i].n;n++)if((flags&0x400u)?menus[i].item[n].id==id:n==(int)id){int k=0;while(k<cap-1&&menus[i].item[n].text[k]){out[k]=menus[i].item[n].text[k];k++;}out[k]=0;return k;}out[0]=0;return 0;}
-API BOOL TrackPopupMenu(void*h,UINT flags,int x,int y,int reserved,void*owner,const RECT*exclude){(void)reserved;(void)exclude;int i=menu_index(h);if(i<0)return 0;int width=180,row=22,height=menus[i].n*row+4;if(height>fh)height=fh;rectfill(x,y,x+width,y+height,0x00ffffff);rectfill(x,y,x+width,y+1,0x00404040);for(int n=0;n<menus[i].n;n++){int yy=y+2+n*row;if(menus[i].item[n].flags&MF_SEPARATOR)rectfill(x+4,yy+10,x+width-4,yy+11,0x00808080);else{textdraw(x+9,yy+7,menus[i].item[n].text,menus[i].item[n].enabled?0:0x00808080,0xffffff);}}MOUSEINFO m={0};int chosen=-1;for(unsigned spins=0;spins<5000;spins++){sc(SYS_MOUSE,(long)&m,0,0);if(m.buttons&1){if(m.x>=x&&m.x<x+width&&m.y>=y&&m.y<y+height){int n=(m.y-y-2)/row;if(n>=0&&n<menus[i].n&&menus[i].item[n].enabled&&!(menus[i].item[n].flags&MF_SEPARATOR))chosen=n;}break;}if(sc(SYS_POLLKEY,0,0,0)==27)break;sc(SYS_YIELD,0,0,0);}paint_all();if(chosen<0)return 0;uintptr_t cmd=menus[i].item[chosen].id;if(flags&TPM_RETURNCMD)return (BOOL)cmd;if(owner){PostMessageW(owner,(cmd>=0xF000u)?WM_SYSCOMMAND:WM_COMMAND,cmd,0);}else if(menus[i].owner>=0&&menus[i].owner<WMAX){PostMessageW(wh(menus[i].owner),(cmd>=0xF000u)?WM_SYSCOMMAND:WM_COMMAND,cmd,0);}return 1;}
+API BOOL TrackPopupMenu(void*h,UINT flags,int x,int y,int reserved,void*owner,const RECT*exclude){(void)reserved;(void)exclude;int i=menu_index(h);if(i<0)return 0;int width=180,row=22,height=menus[i].n*row+4;if(height>fh)height=fh;rectfill(x,y,x+width,y+height,0x00ffffff);rectfill(x,y,x+width,y+1,0x00404040);for(int n=0;n<menus[i].n;n++){int yy=y+2+n*row;if(menus[i].item[n].flags&MF_SEPARATOR)rectfill(x+4,yy+10,x+width-4,yy+11,0x00808080);else{textdraw(x+9,yy+7,menus[i].item[n].text,menus[i].item[n].enabled?0:0x00808080,0xffffff);}}MOUSEINFO m={0};int chosen=-1;for(unsigned spins=0;spins<5000;spins++){sc(SYS_MOUSE,(intptr_t)&m,0,0);if(m.buttons&1){if(m.x>=x&&m.x<x+width&&m.y>=y&&m.y<y+height){int n=(m.y-y-2)/row;if(n>=0&&n<menus[i].n&&menus[i].item[n].enabled&&!(menus[i].item[n].flags&MF_SEPARATOR))chosen=n;}break;}if(sc(SYS_POLLKEY,0,0,0)==27)break;sc(SYS_YIELD,0,0,0);}paint_all();if(chosen<0)return 0;uintptr_t cmd=menus[i].item[chosen].id;if(flags&TPM_RETURNCMD)return (BOOL)cmd;if(owner){PostMessageW(owner,(cmd>=0xF000u)?WM_SYSCOMMAND:WM_COMMAND,cmd,0);}else if(menus[i].owner>=0&&menus[i].owner<WMAX){PostMessageW(wh(menus[i].owner),(cmd>=0xF000u)?WM_SYSCOMMAND:WM_COMMAND,cmd,0);}return 1;}
 
 #define CF_TEXT 1
 #define CF_BITMAP 2
@@ -480,7 +487,7 @@ typedef struct {UINT fmt;HANDLE data;int used,owned;} CLIP_ITEM;
 typedef struct {UINT id;WCHAR name[96];} CLIP_NAME;
 static CLIP_ITEM clip_items[CLIP_MAX];static CLIP_NAME clip_names[32];static int clip_name_count;
 static int clipboard_open,clipboard_changed;static void*clipboard_open_window,*clipboard_owner,*clipboard_viewer;static DWORD clipboard_seq=1;
-static uintptr_t clip_proc(const char*n){long m=sc(SYS_LDR_LOAD,(long)"kernel32.dll",0,0);return m>0?(uintptr_t)sc(SYS_LDR_PROC,m,(long)n,0):0;}
+static uintptr_t clip_proc(const char*n){intptr_t m=sc(SYS_LDR_LOAD,(intptr_t)"kernel32.dll",0,0);return m>0?(uintptr_t)sc(SYS_LDR_PROC,m,(intptr_t)n,0):0;}
 static size_t clip_size(HANDLE h){uintptr_t p=clip_proc("GlobalSize");return p?((size_t(CALLBACK*)(HANDLE))p)(h):0;}
 static void clip_free(HANDLE h){uintptr_t p=clip_proc("GlobalFree");if(p&&h)((HANDLE(CALLBACK*)(HANDLE))p)(h);}
 static HANDLE clip_alloc(size_t n){uintptr_t p=clip_proc("GlobalAlloc");return p?((HANDLE(CALLBACK*)(DWORD,size_t))p)(0x42u,n?n:1):0;}
@@ -592,7 +599,7 @@ static UICON icon_pool[ICON_MAX];
 static uintptr_t icon_handle(int i){return (uintptr_t)0x44000001u+(uintptr_t)i;}
 static int icon_index(void*h){uintptr_t v=(uintptr_t)h;if(v<0x44000001u||v>=0x44000001u+ICON_MAX)return -1;int i=(int)(v-0x44000001u);return icon_pool[i].used?i:-1;}
 static void draw_cursor_now(void){int i=icon_index(cursor_current);if(i>=0)DrawIconEx(0,lastmx-icon_pool[i].hx,lastmy-icon_pool[i].hy,cursor_current,0,0,0,0,0);}
-static void draw_bitmap_handle(void*hdc,void*bitmap,int x,int y,int w,int h){long m=sc(SYS_LDR_LOAD,(long)"gdi32.dll",0,0);if(m<=0)return;long a=sc(SYS_LDR_PROC,m,(long)"CreateCompatibleDC",0),b=sc(SYS_LDR_PROC,m,(long)"SelectObject",0),c=sc(SYS_LDR_PROC,m,(long)"BitBlt",0),d=sc(SYS_LDR_PROC,m,(long)"DeleteDC",0),e=sc(SYS_LDR_PROC,m,(long)"GetObjectW",0);if(!a||!b||!c||!d||!e)return;struct {int32_t type,w,h,bytes;uint16_t planes,bpp;void*bits;} bm={0};if(!((int(CALLBACK *)(void*,int,void*))e)(bitmap,sizeof(bm),&bm)||bm.w<=0||bm.h<=0)return;void*mem=((void*(CALLBACK *)(void*))a)(0);if(!mem)return;void*old=((void*(CALLBACK *)(void*,void*))b)(mem,bitmap);((int(CALLBACK *)(void*,int,int,int,int,void*,int,int,uint32_t))c)(hdc,x,y,w,h,mem,0,0,0x00CC0020u);if(old)((void*(*)(void*,void*))b)(mem,old);((BOOL(CALLBACK *)(void*))d)(mem);}
+static void draw_bitmap_handle(void*hdc,void*bitmap,int x,int y,int w,int h){intptr_t m=sc(SYS_LDR_LOAD,(intptr_t)"gdi32.dll",0,0);if(m<=0)return;intptr_t a=sc(SYS_LDR_PROC,m,(intptr_t)"CreateCompatibleDC",0),b=sc(SYS_LDR_PROC,m,(intptr_t)"SelectObject",0),c=sc(SYS_LDR_PROC,m,(intptr_t)"BitBlt",0),d=sc(SYS_LDR_PROC,m,(intptr_t)"DeleteDC",0),e=sc(SYS_LDR_PROC,m,(intptr_t)"GetObjectW",0);if(!a||!b||!c||!d||!e)return;struct {int32_t type,w,h,bytes;uint16_t planes,bpp;void*bits;} bm={0};if(!((int(CALLBACK *)(void*,int,void*))e)(bitmap,sizeof(bm),&bm)||bm.w<=0||bm.h<=0)return;void*mem=((void*(CALLBACK *)(void*))a)(0);if(!mem)return;void*old=((void*(CALLBACK *)(void*,void*))b)(mem,bitmap);((int(CALLBACK *)(void*,int,int,int,int,void*,int,int,uint32_t))c)(hdc,x,y,w,h,mem,0,0,0x00CC0020u);if(old)((void*(*)(void*,void*))b)(mem,old);((BOOL(CALLBACK *)(void*))d)(mem);}
 static int icon_alloc(int cursor,int shared){for(int i=0;i<ICON_MAX;i++)if(!icon_pool[i].used){mset(&icon_pool[i],0,sizeof(icon_pool[i]));icon_pool[i].used=1;icon_pool[i].cursor=cursor;icon_pool[i].shared=shared;return i;}return -1;}
 static int dib_pixels(const uint8_t*dib,uint32_t bytes,int doubled,int cursor,int hx,int hy,UICON*out){
  if(!dib||bytes<40)return 0;uint32_t hs=*(const uint32_t*)dib;if(hs<40||hs>bytes)return 0;
@@ -629,14 +636,14 @@ static int load_file_bytes(const WCHAR*path,uint8_t*out,uint32_t cap,uint32_t*si
  typedef BOOL (CALLBACK *RFN)(HANDLE,void*,DWORD,DWORD*,void*);
  typedef DWORD (CALLBACK *SFN)(HANDLE,DWORD*);
  typedef BOOL (CALLBACK *CLFN)(HANDLE);
- long m=sc(SYS_LDR_LOAD,(long)"kernel32.dll",0,0);if(m<=0)return 0;
- uintptr_t cf=sc(SYS_LDR_PROC,m,(long)"CreateFileW",0),rf=sc(SYS_LDR_PROC,m,(long)"ReadFile",0),sf=sc(SYS_LDR_PROC,m,(long)"GetFileSize",0),cl=sc(SYS_LDR_PROC,m,(long)"CloseHandle",0);if(!cf||!rf||!sf||!cl)return 0;
+ intptr_t m=sc(SYS_LDR_LOAD,(intptr_t)"kernel32.dll",0,0);if(m<=0)return 0;
+ uintptr_t cf=sc(SYS_LDR_PROC,m,(intptr_t)"CreateFileW",0),rf=sc(SYS_LDR_PROC,m,(intptr_t)"ReadFile",0),sf=sc(SYS_LDR_PROC,m,(intptr_t)"GetFileSize",0),cl=sc(SYS_LDR_PROC,m,(intptr_t)"CloseHandle",0);if(!cf||!rf||!sf||!cl)return 0;
  HANDLE h=((CFN)cf)(path,0x80000000u,1,0,3,0x80,0);if((uintptr_t)h==(uintptr_t)-1)return 0;DWORD hi=0,n=((SFN)sf)(h,&hi),got=0;int ok=n!=0xffffffffu&&!hi&&n<=cap&&((RFN)rf)(h,out,n,&got,0)&&got==n;((CLFN)cl)(h);if(!ok)return 0;*size=n;return 1;
 }
 static uint8_t image_file[4u*1024u*1024u];
 static void *load_bitmap_dib(const uint8_t*d,uint32_t n,uint32_t bitsoff){
  if(!d||n<40)return 0;uint32_t hs=*(const uint32_t*)d;if(hs<40||hs>n)return 0;int32_t w=*(const int32_t*)(d+4),h=*(const int32_t*)(d+8);uint16_t bpp=*(const uint16_t*)(d+14);uint32_t comp=*(const uint32_t*)(d+16);if(w<=0||h==0||(bpp!=24&&bpp!=32)||comp!=0)return 0;
- long m=sc(SYS_LDR_LOAD,(long)"gdi32.dll",0,0);if(m<=0)return 0;long fn=sc(SYS_LDR_PROC,m,(long)"CreateDIBitmap",0);if(fn<=0)return 0;
+ intptr_t m=sc(SYS_LDR_LOAD,(intptr_t)"gdi32.dll",0,0);if(m<=0)return 0;intptr_t fn=sc(SYS_LDR_PROC,m,(intptr_t)"CreateDIBitmap",0);if(fn<=0)return 0;
  struct {uint32_t size;int32_t w,h;uint16_t planes,bpp;uint32_t comp,image;int32_t xp,yp;uint32_t used,important;} hdr={hs,w,h,*(const uint16_t*)(d+12),bpp,comp,*(const uint32_t*)(d+20),0,0,*(const uint32_t*)(d+32),*(const uint32_t*)(d+36)};
  uint64_t off=bitsoff?bitsoff:(uint64_t)hs+(uint64_t)(hdr.used?hdr.used:0)*4u,stride=((uint64_t)w*bpp+31u)/32u*4u;if(off>n||stride*(uint32_t)(h<0?-h:h)>n-off)return 0;
  return ((void*(CALLBACK *)(void*,const void*,DWORD,const void*,const void*,UINT))fn)(0,&hdr,4,d+off,d,0);
@@ -656,12 +663,12 @@ API BOOL DestroyIcon(void*h){int i=icon_index(h);if(i<0||icon_pool[i].shared)ret
 API BOOL DestroyCursor(void*h){return DestroyIcon(h);}
 API void *CopyIcon(void*h){int i=icon_index(h);if(i<0)return 0;int n=icon_alloc(icon_pool[i].cursor,0);if(n<0)return 0;icon_pool[n]=icon_pool[i];icon_pool[n].used=1;icon_pool[n].shared=0;return (void*)icon_handle(n);}
 API BOOL GetIconInfo(void*h,void*out){
- int i=icon_index(h);if(i<0||!out)return 0;typedef void* (CALLBACK *CB)(int,int,UINT,UINT,const void*);long m=sc(SYS_LDR_LOAD,(long)"gdi32.dll",0,0);if(m<=0)return 0;long fn=sc(SYS_LDR_PROC,m,(long)"CreateBitmap",0);if(fn<=0)return 0;
+ int i=icon_index(h);if(i<0||!out)return 0;typedef void* (CALLBACK *CB)(int,int,UINT,UINT,const void*);intptr_t m=sc(SYS_LDR_LOAD,(intptr_t)"gdi32.dll",0,0);if(m<=0)return 0;intptr_t fn=sc(SYS_LDR_PROC,m,(intptr_t)"CreateBitmap",0);if(fn<=0)return 0;
  CB create=(CB)fn;UICON*p=&icon_pool[i];uint32_t mask[ICON_SIDE*ICON_SIDE];for(int y=0;y<p->h;y++)for(int x=0;x<p->w;x++)mask[y*p->w+x]=(p->pixels[y*ICON_SIDE+x]>>24)?0:0xffffffffu;
  void*bm=create(p->w,p->h,1,32,mask);void*bc=p->cursor?0:create(p->w,p->h,1,32,p->pixels);struct {BOOL fIcon;DWORD xHotspot,yHotspot;void*hbmMask,*hbmColor;} z={!p->cursor,(DWORD)p->hx,(DWORD)p->hy,bm,bc};mcpy(out,&z,sizeof(z));return bm!=0;
 }
 API BOOL DrawIconEx(void*hdc,int x,int y,void*h, int cx,int cy,UINT step,void*brush,UINT flags){
- int i=icon_index(h);if(i<0)return 0;UICON*p=&icon_pool[i];if(cx<=0)cx=p->w;if(cy<=0)cy=p->h;long m=sc(SYS_LDR_LOAD,(long)"gdi32.dll",0,0);long fn=m>0?sc(SYS_LDR_PROC,m,(long)"SetPixel",0):0;long gf=m>0?sc(SYS_LDR_PROC,m,(long)"GetPixel",0):0;
+ int i=icon_index(h);if(i<0)return 0;UICON*p=&icon_pool[i];if(cx<=0)cx=p->w;if(cy<=0)cy=p->h;intptr_t m=sc(SYS_LDR_LOAD,(intptr_t)"gdi32.dll",0,0);intptr_t fn=m>0?sc(SYS_LDR_PROC,m,(intptr_t)"SetPixel",0):0;intptr_t gf=m>0?sc(SYS_LDR_PROC,m,(intptr_t)"GetPixel",0):0;
  int own=0;if(!hdc){hdc=GetDC(0);own=1;}if(!fn){if(own)ReleaseDC(0,hdc);return 0;}DWORD(CALLBACK *setpx)(void*,int,int,DWORD)=(void*)fn;DWORD(CALLBACK *getpx)(void*,int,int)=(void*)gf;
  for(int yy=0;yy<cy;yy++)for(int xx=0;xx<cx;xx++){int sx=xx*p->w/cx,sy=yy*p->h/cy;uint32_t c=p->pixels[sy*ICON_SIDE+sx];if(c>>24){uint32_t a=c>>24,fg=c&0xffffff;if(a<255&&gf){uint32_t bg=getpx(hdc,x+xx,y+yy);if(bg!=0xffffffffu){uint32_t r=(((fg>>16)&255)*a+((bg>>16)&255)*(255-a))/255,gc=(((fg>>8)&255)*a+((bg>>8)&255)*(255-a))/255,b=((fg&255)*a+(bg&255)*(255-a))/255;fg=(r<<16)|(gc<<8)|b;}}setpx(hdc,x+xx,y+yy,fg);}}
  (void)step;(void)brush;(void)flags;if(own)ReleaseDC(0,hdc);return 1;
