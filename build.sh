@@ -68,6 +68,9 @@ for d in advapi32:0x180100000 ole32:0x180200000 oleaut32:0x180300000 user32:0x18
 ) & pjob $!
 done
 pwait
+# Native x64 GDI32 software rasterizer.
+$CLANG $UF -c win32/gdi32.c -o $B/win32/gdi32.o
+$LLD_LINK /dll /noentry /nodefaultlib /subsystem:console /base:0x180700000 /fixed /dynamicbase:no /def:win32/gdi32.def /out:$B/win32/gdi32.dll /implib:$B/win32/gdi32.lib $B/win32/gdi32.o
 # 3d. SysWOW64 x86 DLLs: separate I386 PE32 images.
 echo "== [3d] SysWOW64: x86 kernel32 / advapi32 / ole32 / oleaut32 / user32"
 mkdir -p $B/syswow
@@ -87,6 +90,8 @@ for d in advapi32:0x61000000 ole32:0x63000000 oleaut32:0x64000000 user32:0x62000
 ) & pjob $!
 done
 pwait
+$CLANG $WF -c win32/gdi32.c -o $B/syswow/gdi32.o
+$LLD_LINK /machine:x86 /dll /noentry /nodefaultlib /subsystem:console /base:0x65000000 /fixed /dynamicbase:no /kill-at /def:win32/gdi32.def /out:$B/syswow/gdi32.dll $B/syswow/gdi32.o $B/syswow/compiler_rt.o
 $LLD_LINK /lib /machine:x86 /def:win32/kernel32.def /out:$B/syswow/kernel32.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/ntdll_x86.def /out:$B/syswow/ntdll.lib >/dev/null
 $LLD_LINK /lib /machine:x86 /def:win32/advapi32.def /out:$B/syswow/advapi32.lib >/dev/null
