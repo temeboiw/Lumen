@@ -17,3 +17,5 @@ EFI_STATUS NtfsRoReadDataAttribute(NTFS_RO_VOLUME *v, const void *record, uint64
 
 EFI_STATUS NtfsRoLookup(NTFS_RO_VOLUME *v, const char *path, uint64_t *record_number, uint64_t *file_size);
 EFI_STATUS NtfsRoReadFile(NTFS_RO_VOLUME *v, const char *path, uint64_t offset, void *buffer, uint64_t length, uint64_t *read_bytes);
+
+extern uint32_t NtfsRoScanStats[7];
