@@ -277,25 +277,10 @@ EXPORT DWORD GetFileAttributesW(const WCHAR *name) {
     if (lstat_(lp, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; miss_w("GetFileAttributesW", name); return INVALID_FILE_ATTRIBUTES_; }
     return d.type == 2 ? 0x10u : 0x80u;                                       /* FILE_ATTRIBUTE_DIRECTORY / _NORMAL */
 }
-EXPORT BOOL CreateDirectoryW(const WCHAR *name, void *sa) {
-    (void)sa;
-    char lp[96], par[96];
-    if (wpath_to_lumen(name, lp)) return 0;
-    dirent_t d;
-    if (lstat_(lp, &d) == 0) { g_last_error = ERROR_ALREADY_EXISTS; return 0; }
-    parent_of(lp, par);
-    if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; }
-    if (sc(SYS_MKDIR, (long long)lp, 0, 0) < 0) { g_last_error = ERROR_DISK_FULL; return 0; }
-    return 1;
-}
-EXPORT BOOL RemoveDirectoryW(const WCHAR *name) {
-    char lp[96]; dirent_t d;
-    if (wpath_to_lumen(name, lp)) return 0;
-    if (lstat_(lp, &d)) { g_last_error = ERROR_PATH_NOT_FOUND; return 0; }
-    if (d.type != 2) { g_last_error = ERROR_DIRECTORY; return 0; }
-    if (sc(SYS_UNLINK, (long long)lp, 0, 0) < 0) { g_last_error = lp[1] ? ERROR_DIR_NOT_EMPTY : ERROR_ACCESS_DENIED; return 0; }
-    return 1;
-}
+EXPORT BOOL CreateDirectoryW(const WCHAR*name,void*sa){(void)sa;char lp[96];if(wpath_to_lumen(name,lp))return 0;HANDLE nh=0;int32_t st=k32_nt_open(lp,0x40010000u,7,2,LUMEN_FILE_DIRECTORY_FILE,&nh);if(st){g_last_error=k32_nt_error(st);return 0;}k32_nt_close(nh);return 1;}
+
+EXPORT BOOL RemoveDirectoryW(const WCHAR*name){char lp[96];if(wpath_to_lumen(name,lp))return 0;HANDLE nh=0;int32_t st=k32_nt_open(lp,0x00010000u,7,1,LUMEN_FILE_DIRECTORY_FILE,&nh);if(st){g_last_error=k32_nt_error(st);return 0;}uint8_t d=1;st=k32_nt_set(nh,13,&d,1);int32_t cs=k32_nt_close(nh);if(st||cs){g_last_error=k32_nt_error(st?st:cs);return 0;}return 1;}
+
 /* Lumen's RAM filesystem has no link objects or shared-inode support.
    Expose the correct entry points and fail explicitly rather than fabricating
    a copy (which would violate hard-link semantics) or a regular file. */
@@ -307,14 +292,8 @@ EXPORT BOOL CreateSymbolicLinkW(const WCHAR *link_name, const WCHAR *target_name
     (void)link_name; (void)target_name; (void)flags;
     g_last_error = ERROR_NOT_SUPPORTED; return 0;
 }
-EXPORT BOOL DeleteFileW(const WCHAR *name) {
-    char lp[96]; dirent_t d;
-    if (wpath_to_lumen(name, lp)) return 0;
-    if (lstat_(lp, &d)) { g_last_error = ERROR_FILE_NOT_FOUND; return 0; }
-    if (d.type == 2) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
-    if (sc(SYS_UNLINK, (long long)lp, 0, 0) < 0) { g_last_error = ERROR_ACCESS_DENIED; return 0; }
-    return 1;
-}
+EXPORT BOOL DeleteFileW(const WCHAR*name){char lp[96];if(wpath_to_lumen(name,lp))return 0;HANDLE nh=0;int32_t st=k32_nt_open(lp,0x00010000u,7,1,LUMEN_FILE_NON_DIRECTORY_FILE,&nh);if(st){g_last_error=k32_nt_error(st);return 0;}uint8_t d=1;st=k32_nt_set(nh,13,&d,1);int32_t cs=k32_nt_close(nh);if(st||cs){g_last_error=k32_nt_error(st?st:cs);return 0;}return 1;}
+
 EXPORT BOOL MoveFileExW(const WCHAR *from, const WCHAR *to, DWORD flags) {
     char a[96], b[96], par[96]; dirent_t d;
     if (wpath_to_lumen(from, a) || wpath_to_lumen(to, b)) return 0;
@@ -402,42 +381,16 @@ static int wild(const char *p, const char *s) {
     while (*p == '*') p++;
     return !*p;
 }
-static int find_step(FH *f, dirent_t *d) {                                    /* next entry matching the pattern; -1 at the end */
-    for (;;) {
-        int v = f->idx++;
-        if (!f->root && v < 2) { memset(d, 0, sizeof *d); d->name[0] = '.'; if (v) d->name[1] = '.'; d->type = 2; }
-        else if (sc(SYS_READDIR, (long long)f->path, f->root ? v : v - 2, (long long)d) < 0) return -1;
-        if (wild(f->pat, d->name)) return 0;
-    }
-}
+static int find_step(FH*f,dirent_t*d){uint8_t b[1024];NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_QUERY_DIRECTORY;r.handle=f->nt_handle;r.buffer=(uintptr_t)b;r.length=sizeof b;r.information_class=12;r.flags=f->idx?0:1;WCHAR w[96];int n=MultiByteToWideChar(65001,0,f->pat,-1,w,96);if(n>1){r.object_name=(uintptr_t)w;r.name_length=(uint16_t)((n-1)*2);r.name_maximum_length=(uint16_t)(n*2);}int32_t st=k32_nt_call(&r);if(st)return -1;uint32_t bytes=*(uint32_t*)(b+8);if((bytes&1)||bytes>sizeof b-12||bytes/2>=48)return -1;memset(d,0,sizeof *d);for(uint32_t i=0;i<bytes/2;i++){uint16_t c=((uint16_t*)(b+12))[i];d->name[i]=c<128?(char)c:'?';}d->type=1;f->idx++;return 0;}
+
 static void fill_find(FINDDATAW *o, const dirent_t *d) {
     memset(o, 0, sizeof *o);
     o->attr = d->type == 2 ? 0x10u : 0x80u;
     o->size_hi = (DWORD)(d->size >> 32); o->size_lo = (DWORD)d->size;
     MultiByteToWideChar(65001, 0, d->name, -1, o->name, 260);
 }
-EXPORT HANDLE FindFirstFileExW(const WCHAR *name, DWORD level, FINDDATAW *out, DWORD op, void *filter, DWORD flags) {
-    (void)op; (void)filter; (void)flags;
-    char lp[96], par[96];
-    if (level > 1 || !out) { g_last_error = ERROR_INVALID_PARAMETER; return INVALID_HANDLE_VALUE_; }
-    if (wpath_to_lumen(name, lp)) return INVALID_HANDLE_VALUE_;
-    if (!lp[1]) { g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_; }          /* the bare root has no entry of its own */
-    parent_of(lp, par);
-    for (const char *c = par; *c; c++) if (*c == '*' || *c == '?') { g_last_error = ERROR_PATH_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
-    if (!is_dir_path(par)) { g_last_error = ERROR_PATH_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
-    HANDLE h; FH *f = fh_alloc(&h);
-    if (!f) return INVALID_HANDLE_VALUE_;
-    f->kind = FK_FIND; f->fd = -1; f->root = par[1] == 0;
-    memcpy(f->path, par, k_strlen(par) + 1);
-    const char *pat = lp + k_strlen(par) + (par[1] ? 1 : 0);
-    if (k_streq(pat, "*.*")) pat = "*";                                       /* Windows: *.* matches names without a dot too */
-    if (k_strlen(pat) > 47) { fh_release(f); g_last_error = ERROR_FILENAME_EXCED_RANGE; return INVALID_HANDLE_VALUE_; }
-    memcpy(f->pat, pat, k_strlen(pat) + 1);
-    dirent_t d;
-    if (find_step(f, &d)) { fh_release(f); g_last_error = ERROR_FILE_NOT_FOUND; return INVALID_HANDLE_VALUE_; }
-    fill_find(out, &d);
-    return h;
-}
+EXPORT HANDLE FindFirstFileExW(const WCHAR*name,DWORD level,FINDDATAW*out,DWORD op,void*filter,DWORD flags){(void)op;(void)filter;(void)flags;if(level>1||!out){g_last_error=ERROR_INVALID_PARAMETER;return INVALID_HANDLE_VALUE_;}char lp[96],par[96];if(wpath_to_lumen(name,lp))return INVALID_HANDLE_VALUE_;parent_of(lp,par);const char*pat=lp+k_strlen(par)+(par[1]?1:0);if(k_streq(pat,"*.*"))pat="*";HANDLE nh=0;int32_t st=k32_nt_open(par,0x80000080u,7,1,LUMEN_FILE_DIRECTORY_FILE,&nh);if(st){g_last_error=k32_nt_error(st);return INVALID_HANDLE_VALUE_;}HANDLE h;FH*f=fh_alloc(&h);if(!f){k32_nt_close(nh);return INVALID_HANDLE_VALUE_;}f->kind=FK_FIND;f->nt_handle=(uintptr_t)nh;memcpy(f->path,par,k_strlen(par)+1);if(k_strlen(pat)>47){k32_nt_close(nh);fh_release(f);g_last_error=ERROR_FILENAME_EXCED_RANGE;return INVALID_HANDLE_VALUE_;}memcpy(f->pat,pat,k_strlen(pat)+1);dirent_t d;if(find_step(f,&d)){k32_nt_close(nh);fh_release(f);g_last_error=ERROR_FILE_NOT_FOUND;return INVALID_HANDLE_VALUE_;}fill_find(out,&d);return h;}
+
 EXPORT HANDLE FindFirstFileW(const WCHAR *name, FINDDATAW *out) { return FindFirstFileExW(name, 0, out, 0, 0, 0); }
 EXPORT BOOL FindNextFileW(HANDLE h, FINDDATAW *out) {
     FH *f = fh_get(h, FK_FIND);
@@ -447,9 +400,6 @@ EXPORT BOOL FindNextFileW(HANDLE h, FINDDATAW *out) {
     fill_find(out, &d);
     return 1;
 }
-EXPORT BOOL FindClose(HANDLE h) {
-    FH *f = fh_get(h, FK_FIND);
-    if (!f) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
-    fh_release(f);
-    return 1;
+EXPORT BOOL FindClose(HANDLE h){FH*f=fh_get(h,FK_FIND);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}int32_t st=k32_nt_close((HANDLE)f->nt_handle);if(st){g_last_error=k32_nt_error(st);return 0;}fh_release(f);return 1;}
+
 }
