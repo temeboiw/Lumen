@@ -1259,7 +1259,7 @@ static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_siz
         if(vo>old_al||vl>old_al-vo||vl>sizeof resident)return -1;
         memcpy(resident,rec+data_attr+vo,vl);
     }
-    if(new_size==old_size)return 0;
+    if(new_size==old_size&&nonresident)return 0;
     if(new_size>0x7FFFFFFFFFFFFFFFULL)return -1;
     uint64_t new_clusters=new_size?(new_size+v->cluster_size-1)/v->cluster_size:0;
     if(new_clusters>NTFS_IX_MAX_BLOCKS*255ULL)return -1;
@@ -1342,9 +1342,13 @@ int NtfsSetEndOfFile(const char*path,uint64_t size){
 long long NtfsWriteFile(const char*path,uint64_t offset,const void*buffer,uint64_t length){
     if(!path||(!buffer&&length)||offset>UINT64_MAX-length)return -1;
     if(!length)return 0;
-    uint64_t size=0;int directory=0;
+    uint64_t size=0;int directory=0,needs_promotion=0;uint64_t check_ref=0;
     if(NtfsGetFileInfo(path,&size,&directory)||directory)return -1;
-    if(offset+length>size&&NtfsSetEndOfFile(path,offset+length))return -1;
+    if(!ntfs_find_path(&volumes[ntfs_mount_index],path,&check_ref)&&!read_checked_mft_reference(&volumes[ntfs_mount_index],check_ref,ntfs_ix_childrec)){
+        uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
+        for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)break;if(t==0x80&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"")){needs_promotion=ntfs_ix_childrec[p+8]==0;break;}p+=al;}
+    }
+    uint64_t end=offset+length;if((end>size||needs_promotion)&&NtfsSetEndOfFile(path,end>size?end:size))return -1;
     for(uint32_t i=0;i<NTFS_MAX_VOLUMES;i++){
         if((int)i!=ntfs_mount_index||!volumes[i].valid||!volumes[i].root_valid||volumes[i].dirty)continue;
         ntfs_volume_t*v=&volumes[i];ntfs_volume_lock(v);
