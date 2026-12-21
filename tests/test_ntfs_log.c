@@ -52,6 +52,10 @@ int main(void){
     NTFS_LOG_OPEN_ATTRIBUTE oa[2];need(NtfsLogParseOpenAttributeTable(tablebuf,0x48,&ti,oa,2,&parsed_count)==0&&parsed_count==1&&oa[0].attribute_type==0x80&&oa[0].open_lsn==0x2000,"parse open attribute checkpoint table");
     memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,1);p64(tablebuf+0x2C,8);p64(tablebuf+0x34,0x3000);
     NTFS_LOG_DIRTY_PAGE dp[2];need(NtfsLogParseDirtyPageTable(tablebuf,0x48,&ti,dp,2,&parsed_count)==0&&parsed_count==1&&dp[0].oldest_lsn==0x3000&&dp[0].vcn==8,"parse dirty page checkpoint table");
+    memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x28);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,0x80);p32(tablebuf+0x20,0x5678);p64(tablebuf+0x28,0x5100);tablebuf[0x30]=1;tablebuf[0x31]=2;
+    need(NtfsLogParseOpenAttributeTableEx(tablebuf,0x40,1,&ti,oa,2,&parsed_count)==0&&parsed_count==1&&oa[0].attribute_type==0x80&&oa[0].open_lsn==0x5100,"parse modern 0x28 open attribute entry");
+    memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x28);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,0);p64(tablebuf+0x28,0x20);p64(tablebuf+0x30,0x5200);
+    need(NtfsLogParseDirtyPageTableEx(tablebuf,0x40,1,&ti,dp,2,&parsed_count)==0&&parsed_count==1&&dp[0].vcn==0x20&&dp[0].oldest_lsn==0x5200,"parse modern dirty page entry offsets");
     memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x28);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);tablebuf[0x1C]=2;p64(tablebuf+0x20,0x4000);p64(tablebuf+0x28,0x3F00);p64(tablebuf+0x30,0x3E00);p32(tablebuf+0x38,2);p32(tablebuf+0x3C,64);
     NTFS_LOG_TRANSACTION_ENTRY te[2];need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)==0&&parsed_count==1&&te[0].state==2&&te[0].undo_next_lsn==0x3E00,"parse transaction checkpoint table");
     p16(tablebuf+2,2);need(NtfsLogParseTransactionTable(tablebuf,0x40,&ti,te,2,&parsed_count)<0,"reject truncated transaction table");
@@ -66,6 +70,7 @@ int main(void){
     p16(dump+40,0x30);p16(dump+42,0);p16(dump+44,0);
     need(NtfsLogExtractTableDump(dump,64,&dump_info,NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP,dump_out,sizeof dump_out,&dump_len)==0&&dump_len==24,"extract checkpoint open-attribute dump");
     need(NtfsLogExtractTableDump(dump,64,&dump_info,NTFS_LOG_OP_DIRTY_PAGE_TABLE_DUMP,dump_out,sizeof dump_out,&dump_len)<0,"reject wrong checkpoint dump operation");
+    p16(dump+6,23);need(NtfsLogExtractTableDump(dump,64,&dump_info,NTFS_LOG_OP_OPEN_ATTRIBUTE_TABLE_DUMP,dump_out,sizeof dump_out,&dump_len)<0,"reject table dump whose declared redo length truncates its table");
     uint8_t names[16]={0};p16(names,0x18);p16(names+2,4);p16(names+4,'T');p16(names+6,'E');p16(names+8,0);p16(names+10,0);
     uint32_t name_count=0;need(NtfsLogValidateAttributeNamesDump(names,12,0x48,0x30,&name_count)==0&&name_count==1,"validate checkpoint attribute-name list");
     p16(names,0x19);need(NtfsLogValidateAttributeNamesDump(names,12,0x48,0x30,&name_count)<0,"reject misaligned attribute-name table reference");
