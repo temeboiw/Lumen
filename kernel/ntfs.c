@@ -930,6 +930,7 @@ static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fi
    serializes metadata updates with the volume lock. Only initialized,
    uncompressed, unencrypted, non-sparse streams are writable here. */
 static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint32_t wanted_type,const char*name,uint64_t offset,const uint8_t*buffer,uint64_t length){
+    static uint8_t sector[4096];
     if(!v||(v->dirty&&!v->write_transaction)||(!buffer&&length)||!length)return length? -1:0;
     static uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
     uint32_t first=le16(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
