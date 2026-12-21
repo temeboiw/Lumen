@@ -146,7 +146,7 @@ API BOOL DestroyWindow(void*);
 API BOOL InvalidateRect(void*,const RECT*,BOOL);
 API BOOL IsDialogMessageW(void*,MSG*);
 static uint32_t tick_now(void);
-static LRESULT CALLBACK builtin_proc(void*h,UINT m,WPARAM w,LPARAM l){if(m==WM_NCCREATE)return 1;int i=wi(h);if(i<0)return 0;WINDOW*p=&wins[i];int x,y;abspos(i,&x,&y);if(m==WM_PAINT){if(p->cls==&builtin[0]){textdraw(x+2,y+2,p->title,0,0x00f0f0f0);}else if(p->cls==&builtin[1]){rectfill(x,y,x+p->w,y+p->h,0x00d8d8d8);rectfill(x+1,y+1,x+p->w-1,y+p->h-1,0x00f0f0f0);textdraw(x+6,y+(p->h-7)/2,p->title,0,0x00f0f0f0);}else{rectfill(x,y,x+p->w,y+p->h,0x00ffffff);rectfill(x,y,x+p->w,y+1,0x00808080);textdraw(x+4,y+4,p->title,0,0x00ffffff);}return 0;}if(m==WM_LBUTTONUP&&p->parent){int par=wi(p->parent);if(par>=0){int cx=(int16_t)l,cy=(int16_t)((uint32_t)l>>16);if(cx>=0&&cy>=0&&cx<p->w&&cy<p->h)post(p->parent,WM_COMMAND,(WPARAM)(uint16_t)p->id,(LPARAM)h);}return 0;}if(m==WM_CHAR&&p->cls==&builtin[2]){size_t n=wlen(p->title);if(n<126&&w<0x10000){p->title[n]=(WCHAR)w;p->title[n+1]=0;InvalidateRect(h,0,1);}return 0;}if(m==WM_ERASEBKGND)return 1;return 0;}
+static LRESULT CALLBACK builtin_proc(void*h,UINT m,WPARAM w,LPARAM l){if(m==WM_NCCREATE)return 1;int i=wi(h);if(i<0)return 0;WINDOW*p=&wins[i];int x,y;abspos(i,&x,&y);if(m==WM_PAINT){if(p->cls==&builtin[0]){textdraw(x+2,y+2,p->title,0,0x00f0f0f0);}else if(p->cls==&builtin[1]){rectfill(x,y,x+p->w,y+p->h,0x00d8d8d8);rectfill(x+1,y+1,x+p->w-1,y+p->h-1,0x00f0f0f0);if((p->style&15u)==BS_AUTOCHECKBOX||(p->style&15u)==BS_AUTORADIOBUTTON){rectfill(x+5,y+5,x+17,y+17,0x00808080);rectfill(x+6,y+6,x+16,y+16,0x00ffffff);if(p->extra[0])rectfill(x+9,y+9,x+13,y+13,0x00000000);textdraw(x+22,y+(p->h-7)/2,p->title,0,0x00f0f0f0);}else textdraw(x+6,y+(p->h-7)/2,p->title,0,0x00f0f0f0);}else{rectfill(x,y,x+p->w,y+p->h,0x00ffffff);rectfill(x,y,x+p->w,y+1,0x00808080);textdraw(x+4,y+4,p->title,0,0x00ffffff);}return 0;}if(m==BM_SETCHECK&&p->cls==&builtin[1]){p->extra[0]=(intptr_t)w;InvalidateRect(h,0,1);return 0;}if(m==BM_GETCHECK&&p->cls==&builtin[1])return p->extra[0];if((m==BM_CLICK||m==WM_LBUTTONUP)&&p->parent){if((p->style&15u)==BS_AUTOCHECKBOX)p->extra[0]=!p->extra[0];else if((p->style&15u)==BS_AUTORADIOBUTTON){int par=wi(p->parent);for(int j=0;j<WMAX;j++)if(wins[j].used&&wins[j].parent==p->parent&&(wins[j].style&15u)==BS_AUTORADIOBUTTON)wins[j].extra[0]=0;p->extra[0]=1;}InvalidateRect(h,0,1);post(p->parent,WM_COMMAND,(WPARAM)(uint16_t)p->id,(LPARAM)h);return 0;}if(m==WM_CHAR&&p->cls==&builtin[2]){size_t n=wlen(p->title);if(w==8&&n){p->title[n-1]=0;}else if(n<126&&w>=32&&w<0x10000){p->title[n]=(WCHAR)w;p->title[n+1]=0;}InvalidateRect(h,0,1);return 0;}if(m==WM_ERASEBKGND)return 1;return 0;}
 static WCLASS *builtin_class(const WCHAR*n){static const WCHAR a[]={'S','T','A','T','I','C',0},b[]={'B','U','T','T','O','N',0},c[]={'E','D','I','T',0};const WCHAR*names[3]={a,b,c};for(int i=0;i<3;i++)if(wcmp(n,names[i])==0){if(!builtin[i].used){builtin[i].used=1;builtin[i].proc=builtin_proc;mcpy(builtin[i].name,names[i],(wlen(names[i])+1)*2);}return &builtin[i];}return 0;}
 static LRESULT CALLBACK defproc(void*h,UINT m,WPARAM w,LPARAM l){(void)w;(void)l;if(m==WM_NCCREATE)return 1;if(m==WM_NCHITTEST)return HTCLIENT;if(m==WM_CLOSE){DestroyWindow(h);return 0;}if(m==WM_ERASEBKGND)return 1;return 0;}
 API BOOL InvalidateRect(void*,const RECT*,BOOL);
@@ -192,7 +192,7 @@ API void *FindWindowExW(void*parent,void*after,const WCHAR*cn,const WCHAR*title)
 API BOOL IsChild(void*p,void*h){int i=wi(h);while(i>=0&&wins[i].parent){if(wins[i].parent==p)return 1;i=wi(wins[i].parent);}return 0;}
 API BOOL SetDlgItemTextW(void*h,int id,const WCHAR*s){void*c=GetDlgItem(h,id);return c?SetWindowTextW(c,s):0;}
 API int GetDlgItemTextW(void*h,int id,WCHAR*out,int cap){void*c=GetDlgItem(h,id);return c?GetWindowTextW(c,out,cap):0;}
-API BOOL CheckDlgButton(void*h,int id,UINT check){void*c=GetDlgItem(h,id);if(!c)return 0;SendMessageW(c,0x00F1,check,0);return 1;}
+API BOOL CheckDlgButton(void*h,int id,UINT check){void*c=GetDlgItem(h,id);if(!c)return 0;SendMessageW(c,BM_SETCHECK,check,0);return 1;}
 /* EndDialog is implemented with the dialog-template manager below. */
 API LRESULT SendMessageW(void*h,UINT m,WPARAM w,LPARAM l){int i=wi(h);if(i<0)return 0;return wins[i].proc(h,m,w,l);}
 API LRESULT DefWindowProcW(void*h,UINT m,WPARAM w,LPARAM l){return defproc(h,m,w,l);}
@@ -244,7 +244,8 @@ API BOOL ValidateRect(void*h,const RECT*r){(void)r;int i=wi(h);if(i<0)return 0;w
 API BOOL GetUpdateRect(void*h,RECT*r,BOOL erase){(void)erase;int i=wi(h);if(i<0||!wins[i].invalid)return 0;if(r)GetClientRect(h,r);return 1;}
 API BOOL AdjustWindowRect(RECT*r,DWORD s,BOOL menu){if(!r)return 0;if(s&WS_CAPTION){r->top-=28;r->left-=4;r->right+=4;r->bottom+=4;}else if(s&WS_BORDER){r->left--;r->top--;r->right++;r->bottom++;}(void)menu;return 1;}
 API BOOL AdjustWindowRectEx(RECT*r,DWORD s,BOOL menu,DWORD ex){(void)ex;return AdjustWindowRect(r,s,menu);}
-API BOOL CheckRadioButton(void*h,int first,int last,int check){(void)h;(void)first;(void)last;(void)check;return 0;}
+API BOOL CheckRadioButton(void*h,int first,int last,int check){int found=0;for(int id=first;id<=last;id++){void*c=GetDlgItem(h,id);if(c){SendMessageW(c,BM_SETCHECK,id==check?1:0,0);if(id==check)found=1;}}return found;}
+API UINT IsDlgButtonChecked(void*h,int id){void*c=GetDlgItem(h,id);return c?(UINT)SendMessageW(c,BM_GETCHECK,0,0):0;}
 
 
 
@@ -277,6 +278,9 @@ API int MessageBoxW(void*owner,const WCHAR*msg,const WCHAR*caption,UINT type){st
 #define WM_TIMER 0x0113
 #define WM_NEXTDLGCTL 0x0028
 #define WM_SYSCOMMAND 0x0112
+#define BM_GETCHECK 0x00F0
+#define BM_SETCHECK 0x00F1
+#define BM_CLICK 0x00F5
 #define SC_CLOSE 0xF060
 #define SC_MINIMIZE 0xF020
 #define SC_MAXIMIZE 0xF030
@@ -323,10 +327,10 @@ static const WCHAR *dlg_word(const WCHAR **p){const WCHAR*s=*p;if(*s==0){*p=s+1;
 static const WCHAR *dlg_string(const WCHAR **p){const WCHAR*s=*p;while(**p)(*p)++;(*p)++;return s;}
 
 
-typedef struct {void*hwnd;void*proc;intptr_t init;int modal,result;} DLGCTX;
+typedef struct {void*hwnd;void*proc;intptr_t init;int modal,result,ended;} DLGCTX;
 static DLGCTX dialogs[16];
 static DLGCTX *dlgctx(void*h){for(int i=0;i<16;i++)if(dialogs[i].hwnd==h)return &dialogs[i];return 0;}
-static LRESULT CALLBACK dialog_wndproc(void*h,UINT m,WPARAM w,LPARAM l){DLGCTX*d=dlgctx(h);if(m==WM_NCCREATE)return 1;if(m==WM_CLOSE){if(d&&d->modal){d->result=IDCANCEL;DestroyWindow(h);return 0;}}if(d&&d->proc)return ((LRESULT(CALLBACK*)(void*,UINT,WPARAM,LPARAM))d->proc)(h,m,w,l);return DefWindowProcW(h,m,w,l);}
+static LRESULT CALLBACK dialog_wndproc(void*h,UINT m,WPARAM w,LPARAM l){DLGCTX*d=dlgctx(h);if(m==WM_NCCREATE)return 1;if(m==WM_CLOSE){if(d&&d->modal){d->result=IDCANCEL;d->ended=1;DestroyWindow(h);return 0;}}if(d&&d->proc)return ((LRESULT(CALLBACK*)(void*,UINT,WPARAM,LPARAM))d->proc)(h,m,w,l);return DefWindowProcW(h,m,w,l);}
 static int dialog_build(void*inst,const void*name,void*parent,void*proc,intptr_t init,int modal,void*override_template){
  uint32_t bytes=0;const uint8_t*raw=override_template?override_template:resource_find(inst,(void*)(uintptr_t)RT_DIALOG,name,0,&bytes);if(!raw)return 0;
  const WCHAR*p=(const WCHAR*)raw;int extended=(p[0]==1&&p[1]==0xffff);DWORD style,ex;uint16_t count;int16_t x,y,cx,cy;const WCHAR*title;const WCHAR*font=0;
@@ -334,18 +338,18 @@ static int dialog_build(void*inst,const void*name,void*parent,void*proc,intptr_t
  else{const uint8_t*q=raw;style=*(const uint32_t*)q;ex=*(const uint32_t*)(q+4);count=*(const uint16_t*)(q+8);x=*(const int16_t*)(q+10);y=*(const int16_t*)(q+12);cx=*(const int16_t*)(q+14);cy=*(const int16_t*)(q+16);p=(const WCHAR*)(q+18);dlg_word(&p);dlg_word(&p);title=dlg_word(&p);if(style&DS_SETFONT){p++;font=dlg_string(&p);}}
  (void)font;static const WCHAR cls[]={'L','u','m','e','n','D','i','a','l','o','g',0};static int reg; if(!reg){WNDCLASSW wc={0,dialog_wndproc,0,0,0,0,0,0,0,cls};reg=RegisterClassW(&wc)!=0;}
  int ww=cx*4,hh=cy*8;if(ww<180)ww=180;if(hh<90)hh=90;DWORD ws=WS_VISIBLE|WS_CAPTION|WS_SYSMENU;if(style&WS_CHILD)ws|=WS_CHILD;void*h=CreateWindowExW(ex,cls,title,ws,x*4,y*8,ww,hh,parent,0,inst,0);if(!h)return 0;
- DLGCTX*d=0;for(int i=0;i<16;i++)if(!dialogs[i].hwnd){d=&dialogs[i];break;}if(!d){DestroyWindow(h);return 0;}*d=(DLGCTX){h,proc,init,modal,0};
+ DLGCTX*d=0;for(int i=0;i<16;i++)if(!dialogs[i].hwnd){d=&dialogs[i];break;}if(!d){DestroyWindow(h);return 0;}*d=(DLGCTX){h,proc,init,modal,0,0};
  for(unsigned i=0;i<count;i++){uintptr_t cur=(uintptr_t)p;p=(const WCHAR*)((cur+3u)&~3u);DWORD istyle,iex;int16_t ix,iy,iw,ih;uint32_t id;
  if(extended){const uint8_t*q=(const uint8_t*)p;uint32_t help=*(const uint32_t*)q;iex=*(const uint32_t*)(q+4);istyle=*(const uint32_t*)(q+8);iy=*(const int16_t*)(q+12);ix=*(const int16_t*)(q+14);ih=*(const int16_t*)(q+16);iw=*(const int16_t*)(q+18);id=*(const uint32_t*)(q+20);(void)help;p=(const WCHAR*)(q+24);}else{const uint8_t*q=(const uint8_t*)p;istyle=*(const uint32_t*)q;iex=*(const uint32_t*)(q+4);ix=*(const int16_t*)(q+8);iy=*(const int16_t*)(q+10);iw=*(const int16_t*)(q+12);ih=*(const int16_t*)(q+14);id=*(const uint16_t*)(q+16);p=(const WCHAR*)(q+18);}
  const WCHAR*cn=dlg_word(&p);const WCHAR*txt=dlg_word(&p);if((uintptr_t)txt<0x10000u)txt=0;uint16_t extra=*p++;p=(const WCHAR*)((uintptr_t)p+extra);const WCHAR*control=cn;if(!cn){control=(const WCHAR[]){'S','T','A','T','I','C',0};}else if((uintptr_t)cn<0x10000u){switch((uintptr_t)cn-0x1000u){case 0x80:control=(const WCHAR[]){'B','U','T','T','O','N',0};break;case 0x81:control=(const WCHAR[]){'E','D','I','T',0};break;case 0x82:control=(const WCHAR[]){'S','T','A','T','I','C',0};break;default:control=(const WCHAR[]){'S','T','A','T','I','C',0};break;}}
  void*child=CreateWindowExW(iex,control,txt,istyle|WS_CHILD|WS_VISIBLE,ix*4,iy*8,iw*4,ih*8,h,(void*)(uintptr_t)id,inst,0);(void)child;
  }
  if(proc)((LRESULT(CALLBACK*)(void*,UINT,WPARAM,LPARAM))proc)(h,WM_INITDIALOG,0,init);if(!modal)return (int)(uintptr_t)h;
- SetFocus(GetTopWindow(h));MSG m;while(wi(h)>=0&&GetMessageW(&m,0,0,0)>0){if(!IsDialogMessageW(h,&m))DispatchMessageW(&m);}int result=d->result?d->result:IDOK;d->hwnd=0;return result;
+ SetFocus(GetTopWindow(h));MSG m;while(wi(h)>=0&&GetMessageW(&m,0,0,0)>0){if(!IsDialogMessageW(h,&m))DispatchMessageW(&m);}int result=d->result;d->hwnd=0;return result;
 }
 API void *CreateDialogParamW(void*inst,const WCHAR*name,void*parent,void*proc,LPARAM init){return (void*)(uintptr_t)dialog_build(inst,name,parent,proc,init,0,0);}
 API int DialogBoxParamW(void*inst,const WCHAR*name,void*parent,void*proc,LPARAM init){return dialog_build(inst,name,parent,proc,init,1,0);}
-API BOOL EndDialog(void*h,int result){DLGCTX*d=dlgctx(h);if(!d)return 0;d->result=result;DestroyWindow(h);d->hwnd=0;return 1;}
+API BOOL EndDialog(void*h,int result){DLGCTX*d=dlgctx(h);if(!d)return 0;d->result=result;d->ended=1;DestroyWindow(h);d->hwnd=0;return 1;}
 API BOOL IsDialogMessageW(void*h,MSG*m){if(!m||wi(h)<0)return 0;if(m->message==WM_KEYDOWN&&m->wParam==VK_TAB){void*c=GetFocus();void*n=GetWindow(c,GW_HWNDNEXT);if(!n)n=GetTopWindow(h);if(n)SetFocus(n);return 1;}if(m->message==WM_KEYDOWN&&m->wParam==VK_ESCAPE){EndDialog(h,IDCANCEL);return 1;}if(m->message==WM_KEYDOWN&&m->wParam==VK_RETURN){void*c=GetFocus();if(c)SendMessageW(c,WM_LBUTTONUP,1,0);return 1;}return 0;}
 API void *LoadImageW(void*inst,const WCHAR*name,UINT type,int cx,int cy,UINT flags){
  (void)cx;(void)cy;(void)flags;if(type!=0)return 0;uint32_t size=0;const uint8_t*dib=resource_find(inst,(void*)(uintptr_t)RT_BITMAP,name,0,&size);if(!dib||size<40)return 0;uint32_t hs=*(const uint32_t*)dib;if(hs<40||hs>size)return 0;int32_t w=*(const int32_t*)(dib+4),h=*(const int32_t*)(dib+8);uint16_t bpp=*(const uint16_t*)(dib+14);uint32_t comp=*(const uint32_t*)(dib+16);if(w<=0||h==0||(bpp!=24&&bpp!=32)||comp!=0)return 0;uint32_t colors=*(const uint32_t*)(dib+32);uint32_t off=hs+(colors?colors:0)*4;if(off>size)return 0;long mod=sc(SYS_LDR_LOAD,(long)"gdi32.dll",0,0);if(mod<=0)return 0;long fn=sc(SYS_LDR_PROC,mod,(long)"CreateDIBitmap",0);if(fn<=0)return 0;struct {uint32_t size;int32_t w,h;uint16_t planes,bpp;uint32_t comp,image;int32_t xp,yp;uint32_t used,important;} hdr={hs,w,h,*(const uint16_t*)(dib+12),bpp,comp,*(const uint32_t*)(dib+20),0,0,colors,*(const uint32_t*)(dib+36)};return ((void*(*)(void*,const void*,DWORD,const void*,const void*,UINT))(uintptr_t)fn)(0,&hdr,4,dib+off,dib,0);
