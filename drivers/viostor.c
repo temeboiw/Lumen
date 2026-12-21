@@ -143,7 +143,14 @@ static int vio_start(const pci_info_t *p) {
     if (!(r8(v->common,0x14)&VIRTIO_STATUS_OK)) return -1;
     v->read_only=(f0&(1u<<VIRTIO_F_RO))!=0;
     w16(v->common,0x16,0); v->qsize=r16(v->common,0x18);
-    if (!v->qsize) return -1; if (v->qsize>QUEUE_SIZE) v->qsize=QUEUE_SIZE;
+    if (v->qsize<3) return -1;
+    if (v->qsize>QUEUE_SIZE) v->qsize=QUEUE_SIZE;
+    /* The device must be configured to the same queue size used by our ring
+       allocations and modulo arithmetic. Merely clamping the local copy lets
+       QEMU/device DMA use descriptors outside the allocated table. */
+    w16(v->common,0x18,v->qsize);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (r16(v->common,0x18)!=v->qsize) return -1;
     v->dma=MmAllocateContiguousMemory(DMA_BYTES,0xFFFFFFFFULL,&v->dma_phys);
     if (!v->dma) return -1; memset(v->dma,0,DMA_BYTES);
     w32(v->common,0x20,(uint32_t)v->dma_phys);
