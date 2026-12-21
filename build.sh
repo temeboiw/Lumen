@@ -209,7 +209,7 @@ $LLD_LINK /machine:x86 /subsystem:console /entry:w32start /nodefaultlib /base:0x
 
 # 4. boot configuration files
 echo "== [4/5] boot configuration"
-python3 tools/mklogo.py extras/Logo.bmp
+python3 tools/mklogo.py $B/Logo.bmp
 mkdir -p $B/config
 cat > $B/config/bootdrivers.txt <<'EOT'
 # boot-start drivers, loaded from \Windows\System32\drivers by the boot manager
@@ -228,6 +228,7 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\ntoskrnl.exe
 \Windows\System32\hal.dll
 \Windows\System32\bootvid.dll
+\Windows\System32\Logo.bmp
 \Windows\System32\drivers\i8042prt.sys
 \Windows\System32\drivers\basicdisplay.sys
 \Windows\System32\drivers\bochsvga.sys
