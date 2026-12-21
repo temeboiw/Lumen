@@ -62,7 +62,7 @@ fi
 [ -f user/readme.txt ] && put_system user/readme.txt "/readme.txt"
 echo "Creating GPT disk container: $IMG"
 truncate -s "$((DISK_SECTORS * 512))" "$IMG"
-sgdisk --clear --new="1:$ESP_START:$((DATA_START - 1))" --typecode=1:EF00 --change-name=1:"Lumen EFI" --new="2:$DATA_START:$DATA_END" --typecode=2:0700 --change-name=2:"Lumen NTFS System" "$IMG" >/dev/null
+python3 tools/mkgpt.py "$IMG" "$ESP_START" "$ESP_SECTORS" "$DATA_START" "$DATA_SECTORS"
 dd if="$ESP" of="$IMG" bs=512 seek="$ESP_START" conv=notrunc status=none
 dd if="$DATA" of="$IMG" bs=512 seek="$DATA_START" conv=notrunc status=none
 rm -f "$ESP" "$DATA" "$B/lumen-extras.list"
