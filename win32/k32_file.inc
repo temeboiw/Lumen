@@ -193,6 +193,10 @@ EXPORT BOOL GetFileInformationByHandle(HANDLE h, BY_HANDLE_FILE_INFORMATION *inf
 }
 
 EXPORT BOOL GetFileSizeEx(HANDLE h,int64_t*size){FH*f=fh_get(h,FK_FILE);if(!f||!size){g_last_error=ERROR_INVALID_HANDLE;return 0;}K32_NT_STANDARD z;int32_t st=k32_nt_query((HANDLE)f->nt_handle,&z);if(st){g_last_error=k32_nt_error(st);return 0;}*size=(int64_t)z.eof;return 1;}
+EXPORT DWORD GetFileSize(HANDLE h,DWORD*high){int64_t n;if(!GetFileSizeEx(h,&n))return 0xFFFFFFFFu;if(high)*high=(DWORD)((uint64_t)n>>32);return (DWORD)n;}
+EXPORT BOOL SetEndOfFile(HANDLE h){FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;K32_NT_POSITION p;memset(&r,0,sizeof r);r.operation=NT_IO_QUERY_INFORMATION;r.handle=f->nt_handle;r.buffer=(uintptr_t)&p;r.length=sizeof p;r.information_class=14;int32_t st=k32_nt_call(&r);if(st||p.current<0){g_last_error=k32_nt_error(st?st:(int32_t)0xC000000Du);return 0;}st=k32_nt_set((HANDLE)f->nt_handle,20,&p.current,sizeof p.current);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+EXPORT DWORD SetFilePointer(HANDLE h,int32_t low,int32_t*high,DWORD method){int64_t d=(int64_t)low;if(high)d|=(int64_t)(*high)<<32;int64_t p;if(!SetFilePointerEx(h,d,&p,method))return 0xFFFFFFFFu;if(high)*high=(int32_t)((uint64_t)p>>32);return (DWORD)p;}
+
 
 /* GetFileInformationByHandleEx supports the metadata classes the RAM
    filesystem can represent. Unsupported classes fail explicitly. */
@@ -234,13 +238,16 @@ EXPORT BOOL GetFileInformationByHandleEx(HANDLE h, int cls, void *buffer, DWORD 
 typedef struct { int64_t CreationTime, LastAccessTime, LastWriteTime, ChangeTime; DWORD FileAttributes; } K32_SET_FILE_BASIC_INFO;
 typedef struct { int64_t EndOfFile; } K32_SET_FILE_END_INFO;
 typedef struct { uint8_t DeleteFile; } K32_SET_FILE_DISPOSITION_INFO;
-EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==4?13u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
+EXPORT BOOL SetFileInformationByHandle(HANDLE h,int cls,void*buffer,DWORD size){FH*f=fh_get(h,FK_FILE);if(!f||!buffer){g_last_error=ERROR_INVALID_PARAMETER;return 0;}uint32_t c=cls==4?13u:cls==6?20u:0u;if(!c){g_last_error=ERROR_NOT_SUPPORTED;return 0;}int32_t st=k32_nt_set((HANDLE)f->nt_handle,c,buffer,size);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
 EXPORT BOOL FlushFileBuffers(HANDLE h){if(is_console(h))return 1;FH*f=fh_get(h,FK_FILE);if(!f){g_last_error=ERROR_INVALID_HANDLE;return 0;}NT_IO_REQUEST r;memset(&r,0,sizeof r);r.operation=NT_IO_FLUSH;r.handle=f->nt_handle;int32_t st=k32_nt_call(&r);if(st){g_last_error=k32_nt_error(st);return 0;}return 1;}
 
 EXPORT BOOL AreFileApisANSI(void) { return 1; }
 
 /* ---- attributes, directories, deletion ---- */
+typedef struct { DWORD attrs; FILETIME create,access,write; DWORD size_hi,size_lo; } K32_FILE_ATTRIBUTE_DATA;
+EXPORT BOOL GetFileAttributesExW(const WCHAR*name,DWORD level,void*out){if(level!=0||!out){g_last_error=ERROR_INVALID_PARAMETER;return 0;}char lp[96];dirent_t d;if(wpath_to_lumen(name,lp)||lstat_(lp,&d)){g_last_error=ERROR_FILE_NOT_FOUND;return 0;}K32_FILE_ATTRIBUTE_DATA*z=out;memset(z,0,sizeof *z);z->attrs=d.type==2?0x10u:0x80u;z->size_hi=(DWORD)(d.size>>32);z->size_lo=(DWORD)d.size;return 1;}
+EXPORT BOOL SetFileAttributesW(const WCHAR*name,DWORD attrs){DWORD old=GetFileAttributesW(name);if(old==INVALID_FILE_ATTRIBUTES_)return 0;if(attrs==old)return 1;g_last_error=ERROR_NOT_SUPPORTED;return 0;}
 EXPORT DWORD GetFileAttributesW(const WCHAR *name) {
     char lp[96]; dirent_t d;
     if (wpath_to_lumen(name, lp)) return INVALID_FILE_ATTRIBUTES_;
