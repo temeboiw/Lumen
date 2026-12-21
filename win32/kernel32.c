@@ -1019,17 +1019,31 @@ static HANDLE k32_load_a(const char *name, DWORD flags) {
     if (!b) g_last_error = err;
     return (HANDLE)b;
 }
-EXPORT HANDLE LoadLibraryA(const char *name) { return k32_load_a(name, 0); }
-EXPORT HANDLE LoadLibraryExA(const char *name, HANDLE file, DWORD flags) { (void)file; return k32_load_a(name, flags); }
+#if defined(__i386__)
+static void k32_trace_system32_load(const char *name, uintptr_t caller) {
+    if (!name) return;
+    const char *b = name; for (const char *p = name; *p; p++) if (*p == '\\' || *p == '/') b = p + 1;
+    if ((b[0] | 32) != 's' || (b[1] | 32) != 'y' || (b[2] | 32) != 's' || (b[3] | 32) != 't' || (b[4] | 32) != 'e' || (b[5] | 32) != 'm' || (b[6] | 32) != '3' || (b[7] | 32) != '2' || b[8]) return;
+    say("WOWLOAD: directory-like LoadLibrary caller="); say_hex((DWORD)caller); say(" name="); say(name); say("\n");
+}
+#else
+#define k32_trace_system32_load(name, caller) ((void)0)
+#endif
+EXPORT HANDLE LoadLibraryA(const char *name) { k32_trace_system32_load(name, (uintptr_t)__builtin_return_address(0)); return k32_load_a(name, 0); }
+EXPORT HANDLE LoadLibraryExA(const char *name, HANDLE file, DWORD flags) { (void)file; k32_trace_system32_load(name, (uintptr_t)__builtin_return_address(0)); return k32_load_a(name, flags); }
 EXPORT HANDLE LoadLibraryW(const WCHAR *name) {
     char a[128];
     if (!name) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    return k32_w2a(name, a, sizeof a) ? k32_load_a(a, 0) : 0;
+    if (!k32_w2a(name, a, sizeof a)) return 0;
+    k32_trace_system32_load(a, (uintptr_t)__builtin_return_address(0));
+    return k32_load_a(a, 0);
 }
 EXPORT HANDLE LoadLibraryExW(const WCHAR *name, HANDLE file, DWORD flags) {
     char a[128]; (void)file;
     if (!name) { g_last_error = ERROR_INVALID_PARAMETER; return 0; }
-    return k32_w2a(name, a, sizeof a) ? k32_load_a(a, flags) : 0;
+    if (!k32_w2a(name, a, sizeof a)) return 0;
+    k32_trace_system32_load(a, (uintptr_t)__builtin_return_address(0));
+    return k32_load_a(a, flags);
 }
 EXPORT BOOL FreeLibrary(HANDLE mod) {
     if (!mod || !ldru_free((uintptr_t)mod)) { g_last_error = ERROR_INVALID_HANDLE; return 0; }
