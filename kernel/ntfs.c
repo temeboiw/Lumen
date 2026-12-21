@@ -42,7 +42,7 @@ static int ntfs_mapping_pairs_size(const uint8_t *pairs,uint32_t available,uint1
 static int run_vcn_lcn_ex(const uint8_t*r,uint16_t n,uint64_t wanted,uint64_t*out){uint16_t p=0;uint64_t vcn=0;int64_t lcn=0;while(p<n&&r[p]){uint8_t h=r[p++],a=h&15,b=h>>4;if(!a||a>8||b>8||p+a+b>n)return -1;uint64_t len=0,raw=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)r[p+i]<<(8*i);p+=a;if(!len)return -1;if(b){for(uint8_t i=0;i<b;i++)raw|=(uint64_t)r[p+i]<<(8*i);if(b<8&&(r[p+b-1]&0x80))raw|=(~0ULL)<<(8*b);int64_t delta=(int64_t)raw;if((delta>0&&lcn>INT64_MAX-delta)||(delta<0&&lcn<INT64_MIN-delta))return -1;lcn+=delta;}p+=b;if(vcn>UINT64_MAX-len)return -1;if(wanted>=vcn&&wanted-vcn<len){if(!b)return 1;if(lcn<0||((uint64_t)lcn)>UINT64_MAX-(wanted-vcn))return -1;*out=(uint64_t)lcn+(wanted-vcn);return 0;}vcn+=len;}return -1;}
 static int ntfs_read_cluster_bytes(ntfs_volume_t*v,uint64_t lcn,uint32_t offset,uint32_t length,uint8_t*out){
     if(lcn>=v->total_sectors/(v->cluster_size/v->sector_size)||offset>v->cluster_size||length>v->cluster_size-offset)return -1;
-    uint8_t sector[4096];uint32_t done=0;
+    static uint8_t sector[4096];uint32_t done=0;
     while(done<length){uint64_t bytepos=(uint64_t)offset+done;uint32_t in_sector=(uint32_t)(bytepos%v->sector_size);uint32_t take=v->sector_size-in_sector;if(take>length-done)take=length-done;
         uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+bytepos/v->sector_size;
         if(IoReadBlocks(v->device_id,lba,1,sector))return -1;memcpy(out+done,sector+in_sector,take);done+=take;
@@ -931,7 +931,7 @@ static int ntfs_write_mft_record(ntfs_volume_t*v,uint64_t index,const uint8_t*fi
    uncompressed, unencrypted, non-sparse streams are writable here. */
 static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint32_t wanted_type,const char*name,uint64_t offset,const uint8_t*buffer,uint64_t length){
     if(!v||(v->dirty&&!v->write_transaction)||(!buffer&&length)||!length)return length? -1:0;
-    static uint8_t rec[65536];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
+    static uint8_t rec[65536],sector[4096];if(v->record_size>sizeof rec||read_checked_mft_reference(v,reference,rec))return -1;
     uint32_t first=le16(rec+20),used=le32(rec+24);if(first<48||used>v->record_size||first>=used)return -1;
     for(uint32_t p=first;p+24<=used;){
         uint32_t type=le32(rec+p),al=le32(rec+p+4);if(type==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
@@ -958,7 +958,7 @@ static long long ntfs_write_attr_stream(ntfs_volume_t*v,uint64_t reference,uint3
                 while(part<take){
                     uint64_t bp=co+part;uint32_t in=(uint32_t)(bp%v->sector_size),n=v->sector_size-in;if(n>take-part)n=take-part;
                     uint64_t lba=v->first_lba+lcn*(v->cluster_size/v->sector_size)+bp/v->sector_size;
-                    uint8_t sector[4096];if(v->sector_size>sizeof sector||IoReadBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}
+                    if(v->sector_size>sizeof sector||IoReadBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}
                     memcpy(sector+in,buffer+done+part,n);if(IoWriteBlocks(v->device_id,lba,1,sector)){v->dirty=1;return -1;}part+=n;
                 }
                 done+=take;
@@ -1252,7 +1252,7 @@ static int ntfs_write_cluster_bytes(ntfs_volume_t*v,uint64_t lcn,uint32_t offset
     }return 0;
 }
 static int ntfs_zero_cluster(ntfs_volume_t*v,uint64_t lcn){
-    uint8_t zero[4096];memset(zero,0,sizeof zero);
+    static uint8_t zero[4096];memset(zero,0,sizeof zero);
     for(uint32_t off=0;off<v->cluster_size;off+=sizeof zero){uint32_t n=v->cluster_size-off;if(n>sizeof zero)n=sizeof zero;if(ntfs_write_cluster_bytes(v,lcn,off,zero,n))return -1;}return 0;
 }
 static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_size){
