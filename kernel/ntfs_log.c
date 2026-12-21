@@ -142,7 +142,7 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
         const NTFS_LOG_OPERATION *o=&ops[i];if(!o->transaction_id||o->redo_operation==NTFS_LOG_OP_NOOP||
            o->redo_operation==NTFS_LOG_OP_PREPARE_TRANSACTION||o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||
            o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||o->redo_operation==NTFS_LOG_OP_END_TOP_LEVEL||
-           o->redo_operation==NTFS_LOG_OP_COMPENSATION||o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE)continue;
+           o->redo_operation==NTFS_LOG_OP_COMPENSATION||(o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE&&o->redo_operation<=NTFS_LOG_OP_TRANSACTION_TABLE_DUMP))continue;
         NTFS_LOG_TX_STATE *t=log_find_tx(states,NTFS_LOG_MAX_TRANSACTIONS,o->transaction_id);
         if(t&&t->committed&&apply(context,o,0))return -1;
     }
@@ -155,7 +155,7 @@ int NtfsLogReplayOperations(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LO
         if(t&&!t->committed&&skip_lsn[ti]&&o->lsn==skip_lsn[ti]){skip_lsn[ti]=o->undo_next_lsn;continue;}
         if(!t||t->committed||o->undo_operation==NTFS_LOG_OP_NOOP||
            o->redo_operation==NTFS_LOG_OP_COMMIT_TRANSACTION||o->redo_operation==NTFS_LOG_OP_FORGET_TRANSACTION||
-           o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE)continue;
+           (o->redo_operation>=NTFS_LOG_OP_OPEN_NONRESIDENT_ATTRIBUTE&&o->redo_operation<=NTFS_LOG_OP_TRANSACTION_TABLE_DUMP))continue;
         if(apply(context,o,1))return -1;
     }
     for(uint32_t i=0;i<NTFS_LOG_MAX_TRANSACTIONS;i++)if(skip_lsn[i])return -1;
