@@ -1243,17 +1243,17 @@ static int ntfs_zero_cluster(ntfs_volume_t*v,uint64_t lcn){
 static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_size){
     static uint8_t rec[65536],resident[65536],zeros[512];
     if(read_checked_mft_reference(v,ref,rec))return -1;
-    uint32_t first=le16(rec+20),used=le32(rec+24),data_attr=0,fn_attr=0;uint64_t parent=0;
+    uint32_t first=le16(rec+20),used=le32(rec+24),data_attr=0,fn_attr=0;
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(rec+p),al=le32(rec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if(t==0x80&&ntfs_attr_name_is(rec+p,al,""))data_attr=p;
-        if(t==0x30&&rec[p+8]==0&&al>=90){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo<=al&&vl>=66&&vl<=al-vo){fn_attr=p;parent=le64(rec+p+vo);}}
+        if(t==0x30&&rec[p+8]==0&&al>=90){uint32_t vl=le32(rec+p+16);uint16_t vo=le16(rec+p+20);if(vo<=al&&vl>=66&&vl<=al-vo)fn_attr=p;}
         p+=al;
     }
     if(!data_attr||!fn_attr)return -1;
     uint32_t old_al=le32(rec+data_attr+4);int nonresident=rec[data_attr+8]!=0;
     uint64_t old_size=nonresident?le64(rec+data_attr+48):le32(rec+data_attr+16);
     uint64_t old_clusters=0;uint16_t run_count=0;
-    if(nonresident){uint64_t total=0;if(ix_parse_allocation_runs(rec+data_attr,old_al,&run_count,&total))return -1;old_clusters=total;}
+    if(nonresident){if(le16(rec+data_attr+12)&(0x0001u|0x4000u|0x8000u))return -1;uint64_t total=0;if(ix_parse_allocation_runs(rec+data_attr,old_al,&run_count,&total))return -1;old_clusters=total;}
     else{
         uint32_t vl=le32(rec+data_attr+16);uint16_t vo=le16(rec+data_attr+20);
         if(vo>old_al||vl>old_al-vo||vl>sizeof resident)return -1;
