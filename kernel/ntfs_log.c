@@ -119,7 +119,7 @@ static NTFS_LOG_TX_STATE *log_find_tx(NTFS_LOG_TX_STATE *s,uint32_t cap,uint32_t
     return 0;
 }
 int NtfsLogBuildTransactionStates(const NTFS_LOG_OPERATION *ops,uint32_t count,NTFS_LOG_TX_STATE *states,uint32_t cap,uint32_t *out_count){
-    if((!ops&&count)||!states||!cap||!out_count)return -1;
+    if((!ops&&count)||!states||!cap||cap>UINT32_MAX/(uint32_t)sizeof(*states)||!out_count)return -1;
     log_zero(states,cap*(uint32_t)sizeof(*states));*out_count=0;uint64_t prior=0;
     for(uint32_t i=0;i<count;i++){
         const NTFS_LOG_OPERATION *o=&ops[i];if(NtfsLogValidateOperation(o)||o->lsn<=prior)return -1;prior=o->lsn;
