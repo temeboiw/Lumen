@@ -241,6 +241,8 @@ static int ntfs_load_log_checkpoint(ntfs_volume_t*v){
     static uint8_t mft_record[65536],page[65536],log_record[65536];
     ntfs_log_stream_context stream;NTFS_LOG_RECORD_INFO info;uint32_t record_length=0;
     if(!v||!v->log_restart_valid||!v->log_restart.ntfs_restart_lsn||v->record_size>sizeof mft_record||
+       (v->log_restart.ntfs_oldest_lsn&&v->log_restart.ntfs_restart_lsn<v->log_restart.ntfs_oldest_lsn)||
+       v->log_restart.ntfs_restart_lsn>v->log_restart.current_lsn||
        v->log_restart.file_size>v->log_stream_size||v->log_restart.file_size<((uint64_t)v->log_restart.system_page_size*4u))return -1;
     if(read_mft_record(v,2,mft_record))return -1;
     uint32_t used=le32(mft_record+24);if(used>v->record_size||le16(mft_record+20)<48)return -1;
@@ -259,6 +261,10 @@ static int ntfs_load_log_checkpoint(ntfs_volume_t*v){
     if(v->log_checkpoint.checkpoint_lsn&&
        (v->log_checkpoint.checkpoint_lsn<v->log_restart.ntfs_oldest_lsn||
         v->log_checkpoint.checkpoint_lsn>v->log_restart.current_lsn))return -1;
+    if((v->log_checkpoint.open_attr_length&&(v->log_checkpoint.open_attr_lsn<v->log_restart.ntfs_oldest_lsn||v->log_checkpoint.open_attr_lsn>v->log_restart.current_lsn))||
+       (v->log_checkpoint.attr_names_length&&(v->log_checkpoint.attr_names_lsn<v->log_restart.ntfs_oldest_lsn||v->log_checkpoint.attr_names_lsn>v->log_restart.current_lsn))||
+       (v->log_checkpoint.dirty_pages_length&&(v->log_checkpoint.dirty_pages_lsn<v->log_restart.ntfs_oldest_lsn||v->log_checkpoint.dirty_pages_lsn>v->log_restart.current_lsn))||
+       (v->log_checkpoint.transaction_length&&(v->log_checkpoint.transaction_lsn<v->log_restart.ntfs_oldest_lsn||v->log_checkpoint.transaction_lsn>v->log_restart.current_lsn)))return -1;
     v->log_checkpoint_valid=1;return 0;
 }
 
