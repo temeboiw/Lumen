@@ -209,7 +209,7 @@ int NtfsLogAssembleRecordPages(const uint8_t *const *pages,const NTFS_LOG_RECORD
             copied+=take;used+=take;available-=take;
             if(!total&&copied==header_length){uint32_t payload=log_u32(out+24);if(payload>65536u-header_length)return -1;total=(uint32_t)header_length+payload;if(total>capacity)return -1;}
         }
-        if(total&&copied==total){*out_length=total;return 0;}
+        if(total&&copied==total){NTFS_LOG_RECORD_INFO parsed;if(NtfsLogParseRecordHeader(out,total,header_length,clients,&parsed)||parsed.total_length!=total)return -1;*out_length=total;return 0;}
     }
     return -1;
 }

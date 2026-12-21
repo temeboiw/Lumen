@@ -67,8 +67,8 @@ int main(void){
     need(fixed[510]==0x11&&fixed[511]==0x11&&fixed[1022]==0x22&&fixed[1023]==0x22,"restore sector trailers");
     uint8_t mp1[4096]={0},mp2[4096]={0},assembled[64],split_record[52];NTFS_LOG_RECORD_PAGE_INFO mpi[2];uint32_t assembled_len=0;
     memcpy(mp1,"RCRD",4);memcpy(mp2,"RCRD",4);fixup_page(mp1,4096,0x28);fixup_page(mp2,4096,0x28);
-    p16(mp1+20,2);p16(mp1+22,1);p16(mp1+24,0x4A);p16(mp2+20,2);p16(mp2+22,2);p16(mp2+24,0x6A);
-    make_record(split_record,91,0x5100,0x5000);memcpy(mp1+0x40,split_record,10);memcpy(mp2+0x40,split_record+10,42);
+    p16(mp1+20,2);p16(mp1+22,1);p16(mp1+24,0x4A);p16(mp2+20,2);p16(mp2+22,2);p16(mp2+24,0x64);
+    make_record(split_record,91,0x5100,0x5000);memcpy(mp1+0x40,split_record,10);memcpy(mp2+0x3A,split_record+10,42);
     need(NtfsLogParseRecordPage(mp1,sizeof mp1,512,&mpi[0])==0&&NtfsLogParseRecordPage(mp2,sizeof mp2,512,&mpi[1])==0,"parse multipage descriptors");
     const uint8_t *mpages[2]={mp1,mp2};
     need(NtfsLogAssembleRecordPages(mpages,mpi,2,512,0x30,1,0x40,assembled,sizeof assembled,&assembled_len)==0&&assembled_len==52,"assemble multipage record");
