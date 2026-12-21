@@ -1190,15 +1190,27 @@ static int ntfs_free_mft_record_tx(ntfs_volume_t*v,uint64_t recno){
     if(ntfs_read_attr_stream(v,ntfs_ix_rec,le32(ntfs_ix_rec+24),0xB0,"",byte,&value,1,0)!=1)return -1;
     value&=(uint8_t)~(1u<<(recno&7));return ntfs_write_attr_stream(v,mft_ref,0xB0,"",byte,&value,1)==1?0:-1;
 }
+static int ntfs_free_stream_clusters_tx(ntfs_volume_t*v,const uint8_t*attr,uint32_t al){
+    uint16_t p=le16(attr+32);int64_t lcn=0;uint64_t total=v->total_sectors/(v->cluster_size/v->sector_size);
+    if(p<64||p>=al)return -1;
+    while(p<al&&attr[p]){
+        uint8_t h=attr[p++],a=h&15u,b=h>>4;if(!a||a>8||b>8||(uint32_t)p+a+b>al)return -1;
+        uint64_t len=0,raw=0;for(uint8_t i=0;i<a;i++)len|=(uint64_t)attr[p+i]<<(8u*i);p=(uint16_t)(p+a);if(!len)return -1;
+        if(b){for(uint8_t i=0;i<b;i++)raw|=(uint64_t)attr[p+i]<<(8u*i);if(b<8&&(attr[p+b-1]&0x80u))raw|=(~0ULL)<<(8u*b);int64_t delta=(int64_t)raw;if((delta>0&&lcn>INT64_MAX-delta)||(delta<0&&lcn<INT64_MIN-delta))return -1;lcn+=delta;if(lcn<0)return -1;
+            if((uint64_t)lcn>=total||len>total-(uint64_t)lcn)return -1;
+            for(uint64_t j=0;j<len;j++){uint64_t c=(uint64_t)lcn+j;if(ntfs_cluster_is_metadata(v,c)||ntfs_bitmap_update(v,c,0))return -1;}
+        }
+        p=(uint16_t)(p+b);
+    }
+    return p<al&&attr[p]==0?0:-1;
+}
 static int ntfs_free_file_clusters_tx(ntfs_volume_t*v,uint64_t ref){
     if(read_checked_mft_reference(v,ref,ntfs_ix_childrec))return -1;
     uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
         if((t==0x80&&ntfs_ix_childrec[p+8])||
            ((t==0xA0||t==0xB0)&&ntfs_ix_childrec[p+8]&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"$I30"))){
-            if(le16(ntfs_ix_childrec+p+12)&(0x0001u|0x4000u|0x8000u))return -1;
-            uint16_t count=0;uint64_t clusters=0;if(ix_parse_allocation_runs(ntfs_ix_childrec+p,al,&count,&clusters))return -1;
-            for(uint16_t i=0;i<count;i++)for(uint64_t j=0;j<ntfs_ix_runs[i].len;j++){uint64_t c=ntfs_ix_runs[i].lcn+j;if(c>=v->total_sectors/(v->cluster_size/v->sector_size)||ntfs_cluster_is_metadata(v,c)||ntfs_bitmap_update(v,c,0))return -1;}
+            if(ntfs_free_stream_clusters_tx(v,ntfs_ix_childrec+p,al))return -1;
         }p+=al;
     }return 0;
 }
