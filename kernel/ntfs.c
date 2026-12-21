@@ -1182,7 +1182,7 @@ static int ntfs_free_file_clusters_tx(ntfs_volume_t*v,uint64_t ref){
     if(read_checked_mft_reference(v,ref,ntfs_ix_childrec))return -1;
     uint32_t first=le16(ntfs_ix_childrec+20),used=le32(ntfs_ix_childrec+24);
     for(uint32_t p=first;p+24<=used;){uint32_t t=le32(ntfs_ix_childrec+p),al=le32(ntfs_ix_childrec+p+4);if(t==0xFFFFFFFFu)break;if(al<24||p+al>used)return -1;
-        if(t==0x80&&ntfs_ix_childrec[p+8]&&ntfs_ix_childrec[p+9]==0){
+        if(t==0x80&&ntfs_ix_childrec[p+8]&&ntfs_attr_name_is(ntfs_ix_childrec+p,al,"")){
             if(le16(ntfs_ix_childrec+p+12)&(0x0001u|0x4000u|0x8000u))return -1;
             uint16_t count=0;uint64_t clusters=0;if(ix_parse_allocation_runs(ntfs_ix_childrec+p,al,&count,&clusters))return -1;
             for(uint16_t i=0;i<count;i++)for(uint64_t j=0;j<ntfs_ix_runs[i].len;j++)if(ntfs_bitmap_update(v,ntfs_ix_runs[i].lcn+j,0))return -1;
@@ -1210,7 +1210,7 @@ int NtfsRenamePath(const char*old_path,const char*new_path){
     if(ntfs_split_parent(old_path,old_parent_path,old_name)||ntfs_split_parent(new_path,new_parent_path,new_name))return -1;
     uint64_t child=0,old_parent=0,new_parent=0,collision=0;
     if(ntfs_find_path(v,old_path,&child)||ntfs_find_path(v,old_parent_path,&old_parent)||ntfs_find_path(v,new_parent_path,&new_parent))return -1;
-    if(ntfs_find_path(v,new_path,&collision)==0)return -1;
+    if(!ntfs_find_path(v,new_path,&collision)&&collision!=child)return -1;
     if(read_checked_mft_reference(v,new_parent,ntfs_ix_rec)||!(le16(ntfs_ix_rec+22)&2u)||
        read_checked_mft_reference(v,child,ntfs_ix_childrec))return -1;
     if((le16(ntfs_ix_childrec+22)&2u)&&strlen(new_parent_path)>strlen(old_path)&&!strncmp(old_path,new_parent_path,strlen(old_path)))return -1;
@@ -1315,7 +1315,7 @@ static int ntfs_set_record_size_tx(ntfs_volume_t*v,uint64_t ref,uint64_t new_siz
     }
     if(ntfs_write_mft_record(v,ref&0x0000FFFFFFFFFFFFULL,rec))return -1;
     if(!new_clusters)return 0;
-    if(!nonresident&&old_size){uint64_t lcn=ntfs_ix_runs[0].lcn;uint32_t keep=(uint32_t)(old_size<v->cluster_size?old_size:v->cluster_size);if(keep&&ntfs_write_cluster_bytes(v,lcn,0,resident,keep))return -1;}
+    if(!nonresident&&old_size){uint64_t lcn=ntfs_ix_runs[0].lcn;uint64_t keep64=old_size<new_size?old_size:new_size;uint32_t keep=(uint32_t)(keep64<v->cluster_size?keep64:v->cluster_size);if(keep&&ntfs_write_cluster_bytes(v,lcn,0,resident,keep))return -1;}
     if(new_size>old_size){
         uint64_t pos=old_size;while(pos<new_size){uint32_t n=(uint32_t)(new_size-pos);if(n>sizeof zeros)n=sizeof zeros;memset(zeros,0,n);
             if(ntfs_write_record_data(v,ref,pos,zeros,n)!=(long long)n)return -1;pos+=n;}
