@@ -153,7 +153,7 @@ int vfs_open(proc_t *p, const char *path, int flags) {
     uint64_t disk_size = 0; int disk_dir = 0;
     if (!NtfsGetFileInfo(np, &disk_size, &disk_dir)) {
         if (disk_dir || !(flags & (O_READ|O_WRITE))) return -1;
-        if ((flags & O_TRUNC) && (flags & O_WRITE)) { if (NtfsSetEndOfFile(np, 0)) return -1; disk_size = 0; }
+        if ((flags & O_TRUNC) && (flags & O_WRITE)) { if (vfs_set_eof(np, 0)) return -1; disk_size = 0; }
         memset(f, 0, sizeof *f); f->kind = 2; f->size = disk_size; f->flags = flags; f->pos = (flags & O_APPEND) ? disk_size : 0; memcpy(f->path, np, strlen(np) + 1); return fd;
     }
     int n = find(np);
@@ -245,11 +245,12 @@ int vfs_mkdir(const char *path) {
 }
 int vfs_set_eof(const char *path,uint64_t size) {
     char np[96];if(norm(path,np))return -1;
-    uint64_t disk_size=0;int disk_dir=0;if(!NtfsGetFileInfo(np,&disk_size,&disk_dir))return disk_dir?-1:NtfsSetEndOfFile(np,size);
+    uint64_t disk_size=0;int disk_dir=0;int disk=!NtfsGetFileInfo(np,&disk_size,&disk_dir);
+    if(disk){if(disk_dir||NtfsSetEndOfFile(np,size))return -1;for(uint32_t pi=0;pi<MAX_PROC;pi++)for(uint32_t fi=0;fi<MAX_FD;fi++){fd_t*f=&procs[pi].fds[fi];if(f->kind==2&&!kstricmp(f->path,np))f->size=size;}return 0;}
     int n=find(np);if(n<0||nodes[n].type!=1||size>(uint64_t)RF_PAGES*4096)return -1;
     rnode_t*r=&nodes[n];if(size<r->size){uint64_t first=(size+4095)/4096;for(uint64_t i=first;i<RF_PAGES;i++)if(r->pages[i]){pmm_free(r->pages[i]);r->pages[i]=0;}}
     if(size<r->size&&(size&4095)&&r->pages[size>>12])memset((uint8_t*)P2V(r->pages[size>>12])+(size&4095),0,4096-(size&4095));
-    r->size=size;return 0;
+    r->size=size;for(uint32_t pi=0;pi<MAX_PROC;pi++)for(uint32_t fi=0;fi<MAX_FD;fi++){fd_t*f=&procs[pi].fds[fi];if(f->kind==1&&f->node==n)f->size=size;}return 0;
 }
 static void fill(dirent_t *o, const char *name, uint64_t size, uint32_t type) {
     size_t l = strlen(name); if (l > 47) l = 47;
