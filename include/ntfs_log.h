@@ -100,7 +100,9 @@ typedef struct {
     uint8_t committed, forgotten, prepared, used;
 } NTFS_LOG_TX_STATE;
 
-/* Replay callbacks must be idempotent: if recovery stops, rerunning the same LSN plan must be safe.\n   The callback selects redo_operation/redo bytes when undo==0 and undo_operation/undo bytes when undo!=0. */\ntypedef int (*NTFS_LOG_APPLY)(void *context, const NTFS_LOG_OPERATION *operation, int undo);
+/* Replay callbacks must be idempotent: rerunning a stopped recovery plan must be safe.
+   undo==0 selects redo bytes; undo!=0 selects undo bytes. */
+typedef int (*NTFS_LOG_APPLY)(void *context, const NTFS_LOG_OPERATION *operation, int undo);
 
 int NtfsLogDecodeOperation(const uint8_t *client_data, uint32_t length, const NTFS_LOG_RECORD_INFO *record, NTFS_LOG_OPERATION *out);
 int NtfsLogValidateOperation(const NTFS_LOG_OPERATION *operation);
