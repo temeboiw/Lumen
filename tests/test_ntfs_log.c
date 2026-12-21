@@ -50,7 +50,7 @@ int main(void){
     uint8_t tablebuf[256]={0};NTFS_LOG_TABLE_INFO ti;uint32_t parsed_count=0;
     p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x20,0x1234);p64(tablebuf+0x28,0x2000);p32(tablebuf+0x34,0x80);tablebuf[0x38]=3;
     NTFS_LOG_OPEN_ATTRIBUTE oa[2];need(NtfsLogParseOpenAttributeTable(tablebuf,0x48,&ti,oa,2,&parsed_count)==0&&parsed_count==1&&oa[0].slot_index==0&&oa[0].attribute_type==0x80&&oa[0].open_lsn==0x2000,"parse open attribute checkpoint table");
-    memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,1);p64(tablebuf+0x2C,8);p64(tablebuf+0x34,0x3000);
+    memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x30);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,4);p32(tablebuf+0x20,4096);p32(tablebuf+0x24,1);p64(tablebuf+0x2C,8);p64(tablebuf+0x34,0x3000);p64(tablebuf+0x3C,1);
     NTFS_LOG_DIRTY_PAGE dp[2];need(NtfsLogParseDirtyPageTable(tablebuf,0x48,&ti,dp,2,&parsed_count)==0&&parsed_count==1&&dp[0].slot_index==0&&dp[0].oldest_lsn==0x3000&&dp[0].vcn==8&&dp[0].page_lcns[0]==1,"parse dirty page checkpoint table");
     memset(tablebuf,0,sizeof tablebuf);p16(tablebuf,0x28);p16(tablebuf+2,1);p16(tablebuf+4,1);p32(tablebuf+0x18,0xFFFFFFFFu);p32(tablebuf+0x1C,0x80);p32(tablebuf+0x20,0x5678);p64(tablebuf+0x28,0x5100);tablebuf[0x30]=1;tablebuf[0x31]=2;
     need(NtfsLogParseOpenAttributeTableEx(tablebuf,0x40,1,&ti,oa,2,&parsed_count)==0&&parsed_count==1&&oa[0].attribute_type==0x80&&oa[0].open_lsn==0x5100,"parse modern 0x28 open attribute entry");
