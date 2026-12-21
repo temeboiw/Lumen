@@ -258,7 +258,6 @@ cat > $B/config/bootfiles.txt <<'EOT'
 \Windows\System32\drivers\viogpudo.sys
 \Windows\System32\drivers\nvprobe.sys
 \Windows\System32\config\bootdrivers.txt
-\LUMEN.MAP
 
 \Windows\System32\kernel32.dll
 \Windows\System32\ntdll.dll

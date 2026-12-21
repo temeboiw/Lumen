@@ -13,10 +13,10 @@ pwait() { _bad=0; for _p in $PIDS; do wait "$_p" || _bad=1; done; PIDS=""; NPIDS
 pjob() { PIDS="$PIDS $1"; NPIDS=$((NPIDS + 1)); if [ "$NPIDS" -ge "$JOBS" ]; then pwait; fi; }
 
 pkg_hint() {
-    if command -v apt-get >/dev/null 2>&1; then echo "apt-get install -y clang lld mtools dosfstools ntfs-3g gdisk python3"
-    elif command -v apk >/dev/null 2>&1; then echo "apk add clang lld mtools dosfstools ntfs-3g gptfdisk python3"
-    elif command -v pacman >/dev/null 2>&1; then echo "pacman -S --needed clang lld mtools dosfstools ntfs-3g gptfdisk python"
-    elif command -v dnf >/dev/null 2>&1; then echo "dnf install -y clang lld mtools dosfstools ntfs-3g gdisk python3"
+    if command -v apt-get >/dev/null 2>&1; then echo "apt-get install -y clang lld mtools dosfstools ntfs-3g gdisk python3 build-essential libntfs-3g-dev"
+    elif command -v apk >/dev/null 2>&1; then echo "apk add clang lld mtools dosfstools ntfs-3g gptfdisk python3 build-base ntfs-3g-dev"
+    elif command -v pacman >/dev/null 2>&1; then echo "pacman -S --needed clang lld mtools dosfstools ntfs-3g gptfdisk python base-devel ntfs-3g"
+    elif command -v dnf >/dev/null 2>&1; then echo "dnf install -y clang lld mtools dosfstools ntfs-3g gdisk python3 gcc make ntfs-3g-devel"
     else echo "install clang, lld, mtools, dosfstools, ntfs-3g, gdisk and python3 with your package manager"; fi
 }
 
