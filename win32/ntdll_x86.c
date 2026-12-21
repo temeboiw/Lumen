@@ -146,7 +146,28 @@ EXPORT NTSTATUS NtQueryInformationFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *b
 EXPORT NTSTATUS NtSetInformationFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios,void *buffer,ULONG length,ULONG info_class) {
     if(!ios||!buffer)return STATUS_INVALID_PARAMETER;
     NT_IO_REQUEST r;zero(&r,sizeof r);r.operation=NT_IO_SET_INFORMATION;r.handle=h;
-    r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;r.information_class=info_class;
+    if(info_class==10u){
+        /* FILE_RENAME_INFORMATION is pointer-sized: WOW64 callers supply the
+           32-bit layout (RootDirectory@4, FileNameLength@8, name@12), while
+           the x64 kernel NT I/O manager consumes the native layout
+           (RootDirectory@8, FileNameLength@16, name@20). Marshal it instead
+           of forwarding the x86 buffer unchanged. */
+        uint8_t native_info[530];uint32_t root32=0,name_bytes=0;
+        if(length<12u||length>522u)return STATUS_INVALID_PARAMETER;
+        const uint8_t *src=(const uint8_t *)buffer;
+        name_bytes=*(const uint32_t *)(const void *)(src+8);
+        if((name_bytes&1u)||name_bytes>510u||12u+name_bytes>length)return STATUS_INVALID_PARAMETER;
+        zero(native_info,sizeof native_info);
+        native_info[0]=src[0];
+        root32=*(const uint32_t *)(const void *)(src+4);
+        *(uint64_t *)(void *)(native_info+8)=(uint64_t)root32;
+        *(uint32_t *)(void *)(native_info+16)=name_bytes;
+        for(uint32_t i=0;i<name_bytes;i++)native_info[20+i]=src[12+i];
+        r.buffer=(uint32_t)(uintptr_t)native_info;r.length=20u+name_bytes;
+    }else{
+        r.buffer=(uint32_t)(uintptr_t)buffer;r.length=length;
+    }
+    r.information_class=info_class;
     return nt_io_call(&r,ios);
 }
 EXPORT NTSTATUS NtFlushBuffersFile(HANDLE h,IO_STATUS_BLOCK_X86 *ios) {
