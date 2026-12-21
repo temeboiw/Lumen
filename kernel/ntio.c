@@ -440,7 +440,12 @@ int64_t NtIoSystemService(uint64_t user_request) {
                         }
                     }
                 }
-                if(status==ST_SUCCESS){if(vfs_rename(o->path,target_path,src[0]?1:0))status=ST_ACCESS_DENIED;else{memcpy(o->path,target_path,strlen(target_path)+1);status=ST_SUCCESS;}}
+                if(status==ST_SUCCESS&&o->delete_pending)status=ST_ACCESS_DENIED;
+                if(status==ST_SUCCESS){
+                    char old_path[96];memcpy(old_path,o->path,strlen(o->path)+1);
+                    if(vfs_rename(old_path,target_path,src[0]?1:0))status=ST_ACCESS_DENIED;
+                    else{for(uint32_t i=0;i<MAX_PROC*MAX_NT_HANDLES;i++)if(file_objects[i].used&&path_equal(file_objects[i].path,old_path))memcpy(file_objects[i].path,target_path,strlen(target_path)+1);status=ST_SUCCESS;}
+                }
             }
         } else status=ST_NOT_SUPPORTED;
     } else if (r.operation==NT_IO_FLUSH) {
