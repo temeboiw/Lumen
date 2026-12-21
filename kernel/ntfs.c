@@ -299,6 +299,7 @@ static int ntfs_load_log_checkpoint(ntfs_volume_t*v){
                NtfsLogValidateAttributeNamesDump(dump_data,dump_length,v->log_checkpoint.open_attr_length,v->log_open_table.entry_size,&v->log_attribute_name_count))return -1;
         }
     }
+    for(uint32_t i=0;i<v->log_dirty_count;i++){uint32_t target=v->log_dirty_entries[i].target_attribute;int found=0;if(target>=v->log_open_table.used)return -1;for(uint32_t j=0;j<v->log_open_count;j++)if(v->log_open_entries[j].slot_index==target){found=1;break;}if(!found)return -1;}
     if(NtfsLogSelectRedoLsn(v->log_checkpoint.checkpoint_lsn,v->log_dirty_entries,v->log_dirty_count,v->log_transaction_entries,v->log_transaction_count,v->log_restart.current_lsn,&v->log_redo_lsn))return -1;
     v->log_tables_valid=1;return 0;
 }
