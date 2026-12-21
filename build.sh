@@ -343,6 +343,6 @@ if [ -d extras ]; then
   done
 fi
 
-# 5. GPT disk image with FAT32 EFI and NTFS data partitions
+# 5. GPT disk image with a small FAT16 EFI partition and NTFS system volume
 echo "== [5/5] GPT disk image"
 sh tools/mkdisk.sh
