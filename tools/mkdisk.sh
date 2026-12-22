@@ -1,17 +1,17 @@
 #!/bin/sh
-# Build a GPT disk with a small FAT16 ESP and a fully populated NTFS Windows volume.
+# Build a GPT disk with a FAT32 EFI System Partition and a fully populated NTFS Windows volume.
 set -eu
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "mkdisk: aborted at line ${LINENO:-unknown} (exit $rc)" >&2; fi' EXIT
 cd "$(dirname "$0")/.."
 B=build
 IMG=$(printenv LUMEN_DISK 2>/dev/null || printf lumendisk.img)
-ESP_MB=$(printenv LUMEN_ESP_MB 2>/dev/null || printf 12)
+ESP_MB=$(printenv LUMEN_ESP_MB 2>/dev/null || printf 64)
 DATA_MB=$(printenv LUMEN_DATA_MB 2>/dev/null || printf 4096)
 . tools/env.sh
 check_disk_tools
 [ -s "$B/BOOTX64.EFI" ] || die "missing build/BOOTX64.EFI; run build.sh first"
 [ -s "$B/Logo.bmp" ] || die "missing build/Logo.bmp; run build.sh first"
-[ "$ESP_MB" -ge 8 ] || die "EFI partition must be at least 8 MiB"
+[ "$ESP_MB" -ge 32 ] || die "FAT32 EFI partition must be at least 32 MiB"
 [ "$DATA_MB" -ge 256 ] || die "NTFS system partition must be at least 256 MiB"
 command -v cc >/dev/null 2>&1 || die "cc not found. Install build-essential and libntfs-3g-dev."
 [ -f /usr/include/ntfs-3g/volume.h ] || die "libntfs-3g-dev headers missing. Install: apt-get install -y build-essential libntfs-3g-dev"
@@ -23,7 +23,7 @@ rm -f "$ESP" "$DATA" "$IMG" "$B/lumen-extras.list"
 truncate -s "$ESP_MB"M "$ESP"; truncate -s "$DATA_MB"M "$DATA"
 ESP_START=2048; ESP_SECTORS=$((ESP_MB * 2048)); DATA_START=$((ESP_START + ESP_SECTORS))
 DATA_SECTORS=$((DATA_MB * 2048)); DATA_END=$((DATA_START + DATA_SECTORS - 1)); DISK_SECTORS=$((DATA_END + 34))
-mkfs.fat -F 16 -S 512 -n LUMEN_EFI "$ESP" >/dev/null
+mkfs.fat -F 32 -S 512 -n LUMEN_EFI "$ESP" >/dev/null
 echo "Formatting NTFS system partition: $DATA ($DATA_MB MiB)"
 if ! mkntfs --force --quick --label LUMEN_DATA --sector-size 512 --partition-start "$DATA_START" --heads 255 --sectors-per-track 63 "$DATA"; then
   die "mkntfs failed while formatting $DATA; see the mkntfs diagnostics above"
@@ -69,6 +69,6 @@ echo "Writing NTFS partition to disk image (this copies $DATA_MB MiB)"
 dd if="$DATA" of="$IMG" bs=512 seek="$DATA_START" conv=notrunc,sparse status=progress
 rm -f "$ESP" "$DATA" "$B/lumen-extras.list"
 echo "Created $IMG"
-echo "  GPT partition 1: FAT16 EFI, $ESP_MB MiB, boot manager only"
+echo "  GPT partition 1: FAT32 EFI, $ESP_MB MiB, boot manager only"
 echo "  GPT partition 2: NTFS, $DATA_MB MiB, populated Windows directory tree"
 ls -lh "$IMG"
