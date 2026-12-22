@@ -37,6 +37,26 @@ static EFI_HANDLE parent_disk_handle(EFI_BOOT_SERVICES *bs, EFI_HANDLE image) {
         pos += len;
     }
     if (parent_bytes == 0xFFFFFFFFu || !parent_bytes) return 0;
+
+    /* Ask UEFI to resolve the device-path prefix before the HD() node.
+     * This is the standard way to obtain the whole-disk handle from an ESP
+     * partition handle; firmware need not expose the parent in a handle scan. */
+    uint8_t parent_path[4096];
+    for (uint32_t i = 0; i < parent_bytes; i++) parent_path[i] = ((uint8_t *)dp)[i];
+    parent_path[parent_bytes + 0] = 0x7F;
+    parent_path[parent_bytes + 1] = 0xFF;
+    parent_path[parent_bytes + 2] = 4;
+    parent_path[parent_bytes + 3] = 0;
+    void *remaining = parent_path;
+    EFI_HANDLE located = 0;
+    if (bs->LocateDevicePath &&
+        bs->LocateDevicePath(&g_block_io, &remaining, &located) == EFI_SUCCESS && located) {
+        EFI_BLOCK_IO *parent_io = 0;
+        if (bs->HandleProtocol(located, &g_block_io, (void **)&parent_io) == EFI_SUCCESS &&
+            parent_io && parent_io->Media && parent_io->Media->MediaPresent &&
+            !parent_io->Media->LogicalPartition)
+            return located;
+    }
     EFI_HANDLE *paths = 0;
     UINTN count = 0;
     if (bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &path_guid, 0, &count, &paths) != EFI_SUCCESS || !paths) return 0;
