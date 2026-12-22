@@ -10,7 +10,9 @@ typedef struct {
     uint8_t mft_runs[2048]; uint16_t mft_runs_size;
     uint64_t mft_data_size;
 } NTFS_RO_VOLUME;
-EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME *out);
+typedef struct { uint32_t media_present, logical_partition, block_size; uint64_t last_block; uint32_t primary_gpt, backup_gpt; } NTFS_RO_DIAG_ENTRY;
+typedef struct { uint32_t count, parent_found; NTFS_RO_DIAG_ENTRY entries[32]; } NTFS_RO_DIAGNOSTICS;
+EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME *out, NTFS_RO_DIAGNOSTICS *diag);
 EFI_STATUS NtfsRoInitializeMft(NTFS_RO_VOLUME *v);
 EFI_STATUS NtfsRoReadMftRecord(NTFS_RO_VOLUME *v, uint64_t record_number, void *output);
 EFI_STATUS NtfsRoReadDataAttribute(NTFS_RO_VOLUME *v, const void *record, uint64_t offset, void *buffer, uint64_t length, uint64_t *read_bytes);
