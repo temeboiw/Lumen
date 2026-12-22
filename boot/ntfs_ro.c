@@ -93,47 +93,68 @@ static int ntfs_geometry(EFI_BLOCK_IO *io, uint64_t first, uint64_t last, NTFS_R
     return 0;
 }
 
-/* Finds a GPT Microsoft Basic Data partition with a valid NTFS boot sector.
- * Whole-disk Block I/O handles only: logical partition handles are skipped. */
+/* Finds the NTFS system partition from either GPT header. Firmware may expose
+ * the disk through a parent handle or only through partition handles. */
+static int scan_gpt(EFI_BLOCK_IO *io, uint64_t header_lba, NTFS_RO_VOLUME *out) {
+    uint8_t sector[NTFS_MAX_SECTOR], copy[NTFS_MAX_SECTOR];
+    uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
+    if (!io || !io->Media || !io->Media->MediaPresent ||
+        (io->Media->BlockSize != 512 && io->Media->BlockSize != 4096) ||
+        disk_read(io, header_lba, 1, sector) ||
+        !bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) return 0;
+    uint32_t hs=rd32(sector+12), stored=rd32(sector+16);
+    uint32_t es=rd32(sector+84), ec=rd32(sector+80);
+    uint64_t current=rd64(sector+24), first_use=rd64(sector+40);
+    uint64_t last_use=rd64(sector+48), entries_lba=rd64(sector+72);
+    if (hs<92 || hs>io->Media->BlockSize || current!=header_lba ||
+        first_use>last_use || last_use>io->Media->LastBlock ||
+        es!=GPT_ENTRY_SIZE || !ec || ec>GPT_MAX_ENTRIES ||
+        entries_lba>io->Media->LastBlock) return 0;
+    for (uint32_t i=0;i<hs;i++) copy[i]=sector[i];
+    for (uint32_t i=16;i<20;i++) copy[i]=0;
+    if (gpt_crc32(copy,hs)!=stored) return 0;
+    uint32_t bytes=ec*es, blocks=(bytes+io->Media->BlockSize-1)/io->Media->BlockSize;
+    if (!blocks || entries_lba>io->Media->LastBlock ||
+        blocks-1>io->Media->LastBlock-entries_lba ||
+        disk_read(io,entries_lba,blocks,entries) ||
+        gpt_crc32(entries,bytes)!=rd32(sector+88)) return 0;
+    for (uint32_t i=0;i<ec;i++) {
+        uint8_t *e=entries+i*GPT_ENTRY_SIZE;
+        if (!bytes_equal(e,g_basic_data,16)) continue;
+        uint64_t first=rd64(e+32),last=rd64(e+40);
+        if (!first || last<first || first<first_use || last>last_use ||
+            last>io->Media->LastBlock) continue;
+        if (!ntfs_geometry(io,first,last,out)) return 1;
+    }
+    return 0;
+}
+
+/* Probe every Block I/O handle, including firmware's partition handles.
+ * Primary and backup GPT are both checked; partition handles naturally fail
+ * GPT validation and are skipped. */
 EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME *out) {
     if (!bs || !out) return EFI_ERR(2);
-    EFI_HANDLE *handles = 0; UINTN count = 0;
-    EFI_STATUS st = bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL, &g_block_io, 0, &count, &handles);
-    if (st != EFI_SUCCESS) return st;
+    EFI_HANDLE *handles=0; UINTN count=0;
+    EFI_STATUS st=bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL,&g_block_io,0,&count,&handles);
+    if (st!=EFI_SUCCESS) return st;
     if (!handles || !count) return EFI_ERR(14);
-    EFI_HANDLE parent = parent_disk_handle(bs, image);
-    uint8_t sector[NTFS_MAX_SECTOR];
-    uint8_t entries[GPT_MAX_ENTRIES * GPT_ENTRY_SIZE];
-    int found = 0;
-
-    for (UINTN h=0; h<count + (parent ? 1u : 0u) && !found; h++) {
-        EFI_HANDLE candidate = parent && h == 0 ? parent : (parent ? handles[h-1] : handles[h]);
-        EFI_BLOCK_IO *io = 0;
-        if (bs->HandleProtocol(candidate, &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
-        uint32_t bps = io->Media->BlockSize;
-        if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) continue;
-        if (!bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) continue;
-        uint32_t header_size = rd32(sector + 12), stored_header_crc = rd32(sector + 16), entry_size = rd32(sector + 84), entry_count = rd32(sector + 80);
-        uint64_t current_lba = rd64(sector + 24), first_usable = rd64(sector + 40), last_usable = rd64(sector + 48), entries_lba = rd64(sector + 72);
-        if (header_size < 92 || header_size > bps || current_lba != 1 || first_usable > last_usable || last_usable > io->Media->LastBlock || entry_size != GPT_ENTRY_SIZE || !entry_count || entry_count > GPT_MAX_ENTRIES || entries_lba > io->Media->LastBlock) continue;
-        uint8_t header_copy[NTFS_MAX_SECTOR]; for (uint32_t z=0;z<header_size;z++) header_copy[z]=sector[z]; for (uint32_t z=16;z<20;z++) header_copy[z]=0;
-        if (gpt_crc32(header_copy,header_size) != stored_header_crc) continue;
-        uint32_t total_bytes = entry_count * entry_size, sectors = (total_bytes + bps - 1) / bps;
-        if (total_bytes > sizeof entries || !sectors || entries_lba > io->Media->LastBlock || sectors - 1 > io->Media->LastBlock - entries_lba) continue;
-        if (disk_read(io, entries_lba, sectors, entries) || gpt_crc32(entries,total_bytes) != rd32(sector+88)) continue;
-        for (uint32_t i=0;i<entry_count;i++) {
-            uint8_t *e = entries + i * GPT_ENTRY_SIZE;
-            if (!bytes_equal(e, g_basic_data, 16)) continue;
-            uint64_t first = rd64(e + 32), last = rd64(e + 40);
-            if (!first || last < first || first < first_usable || last > last_usable || last > io->Media->LastBlock) continue;
-            if (!ntfs_geometry(io, first, last, out)) {
-                out->disk_handle = candidate; found = 1; break;
-            }
+    EFI_HANDLE parent=parent_disk_handle(bs,image);
+    int found=0;
+    for (UINTN h=0;h<count+(parent?1u:0u)&&!found;h++) {
+        EFI_HANDLE candidate=parent&&h==0?parent:(parent?handles[h-1]:handles[h]);
+        EFI_BLOCK_IO *io=0;
+        if (bs->HandleProtocol(candidate,&g_block_io,(void**)&io)!=EFI_SUCCESS ||
+            !io || !io->Media || !io->Media->MediaPresent) continue;
+        if (scan_gpt(io,1,out)) {
+            out->disk_handle=candidate; found=1; break;
+        }
+        if (io->Media->LastBlock>1 && scan_gpt(io,io->Media->LastBlock,out)) {
+            out->disk_handle=candidate; found=1; break;
         }
     }
-    void (*free_pool)(void *) = (void (*)(void *))bs->FreePool;
+    void (*free_pool)(void*)=(void(*)(void*))bs->FreePool;
     if (free_pool) free_pool(handles);
-    return found ? EFI_SUCCESS : EFI_ERR(14);
+    return found?EFI_SUCCESS:EFI_ERR(14);
 }
 
 static int ntfs_read_cluster(NTFS_RO_VOLUME*v,uint64_t lcn,uint32_t off,uint32_t len,uint8_t*out){uint64_t clusters=v->total_sectors/v->sectors_per_cluster;if(lcn>=clusters||off>v->cluster_size||len>v->cluster_size-off)return -1;uint8_t sec[4096];uint32_t done=0;while(done<len){uint64_t pos=(uint64_t)off+done;uint32_t in=pos%v->bytes_per_sector,take=v->bytes_per_sector-in;if(take>len-done)take=len-done;uint64_t lba=v->first_lba+lcn*v->sectors_per_cluster+pos/v->bytes_per_sector;if(disk_read(v->block_io,lba,1,sec))return -1;for(uint32_t i=0;i<take;i++)out[done+i]=sec[in+i];done+=take;}return 0;}
