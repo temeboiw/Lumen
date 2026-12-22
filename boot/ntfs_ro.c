@@ -152,25 +152,25 @@ static int scan_gpt(EFI_BLOCK_IO *io, uint64_t header_lba, NTFS_RO_VOLUME *out) 
 /* Probe every Block I/O handle, including firmware's partition handles.
  * Primary and backup GPT are both checked; partition handles naturally fail
  * GPT validation and are skipped. */
-EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME *out) {
+EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME *out, NTFS_RO_DIAGNOSTICS *diag) {
     if (!bs || !out) return EFI_ERR(2);
+    if (diag) { diag->count=0; diag->parent_found=0; }
     EFI_HANDLE *handles=0; UINTN count=0;
     EFI_STATUS st=bs->LocateHandleBuffer(EFI_LOCATE_BY_PROTOCOL,&g_block_io,0,&count,&handles);
     if (st!=EFI_SUCCESS) return st;
     if (!handles || !count) return EFI_ERR(14);
     EFI_HANDLE parent=parent_disk_handle(bs,image);
+    if (diag) diag->parent_found=parent?1u:0u;
     int found=0;
     for (UINTN h=0;h<count+(parent?1u:0u)&&!found;h++) {
         EFI_HANDLE candidate=parent&&h==0?parent:(parent?handles[h-1]:handles[h]);
         EFI_BLOCK_IO *io=0;
-        if (bs->HandleProtocol(candidate,&g_block_io,(void**)&io)!=EFI_SUCCESS ||
-            !io || !io->Media || !io->Media->MediaPresent) continue;
-        if (scan_gpt(io,1,out)) {
-            out->disk_handle=candidate; found=1; break;
-        }
-        if (io->Media->LastBlock>1 && scan_gpt(io,io->Media->LastBlock,out)) {
-            out->disk_handle=candidate; found=1; break;
-        }
+        if (bs->HandleProtocol(candidate,&g_block_io,(void**)&io)!=EFI_SUCCESS || !io) continue;
+        NTFS_RO_DIAG_ENTRY *de=0;
+        if (diag && diag->count<32) { de=&diag->entries[diag->count++]; de->media_present=io->Media&&io->Media->MediaPresent?1u:0u; de->logical_partition=io->Media&&io->Media->LogicalPartition?1u:0u; de->block_size=io->Media?io->Media->BlockSize:0; de->last_block=io->Media?io->Media->LastBlock:0; de->primary_gpt=0; de->backup_gpt=0; }
+        if (!io->Media || !io->Media->MediaPresent) continue;
+        if (scan_gpt(io,1,out)) { if(de)de->primary_gpt=1; out->disk_handle=candidate; found=1; break; }
+        if (io->Media->LastBlock>1 && scan_gpt(io,io->Media->LastBlock,out)) { if(de)de->backup_gpt=1; out->disk_handle=candidate; found=1; break; }
     }
     void (*free_pool)(void*)=(void(*)(void*))bs->FreePool;
     if (free_pool) free_pool(handles);
