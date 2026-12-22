@@ -110,8 +110,6 @@ EFI_STATUS NtfsRoLocate(EFI_BOOT_SERVICES *bs, EFI_HANDLE image, NTFS_RO_VOLUME 
         EFI_HANDLE candidate = parent && h == 0 ? parent : (parent ? handles[h-1] : handles[h]);
         EFI_BLOCK_IO *io = 0;
         if (bs->HandleProtocol(candidate, &g_block_io, (void **)&io) != EFI_SUCCESS || !io || !io->Media || !io->Media->MediaPresent) continue;
-        /* Trust the matched device-path parent even if its media flag says partition. */
-        if (io->Media->LogicalPartition && candidate != parent) continue;
         uint32_t bps = io->Media->BlockSize;
         if ((bps != 512 && bps != 4096) || disk_read(io, 1, 1, sector)) continue;
         if (!bytes_equal(sector, (const uint8_t *)"EFI PART", 8)) continue;
